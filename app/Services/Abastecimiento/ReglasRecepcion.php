@@ -198,7 +198,7 @@ class ReglasRecepcion
     }
 
     /** «22 jun». */
-    private static function corta(string $fecha): string
+    public static function corta(string $fecha): string
     {
         [, $mes, $dia] = array_map('intval', explode('-', $fecha));
 

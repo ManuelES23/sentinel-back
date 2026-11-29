@@ -10,9 +10,12 @@ use App\Models\Enterprise;
 use App\Services\Abastecimiento\CalibresConvenio;
 use App\Services\Abastecimiento\GeneradorFolio;
 use App\Services\Abastecimiento\ImportadorRecepciones;
+use App\Services\Abastecimiento\ImportadorRecepcionesConvenio;
 use App\Services\Abastecimiento\IndicadoresConvenio;
+use App\Services\Abastecimiento\LectorExcelRecepcion;
 use App\Services\Abastecimiento\LectorRecepciones;
 use App\Services\Abastecimiento\PrecioVigente;
+use App\Services\Abastecimiento\PreviaImportacionConvenio;
 use App\Services\Abastecimiento\ReglasRecepcion;
 use App\Services\Abastecimiento\ReglasRenglonesRecepcion;
 use App\Services\Abastecimiento\Semanas;
@@ -255,6 +258,129 @@ class RecepcionController extends AbastecimientoController
                 'folios' => $resultado['folios'],
             ],
         ], 201);
+    }
+
+    /** Vista previa del Excel del sistema de recepción para UN convenio; no guarda nada. */
+    public function vistaPreviaExcelConvenio(Request $request, int $id, LectorExcelRecepcion $lector, PreviaImportacionConvenio $previa): JsonResponse
+    {
+        $empresa = $this->ctx->autorizar($request, self::SUBMODULO, 'importar');
+        [, $vista] = $this->previaDeExcel($request, $empresa, $id, $lector, $previa);
+
+        return response()->json(['success' => true, 'data' => Arr::except($vista, ['_nuevas', '_equivalencias'])]);
+    }
+
+    /**
+     * Importa al convenio el Excel del sistema de recepción (se vuelve a leer y armar completo). Todo o
+     * nada: con un error o algo pendiente responde 422 y no guarda ni gasta folios. Lo ya registrado se omite.
+     */
+    public function importarExcelConvenio(Request $request, int $id, LectorExcelRecepcion $lector, PreviaImportacionConvenio $previa, ImportadorRecepcionesConvenio $importador): JsonResponse
+    {
+        $empresa = $this->ctx->autorizar($request, self::SUBMODULO, 'importar');
+        [$convenio, $vista] = $this->previaDeExcel($request, $empresa, $id, $lector, $previa);
+
+        if (! $vista['puede_importar']) {
+            return $this->sinImportar($vista);
+        }
+
+        $resultado = $importador->importar($empresa, $request->user(), $convenio, $vista['_nuevas'], $vista['_equivalencias']);
+        $n = $resultado['importadas'];
+
+        $this->difundir('recepcion', 'imported', ['convenio_ids' => [$convenio->id], 'cantidad' => $n], $empresa);
+
+        return response()->json([
+            'success' => true,
+            'message' => $n === 1 ? 'Se importó 1 recepción.' : "Se importaron {$n} recepciones.",
+            'data' => [
+                'importadas' => $n,
+                'ya_registradas' => $vista['resumen']['ya_registradas'],
+                'folios' => $resultado['folios'],
+            ],
+        ], 201);
+    }
+
+    /**
+     * Lo común de la vista previa y la importación: el convenio de la URL (404 si no es de la empresa), el
+     * archivo y las elecciones.
+     *
+     * @return array{0: Convenio, 1: array<string, mixed>} el convenio y lo que devuelve PreviaImportacionConvenio::armar
+     */
+    private function previaDeExcel(Request $request, Enterprise $empresa, int $id, LectorExcelRecepcion $lector, PreviaImportacionConvenio $previa): array
+    {
+        $convenio = Convenio::deEmpresa($empresa->id)
+            ->with(['precios.tipoCarga:id,nombre', 'productor:id,nombre', 'variedad:id,nombre,cultivo_id'])
+            ->findOrFail($id);
+        $this->validarArchivo($request);
+        $elecciones = $this->eleccionesDeExcel($request);
+        $this->ampliarTiempo(); // hasta 5 000 filas
+
+        return [$convenio, $previa->armar($convenio, $lector->leer($request->file('archivo')), $elecciones)];
+    }
+
+    /** 422 de la importación de un convenio: qué recepciones y filas fallan y qué falta. */
+    private function sinImportar(array $vista): JsonResponse
+    {
+        $conError = $vista['resumen']['con_error'];
+        $motivo = match (true) {
+            $conError === 1 => '1 recepción tiene errores.',
+            $conError > 1 => "{$conError} recepciones tienen errores.",
+            default => $vista['pendientes'][0],
+        };
+
+        return response()->json([
+            'success' => false,
+            'message' => "No se importó nada: {$motivo}",
+            'errors' => [
+                'recepciones' => collect($vista['recepciones'])->where('estado', 'error')
+                    ->map(fn (array $r) => Arr::only($r, ['clave', 'errores']))->values()->all(),
+                'filas' => $vista['errores_filas'],
+                'pendientes' => $vista['pendientes'],
+            ],
+        ], 422);
+    }
+
+    /**
+     * `elecciones` (opcional): texto JSON de un objeto con `grupos`, `calibres` y `tipo_carga_id`. Aquí solo
+     * se revisa la forma; que cada valor sea del archivo y del convenio lo revisa la vista previa.
+     *
+     * @return array{grupos: ?list<string>, calibres: array<array-key, int>, tipo_carga_id: ?int}
+     */
+    private function eleccionesDeExcel(Request $request): array
+    {
+        $mal = fn (string $campo, string $mensaje) => ValidationException::withMessages([$campo => $mensaje]);
+        // Los ids llegan como número o como texto de solo dígitos.
+        $entero = fn (mixed $v): ?int => is_int($v) || (is_string($v) && ctype_digit($v)) ? (int) $v : null;
+
+        $texto = $request->input('elecciones');
+        $objeto = match (true) {
+            $texto === null || $texto === '' => new \stdClass,
+            is_string($texto) => json_decode($texto),
+            default => null,
+        };
+        if (! $objeto instanceof \stdClass) {
+            throw $mal('elecciones', 'Las elecciones de la importación no son válidas.');
+        }
+
+        $grupos = $objeto->grupos ?? null;
+        if ($grupos !== null && (! is_array($grupos) || array_filter($grupos, 'is_string') !== $grupos)) {
+            throw $mal('elecciones.grupos', 'Los grupos elegidos no son válidos.');
+        }
+
+        // Un mapa vacío puede llegar como `{}` o como `[]`.
+        $mapa = $objeto->calibres ?? new \stdClass;
+        if (! $mapa instanceof \stdClass && $mapa !== []) {
+            throw $mal('elecciones.calibres', 'Los calibres elegidos no son válidos.');
+        }
+        $calibres = array_map($entero, (array) $mapa);
+        if (in_array(null, $calibres, true)) {
+            throw $mal('elecciones.calibres', 'Los calibres elegidos no son válidos.');
+        }
+
+        $tipo = $objeto->tipo_carga_id ?? null;
+        if ($tipo !== null && $entero($tipo) === null) {
+            throw $mal('elecciones.tipo_carga_id', 'El tipo de carga elegido no es válido.');
+        }
+
+        return ['grupos' => $grupos, 'calibres' => $calibres, 'tipo_carga_id' => $tipo === null ? null : $entero($tipo)];
     }
 
     private function validarArchivo(Request $request): void
