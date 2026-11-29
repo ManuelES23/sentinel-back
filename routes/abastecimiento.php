@@ -62,6 +62,9 @@ Route::prefix('abastecimiento')->name('abastecimiento.')->group(function () {
     Route::post('convenios', [ConvenioController::class, 'store'])->name('convenios.store');
     Route::put('convenios/{id}', [ConvenioController::class, 'update'])->whereNumber('id')->name('convenios.update');
     Route::patch('convenios/{id}/estado', [ConvenioController::class, 'estado'])->whereNumber('id')->name('convenios.estado');
+    // Importar a un convenio el Excel del sistema de recepción (permiso `recepciones.importar`).
+    Route::post('convenios/{id}/recepciones-excel/vista-previa', [RecepcionController::class, 'vistaPreviaExcelConvenio'])->whereNumber('id')->name('convenios.recepciones-excel.vista-previa');
+    Route::post('convenios/{id}/recepciones-excel', [RecepcionController::class, 'importarExcelConvenio'])->whereNumber('id')->name('convenios.recepciones-excel');
 
     // Recepciones (submódulo recepciones). `semana` va antes de cualquier ruta con {id}.
     Route::get('recepciones/semana', [RecepcionController::class, 'semana'])->name('recepciones.semana');

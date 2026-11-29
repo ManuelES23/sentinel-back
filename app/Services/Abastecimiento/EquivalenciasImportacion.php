@@ -61,10 +61,14 @@ class EquivalenciasImportacion
     /**
      * Recuerda (o cambia) a qué registro corresponde un nombre. Debe llamarse dentro
      * de una transacción.
+     *
+     * Busca CON bloqueo: en MySQL (REPEATABLE READ) una lectura normal no vería la fila que otra
+     * importación confirmó mientras esta esperaba el contador de folios, intentaría insertarla y
+     * chocaría con el índice único.
      */
     public function guardar(int $empresaId, string $tipo, ?int $ambitoId, string $texto, int $destinoId, ?int $usuarioId): void
     {
-        EquivalenciaImportacion::updateOrCreate(
+        EquivalenciaImportacion::query()->lockForUpdate()->updateOrCreate(
             [
                 'enterprise_id' => $empresaId,
                 'tipo' => $tipo,
