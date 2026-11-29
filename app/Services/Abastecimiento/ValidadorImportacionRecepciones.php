@@ -320,11 +320,12 @@ class ValidadorImportacionRecepciones
      * espacios y los separadores de miles se rechazan: «1,234» podría ser 1234 o 1.234.
      * También se rechaza lo que no cabe en la columna (decimal(14,2)): más de `$decimales`
      * decimales significativos (con 0 decimales, cualquier fracción distinta de cero).
+     * La comparte la importación por convenio (FilasImportacion).
      *
      * @param  array{0: string, 1: string, 2: string}  $campo  [sujeto, «es»|«son», adjetivo concordado]
      * @return array{0: ?string, 1: ?string} [valor, mensaje de error]
      */
-    private function numero(?string $texto, array $campo, int $decimales): array
+    public static function numero(?string $texto, array $campo, int $decimales): array
     {
         if ($texto === null) {
             return [null, null];
@@ -365,7 +366,7 @@ class ValidadorImportacionRecepciones
     }
 
     /** Texto del usuario recortado para reflejarlo en un mensaje sin inflarlo. */
-    private static function corto(string $texto): string
+    public static function corto(string $texto): string
     {
         return mb_strlen($texto) > self::MAX_MENSAJE ? mb_substr($texto, 0, self::MAX_MENSAJE).'…' : $texto;
     }
