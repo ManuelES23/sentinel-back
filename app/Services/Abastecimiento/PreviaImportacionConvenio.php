@@ -18,6 +18,9 @@ class PreviaImportacionConvenio
 
     public const MENSAJE_SIN_CALIBRE = 'Faltan columnas obligatorias: Size Name.';
 
+    /** Avisos que se listan uno por uno de cada tipo; el resto se resume en una línea. */
+    private const MAX_AVISOS = 5;
+
     public function __construct(private EquivalenciasImportacion $equivalencias) {}
 
     /**
@@ -94,7 +97,12 @@ class PreviaImportacionConvenio
             'recepciones' => $recepciones,
             'errores_filas' => $erroresFilas,
             'resumen' => $resumen,
-            'advertencias' => $this->advertencias($lectura['ignoradas_tipo'], $incluidas),
+            'advertencias' => array_merge(
+                $this->advertencias($lectura['ignoradas_tipo'], $incluidas),
+                $nuevas === [] ? [] : $this->avisoRezaga($convenio),
+                $this->documentosPartidos($filas, $grupos['grupos'], $incluidas),
+                $this->posiblesDuplicados($armador->capturadasSinCasar($recepciones)),
+            ),
             'pendientes' => $pendientes,
             // Cada condición que lo impide deja su pendiente.
             'puede_importar' => $pendientes === [],
@@ -188,5 +196,91 @@ class PreviaImportacionConvenio
         }
 
         return $advertencias;
+    }
+
+    /** @return list<string> el Excel no trae kilos ni rezaga, y con rezaga pactada hacen falta para pagar */
+    private function avisoRezaga(Convenio $convenio): array
+    {
+        $porcentaje = (float) $convenio->porcentaje_rezaga;
+        if ($porcentaje <= 0) {
+            return [];
+        }
+        // «3.00» sale como 3 y «2.50» como 2.5.
+        $texto = rtrim(rtrim(number_format($porcentaje, 2, '.', ''), '0'), '.');
+
+        return ["Las recepciones se importan sin kilos ni rezaga: este convenio acepta {$texto} % de rezaga"
+            .' y no se podrán pagar ni liquidar hasta capturarlos en cada una.'];
+    }
+
+    /**
+     * Documentos que entran incompletos: parte de sus filas está en un grupo sin reconocer que no se
+     * marcó. Los grupos de otro no cuentan: un documento compartido con ellos puede ser legítimo.
+     *
+     * @return list<string>
+     */
+    private function documentosPartidos(array $filas, array $grupos, array $incluidas): array
+    {
+        $sinMarcar = [];
+        foreach ($grupos as $grupo) {
+            if (! $grupo['marcado'] && $grupo['estado'] === 'sin_reconocer') {
+                $sinMarcar[$grupo['clave']] = true;
+            }
+        }
+        $fuera = [];
+        foreach ($filas as $f) {
+            if (isset($sinMarcar[$f['grupo']]) && $f['ticket_clave'] !== null) {
+                $fuera[$f['ticket_clave']] = ($fuera[$f['ticket_clave']] ?? 0) + 1;
+            }
+        }
+
+        // En el orden en que entran y con el texto del documento que entra.
+        $avisos = [];
+        foreach ($incluidas as $f) {
+            $clave = $f['ticket_clave'];
+            if ($clave === null || ! isset($fuera[$clave])) {
+                continue;
+            }
+            $cuantas = $fuera[$clave] === 1 ? '1 fila' : "{$fuera[$clave]} filas";
+            $avisos[$clave] ??= 'El documento '.ValidadorImportacionRecepciones::corto($f['ticket'])
+                ." también trae {$cuantas} de grupos no marcados.";
+        }
+
+        return $this->topar(array_values($avisos), fn (int $resto) => 'Y '
+            .($resto === 1 ? '1 documento' : "{$resto} documentos").' más con filas de grupos no marcados.');
+    }
+
+    /**
+     * Lo ya capturado en las fechas de las nuevas sin un documento del archivo que lo case (capturas a
+     * mano o sin ticket): puede ser lo mismo que se está por importar.
+     *
+     * @param  array<string, list<array{folio: string, sin_ticket: bool}>>  $capturadas  por fecha
+     * @return list<string>
+     */
+    private function posiblesDuplicados(array $capturadas): array
+    {
+        $avisos = [];
+        foreach ($capturadas as $fecha => $delDia) {
+            $folios = implode(', ', array_map(
+                fn (array $r) => $r['folio'].($r['sin_ticket'] ? ' sin ticket' : ''),
+                $delDia,
+            ));
+            $avisos[] = 'El convenio ya tiene recepciones el '.ReglasRecepcion::corta($fecha)
+                ." ({$folios}): revisa que no se dupliquen.";
+        }
+
+        return $this->topar($avisos, fn (int $resto) => 'Y '.($resto === 1 ? '1 fecha' : "{$resto} fechas")
+            .' más con recepciones ya capturadas: revisa que no se dupliquen.');
+    }
+
+    /**
+     * @param  list<string>  $avisos
+     * @param  callable(int): string  $resumen  la línea por los que no caben
+     * @return list<string>
+     */
+    private function topar(array $avisos, callable $resumen): array
+    {
+        $resto = count($avisos) - self::MAX_AVISOS;
+
+        return $resto <= 0 ? $avisos : [...array_slice($avisos, 0, self::MAX_AVISOS), $resumen($resto)];
     }
 }

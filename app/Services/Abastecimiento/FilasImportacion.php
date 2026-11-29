@@ -34,7 +34,8 @@ class FilasImportacion
         return array_map(function (array $fila) use ($clave, $usaCalibres) {
             $errores = [];
             foreach (self::CAMPOS as $campo) {
-                if (self::esErrorExcel($fila[$campo])) {
+                // Sin calibres, «Size Name» no se usa: lo que traiga no estorba.
+                if (($usaCalibres || $campo !== 'calibre') && self::esErrorExcel($fila[$campo])) {
                     $errores[] = "La celda de {$campo} trae un error de Excel ({$fila[$campo]}).";
                 }
             }

@@ -6,13 +6,15 @@ use App\Models\Abastecimiento\Convenio;
 use App\Models\Abastecimiento\Liquidacion;
 use App\Models\Abastecimiento\Recepcion;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
  * Convierte las filas incluidas en recepciones (una por documento; sin documento, una por fecha)
  * y decide su estado: ya registrada, con error o nueva. Las reglas de negocio son las de
  * ReglasRecepcion. Número constante de consultas: recepciones con ticket del convenio (con sus
- * renglones) y liquidación. Requiere `precios` y `calibres` cargados en el convenio.
+ * renglones), liquidación y las capturadas en las fechas de las nuevas. Requiere `precios` y
+ * `calibres` cargados en el convenio.
  */
 class RecepcionesImportacion
 {
@@ -112,6 +114,46 @@ class RecepcionesImportacion
         }
 
         return array_merge($recepcion, ['estado' => $errores === [] ? 'nueva' : 'error', 'errores' => $errores]);
+    }
+
+    /**
+     * Recepciones vivas del convenio en las fechas de las nuevas cuyo ticket no es el de ningún
+     * documento ya registrado del archivo. Una consulta (ninguna si no hay nuevas).
+     *
+     * @param  list<array<string, mixed>>  $recepciones  resultado de `armar`
+     * @return array<string, list<array{folio: string, sin_ticket: bool}>> fecha (de menor a mayor) => sus recepciones
+     */
+    public function capturadasSinCasar(array $recepciones): array
+    {
+        $fechas = [];
+        $casados = [];
+        foreach ($recepciones as $r) {
+            if ($r['estado'] === 'nueva') {
+                $fechas[$r['fecha']] = true;
+            } elseif ($r['estado'] === 'ya_registrada') {
+                $casados[ValidadorImportacionRecepciones::normalizarTicket($r['ticket'])] = true;
+            }
+        }
+        if ($fechas === []) {
+            return [];
+        }
+
+        $delConvenio = Recepcion::where('convenio_id', $this->convenio->id)
+            // `date()` porque SQLite guarda la columna con hora.
+            ->whereIn(DB::raw('date(fecha)'), array_keys($fechas))
+            ->orderBy('fecha')->orderBy('id')
+            ->get(['id', 'folio', 'fecha', 'ticket_proveedor']);
+
+        $porFecha = [];
+        foreach ($delConvenio as $r) {
+            $ticket = ValidadorImportacionRecepciones::normalizarTicket((string) $r->ticket_proveedor);
+            if ($ticket !== '' && isset($casados[$ticket])) {
+                continue;
+            }
+            $porFecha[$r->fecha->format('Y-m-d')][] = ['folio' => $r->folio, 'sin_ticket' => $ticket === ''];
+        }
+
+        return $porFecha;
     }
 
     /** ¿Todos sus calibres están emparejados? */

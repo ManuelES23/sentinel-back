@@ -877,6 +877,186 @@ class PreviaImportacionConvenioTest extends TestCase
         $this->assertFalse($r['puede_importar']);
     }
 
+    // --- Avisos ------------------------------------------------------------------
+
+    private function avisoRezaga(string $porcentaje): string
+    {
+        return "Las recepciones se importan sin kilos ni rezaga: este convenio acepta {$porcentaje} % de rezaga"
+            .' y no se podrán pagar ni liquidar hasta capturarlos en cada una.';
+    }
+
+    public function test_avisa_la_rezaga_pactada_sin_ceros_de_sobra(): void
+    {
+        foreach (['3' => 3, '2.5' => 2.5, '10' => 10] as $texto => $porcentaje) {
+            $convenio = $this->porCalibre([$this->c10], ['porcentaje_rezaga' => $porcentaje]);
+
+            $r = $this->armar([$this->fila()], convenio: $convenio);
+
+            $this->assertSame([$this->avisoRezaga((string) $texto)], $r['advertencias']);
+            $this->assertTrue($r['puede_importar']);
+        }
+    }
+
+    public function test_sin_rezaga_pactada_o_sin_recepciones_nuevas_no_avisa(): void
+    {
+        $this->assertSame([], $this->armar([$this->fila()])['advertencias']);
+
+        $convenio = $this->porCalibre([$this->c10], ['porcentaje_rezaga' => 3]);
+        $this->crearRecepcionConRenglones($convenio, [['calibre_id' => $this->c10->id, 'cantidad' => 285]], ['ticket_proveedor' => 'TAV-001-FL']);
+
+        $this->assertSame([], $this->armar([$this->fila()], convenio: $convenio)['advertencias']);
+    }
+
+    public function test_un_documento_con_filas_de_grupos_sin_reconocer_sin_marcar_avisa(): void
+    {
+        $r = $this->armar([
+            $this->fila(),
+            $this->fila(['productor' => 'Tavari Group', 'documento' => ' tav-001-fl ']),
+            $this->fila(['productor' => 'Tavari Group']),
+            $this->fila(['documento' => 'TAV-002-FL']),
+            $this->fila(['productor' => 'Otro Grower', 'documento' => 'TAV-002-FL']),
+            // Su documento no entra: no hay nada partido.
+            $this->fila(['productor' => 'Otro Grower', 'documento' => 'ZZZ']),
+            $this->fila(['productor' => 'Otro Grower', 'documento' => null]),
+        ]);
+
+        $this->assertSame([
+            'El documento TAV-001-FL también trae 2 filas de grupos no marcados.',
+            'El documento TAV-002-FL también trae 1 fila de grupos no marcados.',
+        ], $r['advertencias']);
+        $this->assertTrue($r['puede_importar']);
+    }
+
+    public function test_un_documento_compartido_con_un_grupo_de_otro_o_ya_marcado_no_avisa(): void
+    {
+        $filas = [
+            $this->fila(),
+            $this->deSplendid(['documento' => 'TAV-001-FL']),
+            $this->fila(['productor' => 'Tavari Group']),
+        ];
+
+        $r = $this->armar($filas, ['grupos' => [self::TAVARI, 'tavari group|mangoes|kent']]);
+
+        $this->assertSame([], $r['advertencias']);
+    }
+
+    public function test_los_avisos_de_documentos_partidos_se_topan_en_cinco(): void
+    {
+        $armar = function (int $documentos): array {
+            $filas = [];
+            for ($i = 1; $i <= $documentos; $i++) {
+                $filas[] = $this->fila(['documento' => "DOC-{$i}"]);
+                $filas[] = $this->fila(['documento' => "DOC-{$i}", 'productor' => 'Tavari Group']);
+            }
+
+            return $this->armar($filas)['advertencias'];
+        };
+
+        $this->assertCount(5, $armar(5));
+
+        $seis = $armar(6);
+        $this->assertCount(6, $seis);
+        $this->assertSame('El documento DOC-5 también trae 1 fila de grupos no marcados.', $seis[4]);
+        $this->assertSame('Y 1 documento más con filas de grupos no marcados.', $seis[5]);
+
+        $this->assertSame('Y 3 documentos más con filas de grupos no marcados.', $armar(8)[5]);
+    }
+
+    public function test_el_documento_del_aviso_se_recorta(): void
+    {
+        $largo = str_repeat('A', 61);
+
+        $r = $this->armar([$this->fila(['documento' => $largo]), $this->fila(['documento' => $largo, 'productor' => 'Tavari Group'])]);
+
+        $this->assertSame(
+            ['El documento '.str_repeat('A', 60).'… también trae 1 fila de grupos no marcados.'],
+            $r['advertencias'],
+        );
+    }
+
+    private function capturada(array $over = [], ?Convenio $convenio = null): string
+    {
+        return $this->crearRecepcionConRenglones(
+            $convenio ?? $this->convenio,
+            [['calibre_id' => $this->c10->id, 'cantidad' => 285]],
+            $over + ['fecha' => '2026-11-06'],
+        )->folio;
+    }
+
+    public function test_avisa_recepciones_ya_capturadas_en_las_fechas_de_las_nuevas(): void
+    {
+        $sinTicket = $this->capturada();
+        $conOtroTicket = $this->capturada(['ticket_proveedor' => 'A MANO']);
+        $otroDia = $this->capturada(['fecha' => '2026-11-05']);
+        // Ninguna de estas cuenta: ya casada con un documento, borrada, de otro convenio o de otra fecha.
+        $this->capturada(['ticket_proveedor' => 'tav-009-fl ']);
+        $this->capturada(['ticket_proveedor' => 'TAV-009-FL']);
+        $this->crearRecepcion($this->convenio, ['fecha' => '2026-11-06'])->delete();
+        $this->capturada(convenio: $this->porCalibre([$this->c10]));
+        $this->capturada(['fecha' => '2026-11-07']);
+
+        $r = $this->armar([
+            $this->fila(),
+            $this->fila(['documento' => null, 'fecha' => '2026-11-05']),
+            $this->fila(['documento' => 'TAV-009-FL']),
+        ]);
+
+        $this->assertSame(['nueva', 'nueva', 'ya_registrada'], array_column($r['recepciones'], 'estado'));
+        $this->assertSame([
+            "El convenio ya tiene recepciones el 5 nov ({$otroDia} sin ticket): revisa que no se dupliquen.",
+            "El convenio ya tiene recepciones el 6 nov ({$sinTicket} sin ticket, {$conOtroTicket}): revisa que no se dupliquen.",
+        ], array_values(array_filter($r['advertencias'], fn (string $a) => str_starts_with($a, 'El convenio'))));
+        $this->assertTrue($r['puede_importar']);
+    }
+
+    public function test_las_fechas_sin_recepciones_nuevas_no_avisan_duplicados(): void
+    {
+        $this->capturada(['ticket_proveedor' => 'TAV-001-FL']);
+        $this->capturada(['fecha' => '2026-11-07']);
+
+        // Ya registrada el día 6; con error el día 7.
+        $r = $this->armar([$this->fila(), $this->fila(['documento' => 'B', 'fecha' => '2026-11-07', 'cantidad' => '0'])]);
+
+        $this->assertSame(['ya_registrada', 'error'], array_column($r['recepciones'], 'estado'));
+        $this->assertSame([], $r['advertencias']);
+    }
+
+    public function test_los_avisos_de_posibles_duplicados_se_topan_en_cinco_fechas(): void
+    {
+        $armar = function (int $dias): array {
+            $filas = [];
+            for ($dia = 1; $dia <= $dias; $dia++) {
+                $filas[] = $this->fila(['documento' => "DOC-{$dia}", 'fecha' => sprintf('2026-11-%02d', $dia)]);
+            }
+
+            return $this->armar($filas)['advertencias'];
+        };
+        for ($dia = 1; $dia <= 8; $dia++) {
+            $this->capturada(['fecha' => sprintf('2026-11-%02d', $dia)]);
+        }
+
+        $this->assertCount(5, $armar(5));
+
+        $seis = $armar(6);
+        $this->assertCount(6, $seis);
+        $this->assertStringStartsWith('El convenio ya tiene recepciones el 5 nov (', $seis[4]);
+        $this->assertSame('Y 1 fecha más con recepciones ya capturadas: revisa que no se dupliquen.', $seis[5]);
+
+        $this->assertSame('Y 3 fechas más con recepciones ya capturadas: revisa que no se dupliquen.', $armar(8)[5]);
+    }
+
+    public function test_un_convenio_sin_calibres_ignora_los_errores_de_excel_en_size_name(): void
+    {
+        $convenio = $this->clasico();
+
+        $r = $this->armar([$this->fila(['calibre' => '#N/A']), $this->fila(['calibre' => '#REF!'])], convenio: $convenio);
+
+        $this->assertSame([], $r['errores_filas']);
+        $this->assertSame('nueva', $r['recepciones'][0]['estado']);
+        $this->assertSame(570, $r['recepciones'][0]['cantidad']);
+        $this->assertTrue($r['puede_importar']);
+    }
+
     public function test_trescientas_recepciones_no_hacen_una_consulta_por_recepcion(): void
     {
         $this->crearRecepcionConRenglones($this->convenio, [['calibre_id' => $this->c10->id, 'cantidad' => 285]], ['ticket_proveedor' => 'DOC-1']);
