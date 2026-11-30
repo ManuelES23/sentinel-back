@@ -262,7 +262,8 @@ class ImportarExcelConvenioTest extends TestCase
     {
         $filas = [$this->renglon('TAV-001-FL', 'Calibre 10', 10, productor: 'Grupo Tavari S.A.C', variedad: 'Kent')];
 
-        foreach ([null, '', '{}', '{"grupos":null,"calibres":{},"tipo_carga_id":null}', '{"calibres":[]}'] as $elecciones) {
+        $sinCorregir = ['{"corregir":[]}', '{"corregir":null}', '{"corregir":["no|esta|aqui"]}'];
+        foreach ([null, '', '{}', '{"grupos":null,"calibres":{},"tipo_carga_id":null}', '{"calibres":[]}', ...$sinCorregir] as $elecciones) {
             $this->previa($filas, $elecciones)->assertOk()
                 ->assertJsonPath('data.grupos.0.marcado', true)
                 ->assertJsonPath('data.puede_importar', true);
@@ -464,12 +465,19 @@ class ImportarExcelConvenioTest extends TestCase
 
     public function test_elecciones_mal_formadas_son_422(): void
     {
+        $this->productor('Splendid Farms SPR de RL');
         $casos = [
             'elecciones' => ['no es json', '[]', '[1,2]', '"grupos"', 'null', '5', '{"grupos":'],
             'elecciones.grupos' => ['{"grupos":"x"}', '{"grupos":[1]}', '{"grupos":{"a":"b"}}', '{"grupos":[null]}', '{"grupos":false}'],
             'elecciones.calibres' => [
                 '{"calibres":[1]}', '{"calibres":"x"}', '{"calibres":{"10\'s":"abc"}}', '{"calibres":{"10\'s":1.5}}',
                 '{"calibres":{"10\'s":null}}', '{"calibres":{"10\'s":[1]}}', '{"calibres":{"10\'s":999999}}',
+            ],
+            'elecciones.corregir' => [
+                '{"corregir":"x"}', '{"corregir":[1]}', '{"corregir":{"a":"b"}}', '{"corregir":{}}', '{"corregir":[null]}',
+                '{"corregir":false}',
+                // Presentes en el archivo y no corregibles: de otro por nombre y sin reconocer.
+                '{"corregir":["splendid farms spr de rl|corn|yellow"]}', '{"corregir":["tavari peru sac|mangoes|kent export"]}',
             ],
             'elecciones.tipo_carga_id' => ['{"tipo_carga_id":"x"}', '{"tipo_carga_id":true}', '{"tipo_carga_id":[1]}', '{"tipo_carga_id":999999}'],
         ];
@@ -574,6 +582,104 @@ class ImportarExcelConvenioTest extends TestCase
                 DB::rollBack();
             }
         }
+    }
+
+    private function productor(string $nombre): Productor
+    {
+        return Productor::create([
+            'enterprise_id' => $this->sbp->id, 'nombre' => $nombre, 'tipo' => 'productor', 'is_active' => true,
+        ]);
+    }
+
+    /** El error a corregir: el archivo de Tavari se importó al convenio de otro productor. */
+    private function importadoAlConvenioEquivocado(): Convenio
+    {
+        $otro = $this->crearConvenioPorCalibre(
+            $this->sbp,
+            [['calibre' => $this->c10], ['calibre' => $this->c12]],
+            $this->datosConvenio(['productor_id' => $this->productor('Splendid Farms SPR de RL')->id]),
+        );
+        $this->importar($this->filas(), $this->elecciones(), $otro)->assertCreated();
+
+        return $otro;
+    }
+
+    /** @return array<string, int> clave => destino de las equivalencias de productor y variedad */
+    private function emparejamientos(): array
+    {
+        return EquivalenciaImportacion::whereIn('tipo', ['productor', 'variedad'])->orderBy('clave')
+            ->pluck('destino_id', 'clave')->all();
+    }
+
+    public function test_corregir_al_importar_cambia_el_emparejamiento_y_el_convenio_anterior_lo_ve_de_otro(): void
+    {
+        $otro = $this->importadoAlConvenioEquivocado();
+        $this->assertSame($otro->productor_id, $this->emparejamientos()['tavari peru sac']);
+        $filas = [$this->renglon('TAV-001-FL', '10´s', 100), $this->renglon('TAV-004-FL', '10´s', 4)];
+
+        $this->previa($filas)->assertOk()
+            ->assertJsonPath('data.grupos.0.estado', 'de_otro')
+            ->assertJsonPath('data.grupos.0.motivo', 'Emparejado antes con otro productor (Splendid Farms SPR de RL).')
+            ->assertJsonPath('data.grupos.0.corregible', true)
+            ->assertJsonPath('data.grupos.0.corregir', false)
+            ->assertJsonPath('data.grupos.0.marcado', false)
+            ->assertJsonPath('data.puede_importar', false);
+        $this->importar($filas, ['grupos' => [self::GRUPO]])->assertStatus(422)->assertJsonValidationErrors('elecciones.grupos');
+
+        $corregir = ['grupos' => [], 'corregir' => [self::GRUPO]];
+        $antes = $this->huella();
+        $previa = $this->previa($filas, $corregir)->assertOk()
+            ->assertJsonPath('data.grupos.0.corregir', true)
+            ->assertJsonPath('data.grupos.0.marcado', true)
+            ->assertJsonPath('data.puede_importar', true);
+        $registrada = Recepcion::where('convenio_id', $otro->id)->where('ticket_proveedor', 'TAV-001-FL')->firstOrFail();
+        $this->assertContains(
+            "El documento TAV-001-FL ya está registrado en el convenio {$otro->folio}"
+                ." (recepción {$registrada->folio}): si fue un error, bórrala allá.",
+            $previa->json('data.advertencias'),
+        );
+        // La vista previa no cambia nada.
+        $this->assertSame($antes, $this->huella());
+        $this->assertSame($otro->productor_id, $this->emparejamientos()['tavari peru sac']);
+
+        $this->importar($filas, $corregir)->assertCreated()->assertJsonPath('data.importadas', 2);
+
+        $this->assertSame(
+            ['mangoes|kent export' => $this->kent->id, 'tavari peru sac' => $this->tavari->id],
+            $this->emparejamientos(),
+        );
+        $this->assertSame(2, Recepcion::where('convenio_id', $this->convenio->id)->count());
+        // No borra ni mueve nada del otro convenio.
+        $this->assertSame(2, Recepcion::where('convenio_id', $otro->id)->count());
+        $this->previa($filas)->assertOk()->assertJsonPath('data.grupos.0.estado', 'del_convenio');
+        $this->previa($filas, null, $otro)->assertOk()
+            ->assertJsonPath('data.grupos.0.estado', 'de_otro')
+            ->assertJsonPath('data.grupos.0.motivo', 'Emparejado antes con otro productor (Grupo Tavari S.A.C).')
+            ->assertJsonPath('data.grupos.0.corregible', true);
+    }
+
+    public function test_si_la_importacion_responde_422_el_emparejamiento_no_cambia(): void
+    {
+        $otro = $this->importadoAlConvenioEquivocado();
+        $antes = [$this->huella(), $this->emparejamientos()];
+        $corregir = $this->elecciones(['grupos' => [], 'corregir' => [self::GRUPO]]);
+
+        // Una recepción fuera de la vigencia bloquea todo el archivo.
+        $this->importar([...$this->filas(), $this->renglon('TAV-OCT', '10´s', 10, '10/30/2026')], $corregir)
+            ->assertStatus(422)->assertJsonPath('message', 'No se importó nada: 1 recepción tiene errores.');
+        $this->assertSame($antes, [$this->huella(), $this->emparejamientos()]);
+
+        // Todo ya registrado en este convenio: no hay nada que importar y la equivalencia sigue igual.
+        foreach (['TAV-001-FL' => '2026-11-05', 'TAV-002-FL' => '2026-11-06'] as $ticket => $fecha) {
+            $this->crearRecepcionConRenglones($this->convenio, [['calibre_id' => $this->c10->id, 'cantidad' => 1]], [
+                'fecha' => $fecha, 'ticket_proveedor' => $ticket,
+            ]);
+        }
+        $antes = [$this->huella(), $this->emparejamientos()];
+        $this->importar($this->filas(), $corregir)->assertStatus(422)
+            ->assertJsonPath('message', 'No se importó nada: No hay recepciones nuevas en el archivo.');
+        $this->assertSame($antes, [$this->huella(), $this->emparejamientos()]);
+        $this->assertSame($otro->productor_id, $this->emparejamientos()['tavari peru sac']);
     }
 
     public function test_difunde_recepcion_imported(): void
