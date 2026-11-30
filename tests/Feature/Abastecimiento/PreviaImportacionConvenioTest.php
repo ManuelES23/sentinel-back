@@ -260,6 +260,56 @@ class PreviaImportacionConvenioTest extends TestCase
         $this->assertFalse($grupo['marcado']);
     }
 
+    public function test_una_variedad_que_por_nombre_es_de_otro_cultivo_no_se_puede_marcar(): void
+    {
+        $this->variedad('Elote', 'Amarillo');
+        $filas = [$this->fila(['producto' => 'Corn', 'variedad' => 'Amarillo'])];
+        $clave = 'grupo tavari sac|corn|amarillo';
+
+        $r = $this->armar($filas);
+
+        $grupo = $this->grupo($r, $clave);
+        $this->assertSame('de_otro', $grupo['estado']);
+        $this->assertSame('Es de otra variedad (Amarillo).', $grupo['motivo']);
+        $this->assertFalse($grupo['corregible']);
+        $this->assertFalse($grupo['marcado']);
+        $this->assertSame([], $r['_equivalencias']);
+
+        foreach (['grupos', 'corregir'] as $eleccion) {
+            $errores = $this->errores422(fn () => $this->armar($filas, [$eleccion => [$clave]]));
+            $this->assertSame(["elecciones.{$eleccion}"], array_keys($errores));
+        }
+    }
+
+    public function test_un_productor_sin_reconocer_con_variedad_de_otro_cultivo_es_de_otro(): void
+    {
+        $this->variedad('Elote', 'Amarillo');
+
+        $r = $this->armar([$this->fila(['productor' => 'Tavari Group', 'producto' => 'Corn', 'variedad' => 'Amarillo'])]);
+
+        $grupo = $this->grupo($r, 'tavari group|corn|amarillo');
+        $this->assertSame(['de_otro', 'Es de otra variedad (Amarillo).'], [$grupo['estado'], $grupo['motivo']]);
+    }
+
+    public function test_el_nombre_de_la_variedad_del_convenio_repetido_en_otro_cultivo_sigue_siendo_del_convenio(): void
+    {
+        $this->variedad('Elote', 'Kent');
+
+        $r = $this->armar([$this->fila()]);
+
+        $this->assertSame('del_convenio', $this->grupo($r, self::TAVARI)['estado']);
+    }
+
+    public function test_una_equivalencia_hacia_el_convenio_gana_sobre_un_nombre_de_otro_cultivo(): void
+    {
+        $this->variedad('Elote', 'Amarillo');
+        $this->equivalencia('variedad', null, 'corn|amarillo', $this->kent->id);
+
+        $r = $this->armar([$this->fila(['producto' => 'Corn', 'variedad' => 'Amarillo'])]);
+
+        $this->assertSame('del_convenio', $this->grupo($r, 'grupo tavari sac|corn|amarillo')['estado']);
+    }
+
     public function test_una_equivalencia_hacia_otro_gana_sobre_el_nombre(): void
     {
         $this->equivalencia('productor', null, 'grupo tavari sac', $this->splendid->id);

@@ -133,8 +133,10 @@ class GruposImportacion
     }
 
     /**
-     * Un lado del grupo (productor o variedad): a qué resuelve, el nombre del registro si es otro que
+     * Un lado del grupo (productor o variedad): a qué resuelve, el nombre del registro si es de otro que
      * el del convenio y si, sin ser el del convenio, el catálogo solo por nombre dice que es de otro.
+     * Un lado que no resuelve pero cuyo nombre está en el catálogo (una variedad de otro cultivo) también
+     * es de otro.
      *
      * @param  array<int, string>  $existentes  id => nombre de los registros vivos
      * @param  list<int>  $porNombre  con los que se resuelve
@@ -145,11 +147,13 @@ class GruposImportacion
     {
         $id = $this->resolver($equivalencia, $existentes, $porNombre, $delConvenio);
         $segunNombre = $this->resolver(null, $existentes, $enCatalogo, $delConvenio);
+        $otroPorNombre = $id !== $delConvenio && $segunNombre !== null && $segunNombre !== $delConvenio;
+        $otro = $id ?? ($otroPorNombre ? $segunNombre : null);
 
         return [
             'id' => $id,
-            'otro' => $id === null || $id === $delConvenio ? null : ($existentes[$id] ?? "#{$id}"),
-            'otro_por_nombre' => $id !== $delConvenio && $segunNombre !== null && $segunNombre !== $delConvenio,
+            'otro' => $otro === null || $otro === $delConvenio ? null : ($existentes[$otro] ?? "#{$otro}"),
+            'otro_por_nombre' => $otroPorNombre,
         ];
     }
 
@@ -174,8 +178,7 @@ class GruposImportacion
 
     /**
      * Es corregible un grupo de otro cuando ningún lado es de otro por nombre: cada lado que apunta a
-     * otro registro lo hace solo por una equivalencia guardada. Un lado sin reconocer cuyo nombre es el de
-     * una variedad de otro cultivo también lo impide.
+     * otro registro lo hace solo por una equivalencia guardada.
      *
      * @param  array{id: ?int, otro: ?string, otro_por_nombre: bool}  $productor
      * @param  array{id: ?int, otro: ?string, otro_por_nombre: bool}  $variedad
