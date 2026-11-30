@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\CRM;
 
 use App\Services\CRM\ImportacionClientes\LectorClientes;
 use App\Services\CRM\ImportacionClientes\PlanImportacionClientes;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Http\JsonResponse;
@@ -44,7 +45,7 @@ class ImportacionClientesController extends CrmBaseController
 
         $request->validate(
             ['archivo' => 'required|file|mimes:xlsx|max:10240'],
-            ['archivo.required' => 'Elige el archivo de Excel.', 'archivo.mimes' => 'El archivo debe ser Excel (.xlsx).', 'archivo.max' => 'El archivo pesa más de 10 MB.'],
+            ['archivo.required' => IdiomaCrm::t('Elige el archivo de Excel.'), 'archivo.mimes' => IdiomaCrm::t('El archivo debe ser Excel (.xlsx).'), 'archivo.max' => IdiomaCrm::t('El archivo pesa más de 10 MB.')],
         );
 
         $this->borrarRevisionesViejas();
@@ -52,7 +53,7 @@ class ImportacionClientesController extends CrmBaseController
         $uuid = (string) Str::uuid();
         $ruta = $request->file('archivo')->storeAs(self::CARPETA, $uuid.'.xlsx', 'local');
         if ($ruta === false) {
-            return $this->jsonError('No se pudo guardar el archivo; inténtalo de nuevo.', 422);
+            return $this->jsonError(IdiomaCrm::t('No se pudo guardar el archivo; inténtalo de nuevo.'), 422);
         }
 
         try {
@@ -71,7 +72,7 @@ class ImportacionClientesController extends CrmBaseController
             'ruta' => $ruta,
         ], now()->addHours(self::VIGENCIA_HORAS));
 
-        return $this->jsonSuccess(['token' => $uuid, 'resumen' => $plan['resumen']], 'Archivo revisado');
+        return $this->jsonSuccess(['token' => $uuid, 'resumen' => $plan['resumen']], IdiomaCrm::t('Archivo revisado'));
     }
 
     /** POST /crm/clientes/importar {token, vendedores: {texto: id|null}, dominios_internos?: string[]} */
@@ -93,7 +94,7 @@ class ImportacionClientesController extends CrmBaseController
             'dominios_internos' => 'sometimes|array',
             'dominios_internos.*' => 'string|max:255',
         ], [
-            'vendedores.*.vendedor_id.exists' => 'Uno de los vendedores elegidos no pertenece a esta empresa.',
+            'vendedores.*.vendedor_id.exists' => IdiomaCrm::t('Uno de los vendedores elegidos no pertenece a esta empresa.'),
         ]);
         $mapeo = [];
         foreach ($datos['vendedores'] as $par) {
@@ -106,7 +107,7 @@ class ImportacionClientesController extends CrmBaseController
             || (int) $guardado['user_id'] !== (int) Auth::id()
             || (int) $guardado['empresa_id'] !== (int) $empresaId
             || ! Storage::disk('local')->exists($guardado['ruta'])) {
-            return $this->jsonError(self::VENCIDA, 422);
+            return $this->jsonError(IdiomaCrm::t(self::VENCIDA), 422);
         }
 
         try {
@@ -119,7 +120,7 @@ class ImportacionClientesController extends CrmBaseController
         // los mismos «nuevos» y los crearían dos veces (la clave no es única en la BD).
         $candado = Cache::lock('crm_import_clientes_empresa_'.$empresaId, 300);
         if (! $candado->get()) {
-            return $this->jsonError('Ya hay una importación de clientes en curso en esta empresa; inténtalo en un momento.', 409);
+            return $this->jsonError(IdiomaCrm::t('Ya hay una importación de clientes en curso en esta empresa; inténtalo en un momento.'), 409);
         }
 
         try {
@@ -140,7 +141,7 @@ class ImportacionClientesController extends CrmBaseController
             // El token se gasta solo aquí: un 403 de arriba no lo consume, y con el
             // candado tomado un doble envío encuentra el token ya usado.
             if (Cache::pull($llave) === null) {
-                return $this->jsonError(self::VENCIDA, 422);
+                return $this->jsonError(IdiomaCrm::t(self::VENCIDA), 422);
             }
 
             $aplicado = $this->plan->aplicar($plan);
@@ -150,7 +151,7 @@ class ImportacionClientesController extends CrmBaseController
 
         Storage::disk('local')->delete($guardado['ruta']);
 
-        return $this->jsonSuccess($aplicado, 'Clientes importados');
+        return $this->jsonSuccess($aplicado, IdiomaCrm::t('Clientes importados'));
     }
 
     private function llave(string $token): string

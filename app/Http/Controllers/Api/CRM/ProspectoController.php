@@ -15,6 +15,7 @@ use App\Models\CRM\CrmProspecto;
 use App\Services\CRM\SeguimientoService;
 use App\Services\CRM\VendedorActualService;
 use App\Services\CRM\VisibilidadOportunidades;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Database\Eloquent\Collection;
@@ -48,7 +49,7 @@ class ProspectoController extends CrmBaseController
     public function index(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
 
         $query = CrmProspecto::query()
             ->where('empresa_id', $empresaId)
@@ -102,7 +103,7 @@ class ProspectoController extends CrmBaseController
     public function store(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         $this->exigirPermisoSubmodulo($empresaId, 'prospectos', 'prospectos', 'crear', 'No tienes permiso para crear prospectos.');
 
         $validated = $request->validate([
@@ -135,7 +136,7 @@ class ProspectoController extends CrmBaseController
 
         $this->difundir(new ProspectoUpdated('created', $prospecto->toArray()));
 
-        return $this->jsonSuccess($prospecto, 'Prospecto creado exitosamente', 201);
+        return $this->jsonSuccess($prospecto, IdiomaCrm::t('Prospecto creado exitosamente'), 201);
     }
 
     /**
@@ -146,7 +147,7 @@ class ProspectoController extends CrmBaseController
     public function storeRapido(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         $this->exigirPermisoSubmodulo($empresaId, 'prospectos', 'prospectos', 'crear', 'No tienes permiso para crear prospectos.');
 
         $validated = $request->validate(array_merge([
@@ -169,7 +170,7 @@ class ProspectoController extends CrmBaseController
             'contacto.email' => 'nullable|email|max:255',
             'contacto.telefono' => 'nullable|string|max:50',
         ], $this->seguimientos->reglasSiguiente('primer_contacto', $empresaId)), array_merge(
-            ['email.unique' => 'Ya existe un prospecto con este correo.'],
+            ['email.unique' => IdiomaCrm::t('Ya existe un prospecto con este correo.')],
             $this->seguimientos->mensajesSiguiente('primer_contacto'),
         ));
 
@@ -232,7 +233,7 @@ class ProspectoController extends CrmBaseController
             $this->difundir(new AgendaUpdated('created', $evento->load(['vendedor:id,nombre', 'etiqueta:id,nombre', 'contacto:id,nombre,cargo'])->toArray()));
         }
 
-        return $this->jsonSuccess(['prospecto' => $prospecto, 'evento' => $evento], 'Prospecto creado exitosamente', 201);
+        return $this->jsonSuccess(['prospecto' => $prospecto, 'evento' => $evento], IdiomaCrm::t('Prospecto creado exitosamente'), 201);
     }
 
     /**
@@ -271,7 +272,7 @@ class ProspectoController extends CrmBaseController
 
         $this->difundir(new ProspectoUpdated('updated', $prospecto->toArray()));
 
-        return $this->jsonSuccess($prospecto, 'Prospecto actualizado exitosamente');
+        return $this->jsonSuccess($prospecto, IdiomaCrm::t('Prospecto actualizado exitosamente'));
     }
 
     /**
@@ -289,7 +290,7 @@ class ProspectoController extends CrmBaseController
 
         $this->difundir(new ProspectoUpdated('deleted', $data));
 
-        return $this->jsonSuccess(null, 'Prospecto eliminado exitosamente');
+        return $this->jsonSuccess(null, IdiomaCrm::t('Prospecto eliminado exitosamente'));
     }
 
     /**
@@ -374,7 +375,7 @@ class ProspectoController extends CrmBaseController
             $this->difundir(new OportunidadUpdated('updated', $oportunidad->toArray()));
         }
 
-        return $this->jsonSuccess($cliente, 'Prospecto convertido a cliente exitosamente', 201);
+        return $this->jsonSuccess($cliente, IdiomaCrm::t('Prospecto convertido a cliente exitosamente'), 201);
     }
 
     /**
@@ -417,7 +418,7 @@ class ProspectoController extends CrmBaseController
             $request->user()?->name,
         ));
 
-        return $this->jsonSuccess($prospecto, 'Vendedor asignado exitosamente');
+        return $this->jsonSuccess($prospecto, IdiomaCrm::t('Vendedor asignado exitosamente'));
     }
 
     /**
