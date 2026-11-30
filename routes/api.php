@@ -51,6 +51,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/', [App\Http\Controllers\Api\ProfileController::class, 'update']);
         Route::post('/', [App\Http\Controllers\Api\ProfileController::class, 'update']); // Para FormData
         Route::put('/password', [App\Http\Controllers\Api\ProfileController::class, 'changePassword']);
+        Route::put('/idioma', [App\Http\Controllers\Api\ProfileController::class, 'actualizarIdioma']);
         Route::post('/vacation-request', [App\Http\Controllers\Api\ProfileController::class, 'requestVacation']);
         Route::delete('/vacation-request/{vacationRequest}', [App\Http\Controllers\Api\ProfileController::class, 'cancelVacationRequest']);
         Route::get('/vacation-history', [App\Http\Controllers\Api\ProfileController::class, 'vacationHistory']);
