@@ -18,6 +18,7 @@ use App\Services\CRM\VentaNoRegistrableException;
 use App\Services\CRM\VentaOportunidadService;
 use App\Services\CRM\VersionesCotizacion;
 use App\Services\CRM\VisibilidadOportunidades;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Http\JsonResponse;
@@ -154,6 +155,7 @@ class CotizacionController extends CrmBaseController
             'vigencia_dias' => 'nullable|integer|min:1',
             'descuento_global_pct' => 'nullable|numeric|min:0|max:100',
             'notas' => 'nullable|string',
+            'idioma' => 'nullable|in:es,en',
             'lineas' => 'required|array|min:1',
             'lineas.*.producto_id' => ['required', 'integer', $this->existeEnEmpresa('crm_productos', $empresaId)],
             'lineas.*.calibre' => 'nullable|string|max:100',
@@ -161,6 +163,8 @@ class CotizacionController extends CrmBaseController
             'lineas.*.cantidad' => 'required|numeric|min:0.0001',
             'lineas.*.precio_unitario' => 'required|numeric|min:0',
         ]);
+        // Sin idioma elegido, el PDF sale en el de quien crea la cotización.
+        $validated['idioma'] ??= $request->user()->idioma();
 
         $descuento = $validated['descuento_global_pct'] ?? 0;
         $config = CrmConfiguracionComercial::paraEmpresa($empresaId);
@@ -187,6 +191,7 @@ class CotizacionController extends CrmBaseController
                 'vigencia_dias' => $validated['vigencia_dias'] ?? null,
                 'descuento_global_pct' => $descuento,
                 'notas' => $validated['notas'] ?? null,
+                'idioma' => $validated['idioma'],
             ]);
 
             $this->crearLineas($cotizacion, $validated['lineas'], $empresaId);
@@ -231,6 +236,7 @@ class CotizacionController extends CrmBaseController
             'vigencia_dias' => 'nullable|integer|min:1',
             'descuento_global_pct' => 'nullable|numeric|min:0|max:100',
             'notas' => 'nullable|string',
+            'idioma' => 'nullable|in:es,en',
             'lineas' => 'sometimes|required|array|min:1',
             'lineas.*.producto_id' => ['required_with:lineas', 'integer', $this->existeEnEmpresa('crm_productos', $empresaId)],
             'lineas.*.calibre' => 'nullable|string|max:100',
@@ -285,6 +291,10 @@ class CotizacionController extends CrmBaseController
 
             $datos = collect($validated)->except(['lineas', 'descuento_global_pct', 'motivo_cambio'])->all();
             $datos['descuento_global_pct'] = $descuentoNuevo;
+            // `idioma` es NOT NULL: si no llega (o llega null) se conserva.
+            if (($datos['idioma'] ?? null) === null) {
+                unset($datos['idioma']);
+            }
             $cotizacion->update($datos);
 
             if (isset($validated['lineas'])) {
@@ -314,6 +324,24 @@ class CotizacionController extends CrmBaseController
         return $this->jsonSuccess($cotizacion, 'Cotización actualizada correctamente');
     }
 
+    /**
+     * PATCH /crm/cotizaciones/{cotizacion}/idioma — idioma del PDF, en
+     * cualquier estado. No es un cambio del trato: no crea versión ni bitácora
+     * (guardado sin eventos) y no se difunde en tiempo real.
+     */
+    public function idioma(Request $request, CrmCotizacion $cotizacion): JsonResponse
+    {
+        $this->verificarEmpresa($cotizacion);
+        $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'cotizaciones', 'cotizaciones', 'editar', 'No tienes permiso para editar cotizaciones.');
+        $this->exigirOportunidadVisible($cotizacion, self::MENSAJE_MODIFICAR_AJENA);
+
+        $validated = $request->validate(['idioma' => 'required|in:es,en']);
+        $cotizacion->fill($validated)->saveQuietly();
+
+        // fresh(): solo la cotización, sin la oportunidad cargada para el permiso.
+        return $this->jsonSuccess($cotizacion->fresh(), IdiomaCrm::t('Idioma de la cotización actualizado'));
+    }
+
     /** GET /crm/cotizaciones/{cotizacion}/versiones — más nueva primero */
     public function versiones(Request $request, CrmCotizacion $cotizacion): JsonResponse
     {
@@ -329,6 +357,8 @@ class CotizacionController extends CrmBaseController
             ->map(fn ($v) => [
                 'id' => $v->id,
                 'numero' => $v->numero,
+                // El idioma es de la cotización: todas sus versiones lo comparten.
+                'idioma' => $cotizacion->idioma,
                 'renglones' => $v->renglones,
                 'descuento_global_pct' => $v->descuento_global_pct,
                 'subtotal' => $v->subtotal,
