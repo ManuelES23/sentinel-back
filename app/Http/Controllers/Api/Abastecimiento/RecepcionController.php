@@ -339,10 +339,10 @@ class RecepcionController extends AbastecimientoController
     }
 
     /**
-     * `elecciones` (opcional): texto JSON de un objeto con `grupos`, `calibres` y `tipo_carga_id`. Aquí solo
-     * se revisa la forma; que cada valor sea del archivo y del convenio lo revisa la vista previa.
+     * `elecciones` (opcional): texto JSON de un objeto con `grupos`, `corregir`, `calibres` y `tipo_carga_id`.
+     * Aquí solo se revisa la forma; que cada valor sea del archivo y del convenio lo revisa la vista previa.
      *
-     * @return array{grupos: ?list<string>, calibres: array<array-key, int>, tipo_carga_id: ?int}
+     * @return array{grupos: ?list<string>, corregir: list<string>, calibres: array<array-key, int>, tipo_carga_id: ?int}
      */
     private function eleccionesDeExcel(Request $request): array
     {
@@ -360,9 +360,16 @@ class RecepcionController extends AbastecimientoController
             throw $mal('elecciones', 'Las elecciones de la importación no son válidas.');
         }
 
+        $textos = fn (mixed $v): bool => is_array($v) && array_filter($v, 'is_string') === $v;
+
         $grupos = $objeto->grupos ?? null;
-        if ($grupos !== null && (! is_array($grupos) || array_filter($grupos, 'is_string') !== $grupos)) {
+        if ($grupos !== null && ! $textos($grupos)) {
             throw $mal('elecciones.grupos', 'Los grupos elegidos no son válidos.');
+        }
+
+        $corregir = $objeto->corregir ?? [];
+        if (! $textos($corregir)) {
+            throw $mal('elecciones.corregir', 'Los grupos a corregir no son válidos.');
         }
 
         // Un mapa vacío puede llegar como `{}` o como `[]`.
@@ -380,7 +387,12 @@ class RecepcionController extends AbastecimientoController
             throw $mal('elecciones.tipo_carga_id', 'El tipo de carga elegido no es válido.');
         }
 
-        return ['grupos' => $grupos, 'calibres' => $calibres, 'tipo_carga_id' => $tipo === null ? null : $entero($tipo)];
+        return [
+            'grupos' => $grupos,
+            'corregir' => $corregir,
+            'calibres' => $calibres,
+            'tipo_carga_id' => $tipo === null ? null : $entero($tipo),
+        ];
     }
 
     private function validarArchivo(Request $request): void
