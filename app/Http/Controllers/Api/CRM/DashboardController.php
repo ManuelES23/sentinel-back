@@ -8,6 +8,7 @@ use App\Services\CRM\DashboardResumenService;
 use App\Services\CRM\EmbudoService;
 use App\Services\CRM\PerdidasCategoriaService;
 use App\Services\CRM\VentasPorLineaService;
+use App\Support\CRM\IdiomaCrm;
 use App\Support\CRM\RangoDashboard;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
@@ -98,10 +99,10 @@ class DashboardController extends CrmBaseController
         $tipo = $validated['tipo'];
         $etapa = $validated['etapa'] ?? null;
         if ($tipo === 'ganadas' && $etapa !== null) {
-            throw ValidationException::withMessages(['etapa' => 'Las oportunidades ganadas no se filtran por etapa.']);
+            throw ValidationException::withMessages(['etapa' => IdiomaCrm::t('Las oportunidades ganadas no se filtran por etapa.')]);
         }
         if ($etapa === 'sin_registro' && $tipo !== 'perdidas') {
-            throw ValidationException::withMessages(['etapa' => 'La etapa sin_registro solo aplica a las perdidas.']);
+            throw ValidationException::withMessages(['etapa' => IdiomaCrm::t('La etapa sin_registro solo aplica a las perdidas.')]);
         }
 
         return $this->jsonSuccess($this->embudos->detalle($c['empresaId'], $c['vendedorId'], $c['rango'], $tipo, $etapa));
@@ -126,7 +127,7 @@ class DashboardController extends CrmBaseController
                 }
                 $esEntero = is_scalar($valor) && preg_match('/^\d+$/', (string) $valor) === 1;
                 if (! $esEntero || ! CrmCategoriaRechazo::where('empresa_id', $c['empresaId'])->whereKey((int) $valor)->exists()) {
-                    $fallo('La categoría no existe en esta empresa.');
+                    $fallo(IdiomaCrm::t('La categoría no existe en esta empresa.'));
                 }
             }],
         ]);
@@ -165,8 +166,8 @@ class DashboardController extends CrmBaseController
     private function empresaConPermiso(string $permiso, string $mensaje): int
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
-        abort_unless($this->tienePermisoSubmodulo($empresaId, 'dashboard', 'dashboard', $permiso), 403, $mensaje);
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
+        abort_unless($this->tienePermisoSubmodulo($empresaId, 'dashboard', 'dashboard', $permiso), 403, IdiomaCrm::t($mensaje));
 
         return $empresaId;
     }
@@ -185,7 +186,7 @@ class DashboardController extends CrmBaseController
         $periodo = $validated['periodo'] ?? 'mes_actual';
         $rango = RangoDashboard::desdePeriodo($periodo, $validated['desde'] ?? null, $validated['hasta'] ?? null);
         if ($periodo === 'personalizado' && $rango->dias() > self::MAX_DIAS_PERSONALIZADO) {
-            throw ValidationException::withMessages(['hasta' => 'El rango personalizado no puede pasar de 366 días.']);
+            throw ValidationException::withMessages(['hasta' => IdiomaCrm::t('El rango personalizado no puede pasar de 366 días.')]);
         }
 
         $solicitado = isset($validated['vendedor_id']) ? (int) $validated['vendedor_id'] : null;
@@ -209,7 +210,7 @@ class DashboardController extends CrmBaseController
                 return null;
             }
             if (! CrmVendedor::where('empresa_id', $empresaId)->whereKey($solicitado)->exists()) {
-                throw ValidationException::withMessages(['vendedor_id' => 'El vendedor no pertenece a esta empresa.']);
+                throw ValidationException::withMessages(['vendedor_id' => IdiomaCrm::t('El vendedor no pertenece a esta empresa.')]);
             }
 
             return $solicitado;

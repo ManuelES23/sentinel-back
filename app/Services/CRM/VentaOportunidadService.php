@@ -10,6 +10,7 @@ use App\Models\CRM\CrmMotivoRechazo;
 use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmOportunidadAjuste;
 use App\Models\CRM\CrmOportunidadVenta;
+use App\Support\CRM\IdiomaCrm;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -62,7 +63,7 @@ class VentaOportunidadService
             // La oportunidad primero: serializa con aprobar/editar/otro registro de venta.
             $oportunidad = CrmOportunidad::whereKey($cotizacion->oportunidad_id)->lockForUpdate()->first();
             if ($oportunidad === null || $oportunidad->estaPerdida()) {
-                throw new VentaNoRegistrableException(self::MENSAJE_PERDIDA);
+                throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_PERDIDA));
             }
 
             // Estado revalidado ya con el candado: lo que se vea aquí es lo que se escribe.
@@ -73,13 +74,13 @@ class VentaOportunidadService
                 ->first();
 
             if ($vigente !== null && (int) $vigente->cotizacion_id === (int) $actual->id) {
-                throw new VentaNoRegistrableException(self::MENSAJE_YA_REGISTRADA);
+                throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_YA_REGISTRADA));
             }
             if (! in_array($actual->estado, ['enviado', 'aprobado'], true)) {
-                throw new VentaNoRegistrableException(self::MENSAJE_ESTADO);
+                throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_ESTADO));
             }
             if ($vigente !== null && $this->tieneAjustesVigentes($vigente)) {
-                throw new VentaNoRegistrableException(self::MENSAJE_CON_AJUSTES);
+                throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_CON_AJUSTES));
             }
 
             $lineas = $actual->lineas()->orderBy('id')->get();
@@ -88,13 +89,13 @@ class VentaOportunidadService
             $vendidos = array_values(array_filter($resultados, fn (array $r) => $r['vendido']));
             if ($vendidos === [] && $oportunidad->etapa === 'cerrado_ganado') {
                 // Una ganada no se pierde después (regla de CrmOportunidad).
-                throw ValidationException::withMessages(['renglones' => self::MENSAJE_YA_GANADA]);
+                throw ValidationException::withMessages(['renglones' => IdiomaCrm::t(self::MENSAJE_YA_GANADA)]);
             }
 
             $descuento = (float) $actual->descuento_global_pct;
             $monto = $this->calcularMonto($vendidos, $descuento);
             if ($monto === null) {
-                throw ValidationException::withMessages(['renglones' => self::MENSAJE_MONTO]);
+                throw ValidationException::withMessages(['renglones' => IdiomaCrm::t(self::MENSAJE_MONTO)]);
             }
 
             if ($vigente !== null) {
@@ -182,7 +183,7 @@ class VentaOportunidadService
      */
     private function validarRenglones(mixed $recibidos, Collection $lineas, int $empresaId): array
     {
-        $sinResultado = fn () => ValidationException::withMessages(['renglones' => self::MENSAJE_SIN_RESULTADO]);
+        $sinResultado = fn () => ValidationException::withMessages(['renglones' => IdiomaCrm::t(self::MENSAJE_SIN_RESULTADO)]);
 
         if (! is_array($recibidos) || $recibidos === [] || count($recibidos) !== $lineas->count()) {
             throw $sinResultado();
@@ -214,20 +215,20 @@ class VentaOportunidadService
                 ? filter_var($r['vendido'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)
                 : null;
             if ($vendido === null) {
-                $errores["$clave.vendido"] = self::MENSAJE_VENDIDO;
+                $errores["$clave.vendido"] = IdiomaCrm::t(self::MENSAJE_VENDIDO);
 
                 continue;
             }
 
             $nota = $r['nota'] ?? null;
             if ($nota !== null && ! is_string($nota)) {
-                $errores["$clave.nota"] = self::MENSAJE_NOTA;
+                $errores["$clave.nota"] = IdiomaCrm::t(self::MENSAJE_NOTA);
 
                 continue;
             }
             $nota = $nota === null ? null : trim($nota);
             if ($nota !== null && mb_strlen($nota) > 1000) {
-                $errores["$clave.nota"] = self::MENSAJE_NOTA;
+                $errores["$clave.nota"] = IdiomaCrm::t(self::MENSAJE_NOTA);
 
                 continue;
             }
@@ -263,12 +264,12 @@ class VentaOportunidadService
                     ? $this->entero($linea->cantidad)
                     : $this->entero($r['cantidad']);
                 if ($cantidad === null || $cantidad < 1 || $cantidad > self::CAJAS_MAXIMAS) {
-                    $errores["$clave.cantidad"] = self::MENSAJE_CAJAS;
+                    $errores["$clave.cantidad"] = IdiomaCrm::t(self::MENSAJE_CAJAS);
                 }
 
                 $precio = ! array_key_exists('precio', $r) ? (float) $linea->precio_unitario : $this->precio($r['precio']);
                 if ($precio === null) {
-                    $errores["$clave.precio"] = self::MENSAJE_PRECIO;
+                    $errores["$clave.precio"] = IdiomaCrm::t(self::MENSAJE_PRECIO);
                 }
 
                 if ($cantidad !== null && $precio !== null) {
@@ -281,7 +282,7 @@ class VentaOportunidadService
             } else {
                 $motivo = $this->entero($r['motivo_rechazo_id'] ?? null);
                 if ($motivo === null || ! in_array($motivo, $motivosValidos, true)) {
-                    $errores["$clave.motivo_rechazo_id"] = self::MENSAJE_SIN_MOTIVO;
+                    $errores["$clave.motivo_rechazo_id"] = IdiomaCrm::t(self::MENSAJE_SIN_MOTIVO);
                 } else {
                     $resultado['fila']['motivo_rechazo_id'] = $motivo;
                     $resultado['motivo_id'] = $motivo;

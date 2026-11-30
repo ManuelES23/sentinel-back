@@ -79,7 +79,7 @@ class CotizacionController extends CrmBaseController
     public function indexEmpresa(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         $this->exigirPermisoSubmodulo($empresaId, 'cotizaciones', 'cotizaciones', 'ver', self::MENSAJE_SIN_VER);
         // Mismo alcance que GET crm/oportunidades: sin oportunidades.ver 403;
         // sin equipo, forzado al vendedor propio (pedir otro o no tenerlo, 403).
@@ -146,7 +146,7 @@ class CotizacionController extends CrmBaseController
         // permite: es como se arma la cotización que sustituye a la vigente
         // (flujo "superado" del spec).
         if ($oportunidad->estaPerdida()) {
-            return $this->jsonError('No se puede crear una cotización sobre una oportunidad cerrada como perdida.', 422);
+            return $this->jsonError(IdiomaCrm::t('No se puede crear una cotización sobre una oportunidad cerrada como perdida.'), 422);
         }
 
         $this->normalizarTextosDeLineas($request);
@@ -169,7 +169,7 @@ class CotizacionController extends CrmBaseController
         $descuento = $validated['descuento_global_pct'] ?? 0;
         $config = CrmConfiguracionComercial::paraEmpresa($empresaId);
         if ($descuento > 0 && ! $config->descuento_global_habilitado) {
-            return $this->jsonError('Esta empresa no tiene habilitado el descuento global en cotizaciones.', 422);
+            return $this->jsonError(IdiomaCrm::t('Esta empresa no tiene habilitado el descuento global en cotizaciones.'), 422);
         }
 
         // Antes de escribir nada: lo que no cabe en las columnas responde 422, no 500.
@@ -205,7 +205,7 @@ class CotizacionController extends CrmBaseController
         $this->difundirMontoSiCambio($oportunidad);
         $this->difundir(new CotizacionUpdated('created', $cotizacion->toArray()));
 
-        return $this->jsonSuccess($cotizacion, 'Cotización creada correctamente', 201);
+        return $this->jsonSuccess($cotizacion, IdiomaCrm::t('Cotización creada correctamente'), 201);
     }
 
     /**
@@ -245,7 +245,7 @@ class CotizacionController extends CrmBaseController
             'lineas.*.precio_unitario' => 'required_with:lineas|numeric|min:0',
             'motivo_cambio' => $conVersion ? 'required|string|max:500' : 'nullable',
         ], [
-            'motivo_cambio.required' => 'Escribe el motivo del cambio.',
+            'motivo_cambio.required' => IdiomaCrm::t('Escribe el motivo del cambio.'),
         ]);
         $motivo = $conVersion ? trim((string) $validated['motivo_cambio']) : null;
 
@@ -259,7 +259,7 @@ class CotizacionController extends CrmBaseController
         // traía descuento de antes de que la empresa deshabilitara la opción.
         $config = CrmConfiguracionComercial::paraEmpresa($empresaId);
         if ($descuentoNuevo > $descuentoActual && ! $config->descuento_global_habilitado) {
-            return $this->jsonError('Esta empresa no tiene habilitado el descuento global en cotizaciones.', 422);
+            return $this->jsonError(IdiomaCrm::t('Esta empresa no tiene habilitado el descuento global en cotizaciones.'), 422);
         }
 
         $lineasFinales = $validated['lineas'] ?? $cotizacion->lineas()->get(['cantidad', 'precio_unitario'])->toArray();
@@ -278,7 +278,7 @@ class CotizacionController extends CrmBaseController
                 $actual = CrmCotizacion::whereKey($cotizacion->id)->lockForUpdate()->firstOrFail();
                 $mensaje = $this->mensajeSiNoSeEdita($actual, true);
                 if ($mensaje !== null || $actual->estado !== $cotizacion->estado) {
-                    return $mensaje ?? self::MENSAJE_SOLO_BORRADOR;
+                    return $mensaje ?? IdiomaCrm::t(self::MENSAJE_SOLO_BORRADOR);
                 }
 
                 // Una enviada de antes de las versiones no tiene ninguna: se guarda
@@ -321,7 +321,7 @@ class CotizacionController extends CrmBaseController
         $this->difundirMontoSiCambio($oportunidad);
         $this->difundir(new CotizacionUpdated('updated', $cotizacion->toArray()));
 
-        return $this->jsonSuccess($cotizacion, 'Cotización actualizada correctamente');
+        return $this->jsonSuccess($cotizacion, IdiomaCrm::t('Cotización actualizada correctamente'));
     }
 
     /**
@@ -380,7 +380,7 @@ class CotizacionController extends CrmBaseController
         $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'cotizaciones', 'cotizaciones', 'editar', 'No tienes permiso para enviar cotizaciones.');
         $this->exigirOportunidadVisible($cotizacion, self::MENSAJE_MODIFICAR_AJENA);
         if ($cotizacion->estado !== 'borrador') {
-            return $this->jsonError('Solo una cotización en borrador se puede enviar.', 422);
+            return $this->jsonError(IdiomaCrm::t('Solo una cotización en borrador se puede enviar.'), 422);
         }
 
         if (CrmConfiguracionComercial::cotizacionPorCaja((int) $cotizacion->empresa_id)) {
@@ -397,7 +397,7 @@ class CotizacionController extends CrmBaseController
                 return true;
             });
             if (! $enviada) {
-                return $this->jsonError('Solo una cotización en borrador se puede enviar.', 422);
+                return $this->jsonError(IdiomaCrm::t('Solo una cotización en borrador se puede enviar.'), 422);
             }
             $cotizacion->refresh();
         } else {
@@ -406,7 +406,7 @@ class CotizacionController extends CrmBaseController
 
         $this->difundir(new CotizacionUpdated('updated', $cotizacion->toArray()));
 
-        return $this->jsonSuccess($cotizacion, 'Cotización marcada como enviada');
+        return $this->jsonSuccess($cotizacion, IdiomaCrm::t('Cotización marcada como enviada'));
     }
 
     /** PATCH /crm/cotizaciones/{cotizacion}/rechazar */
@@ -416,7 +416,7 @@ class CotizacionController extends CrmBaseController
         $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'cotizaciones', 'cotizaciones', 'rechazar', 'No tienes permiso para rechazar cotizaciones.');
         $this->exigirOportunidadVisible($cotizacion, self::MENSAJE_MODIFICAR_AJENA);
         if ($cotizacion->estado !== 'enviado') {
-            return $this->jsonError('Solo una cotización enviada se puede rechazar.', 422);
+            return $this->jsonError(IdiomaCrm::t('Solo una cotización enviada se puede rechazar.'), 422);
         }
 
         $resultado = DB::transaction(function () use ($cotizacion) {
@@ -439,14 +439,14 @@ class CotizacionController extends CrmBaseController
         });
 
         if ($resultado === null) {
-            return $this->jsonError('Solo una cotización enviada se puede rechazar.', 422);
+            return $this->jsonError(IdiomaCrm::t('Solo una cotización enviada se puede rechazar.'), 422);
         }
         [$oportunidad] = $resultado;
 
         $this->difundirMontoSiCambio($oportunidad);
         $this->difundir(new CotizacionUpdated('updated', $cotizacion->toArray()));
 
-        return $this->jsonSuccess($cotizacion, 'Cotización rechazada');
+        return $this->jsonSuccess($cotizacion, IdiomaCrm::t('Cotización rechazada'));
     }
 
     /** PATCH /crm/cotizaciones/{cotizacion}/aprobar */
@@ -457,10 +457,10 @@ class CotizacionController extends CrmBaseController
         $this->exigirOportunidadVisible($cotizacion, self::MENSAJE_MODIFICAR_AJENA);
         // En SBP se gana registrando lo vendido por renglón (venta()), no aprobando.
         if (CrmConfiguracionComercial::cotizacionPorCaja((int) $cotizacion->empresa_id)) {
-            return $this->jsonError('En esta empresa se registra lo vendido de la cotización.', 422);
+            return $this->jsonError(IdiomaCrm::t('En esta empresa se registra lo vendido de la cotización.'), 422);
         }
         if ($cotizacion->estado !== 'enviado') {
-            return $this->jsonError('Solo una cotización enviada se puede aprobar.', 422);
+            return $this->jsonError(IdiomaCrm::t('Solo una cotización enviada se puede aprobar.'), 422);
         }
 
         // Aprobar cierra la oportunidad como ganada. Sobre una cerrado_perdido
@@ -470,7 +470,7 @@ class CotizacionController extends CrmBaseController
         $oportunidadActual = $cotizacion->oportunidad;
         if (! $oportunidadActual || $oportunidadActual->estaPerdida()) {
             return $this->jsonError(
-                'La oportunidad está cerrada como perdida; no se puede aprobar una cotización sobre ella.',
+                IdiomaCrm::t('La oportunidad está cerrada como perdida; no se puede aprobar una cotización sobre ella.'),
                 422
             );
         }
@@ -511,7 +511,7 @@ class CotizacionController extends CrmBaseController
 
         if (! $oportunidad) {
             return $this->jsonError(
-                'La oportunidad está cerrada como perdida; no se puede aprobar una cotización sobre ella.',
+                IdiomaCrm::t('La oportunidad está cerrada como perdida; no se puede aprobar una cotización sobre ella.'),
                 422
             );
         }
@@ -522,7 +522,7 @@ class CotizacionController extends CrmBaseController
 
         $this->difundir(new CotizacionUpdated('updated', $cotizacion->fresh()->toArray()));
 
-        return $this->jsonSuccess($cotizacion->fresh(), 'Cotización aprobada — la oportunidad se cerró como ganada');
+        return $this->jsonSuccess($cotizacion->fresh(), IdiomaCrm::t('Cotización aprobada — la oportunidad se cerró como ganada'));
     }
 
     /**
@@ -540,7 +540,7 @@ class CotizacionController extends CrmBaseController
         $this->exigirOportunidadVisible($cotizacion, self::MENSAJE_MODIFICAR_AJENA);
 
         if (! CrmConfiguracionComercial::cotizacionPorCaja($empresaId)) {
-            return $this->jsonError('Esta empresa no registra lo vendido por renglón.', 422);
+            return $this->jsonError(IdiomaCrm::t('Esta empresa no registra lo vendido por renglón.'), 422);
         }
 
         try {
@@ -569,7 +569,7 @@ class CotizacionController extends CrmBaseController
             'oportunidad' => $oportunidad->load(CrmOportunidad::RELACIONES_API)->conMontoOrigen(),
             'cotizacion' => $cotizacion,
             'venta' => $venta,
-        ], $oportunidad->estaPerdida() ? 'La oportunidad se cerró como perdida' : 'Venta registrada');
+        ], $oportunidad->estaPerdida() ? IdiomaCrm::t('La oportunidad se cerró como perdida') : IdiomaCrm::t('Venta registrada'));
     }
 
     /**
@@ -581,7 +581,7 @@ class CotizacionController extends CrmBaseController
     private function mensajeSiNoSeEdita(CrmCotizacion $cotizacion, bool $sbp): ?string
     {
         if (! $sbp) {
-            return $cotizacion->estado === 'borrador' ? null : self::MENSAJE_SOLO_BORRADOR;
+            return $cotizacion->estado === 'borrador' ? null : IdiomaCrm::t(self::MENSAJE_SOLO_BORRADOR);
         }
 
         $conVenta = $cotizacion->estado === 'aprobado'
@@ -590,10 +590,10 @@ class CotizacionController extends CrmBaseController
                 ->where('vigente', true)
                 ->exists();
         if ($conVenta) {
-            return self::MENSAJE_CON_VENTA;
+            return IdiomaCrm::t(self::MENSAJE_CON_VENTA);
         }
 
-        return in_array($cotizacion->estado, ['borrador', 'enviado'], true) ? null : self::MENSAJE_SOLO_BORRADOR;
+        return in_array($cotizacion->estado, ['borrador', 'enviado'], true) ? null : IdiomaCrm::t(self::MENSAJE_SOLO_BORRADOR);
     }
 
     /** Difunde la oportunidad con su forma de API (incluye `monto_origen`). */
@@ -685,7 +685,7 @@ class CotizacionController extends CrmBaseController
         $total = round($base * (1 + $tasas / 100), 2);
 
         if ($subtotal > CrmOportunidad::MONTO_MAXIMO || $total > CrmOportunidad::MONTO_MAXIMO) {
-            return 'El total de la cotización excede el máximo permitido.';
+            return IdiomaCrm::t('El total de la cotización excede el máximo permitido.');
         }
 
         return null;
@@ -718,7 +718,7 @@ class CotizacionController extends CrmBaseController
 
         if ($oportunidad === null) {
             $this->visibilidad->exigirVer($empresaId);
-            abort_unless($this->visibilidad->veAlEquipo($empresaId), 403, $mensaje);
+            abort_unless($this->visibilidad->veAlEquipo($empresaId), 403, IdiomaCrm::t($mensaje));
 
             return;
         }
@@ -729,20 +729,20 @@ class CotizacionController extends CrmBaseController
     private function verificarEmpresaOportunidad(CrmOportunidad $oportunidad): void
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
 
         if ((int) $oportunidad->empresa_id !== (int) $empresaId) {
-            abort(404, 'Oportunidad no encontrada');
+            abort(404, IdiomaCrm::t('Oportunidad no encontrada'));
         }
     }
 
     protected function verificarEmpresa(CrmCotizacion $cotizacion): void
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
 
         if ((int) $cotizacion->empresa_id !== (int) $empresaId) {
-            abort(404, 'Cotización no encontrada');
+            abort(404, IdiomaCrm::t('Cotización no encontrada'));
         }
     }
 }

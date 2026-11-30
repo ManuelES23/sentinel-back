@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\CRM;
 
 use App\Models\CRM\CrmPlantillaWhatsapp;
+use App\Support\CRM\IdiomaCrm;
 use App\Support\CRM\PlantillaWhatsappVariables;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
@@ -40,7 +41,7 @@ class PlantillaWhatsappController extends CrmBaseController
     public function index(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
 
         // `search` solo cuenta si es texto (un arreglo se ignora). `%` y `_` se
         // buscan literalmente: se escapan con `!` y ESCAPE, que vale en MySQL y SQLite.

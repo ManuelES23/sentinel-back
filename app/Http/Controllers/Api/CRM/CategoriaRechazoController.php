@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\CRM;
 use App\Models\CRM\CrmCategoriaRechazo;
 use App\Models\CRM\CrmMotivoRechazo;
 use App\Models\CRM\CrmOportunidad;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Http\JsonResponse;
@@ -45,7 +46,7 @@ class CategoriaRechazoController extends CrmBaseController
     public function index(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
 
         $query = CrmCategoriaRechazo::query()
             ->where('empresa_id', $empresaId)

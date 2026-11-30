@@ -18,6 +18,7 @@ use App\Services\CRM\DashboardResumenService;
 use App\Services\CRM\EmbudoService;
 use App\Services\CRM\OportunidadProductosService;
 use App\Services\CRM\VisibilidadOportunidades;
+use App\Support\CRM\IdiomaCrm;
 use App\Support\CRM\RangoDashboard;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
@@ -38,9 +39,6 @@ class OportunidadController extends CrmBaseController
     private const RELACIONES = CrmOportunidad::RELACIONES_API;
     private const PREFIJO_COBRO_RECHAZADO = 'Cobro rechazado: ';
 
-    /** Mensaje del 422 cuando monto_esperado no cabe en decimal(12,2). */
-    private const MENSAJE_MONTO_MAXIMO = ['monto_esperado.max' => 'El monto es demasiado grande.'];
-
     public function __construct(
         private readonly VisibilidadOportunidades $visibilidad,
         private readonly OportunidadProductosService $productos,
@@ -51,7 +49,7 @@ class OportunidadController extends CrmBaseController
     public function index(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         $this->visibilidad->exigirVer($empresaId);
 
         $vendedorId = $this->visibilidad->vendedorVisible($empresaId, $request->integer('vendedor_id') ?: null);
@@ -104,7 +102,7 @@ class OportunidadController extends CrmBaseController
     public function resumen(Request $request, EmbudoService $embudos, DashboardResumenService $metricas): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         $this->visibilidad->exigirVer($empresaId);
 
         $validated = $request->validate([
@@ -151,7 +149,7 @@ class OportunidadController extends CrmBaseController
     public function store(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         $this->exigirPermisoSubmodulo($empresaId, 'oportunidades', 'oportunidades', 'crear', 'No tienes permiso para crear oportunidades.');
 
         $conProductos = CrmConfiguracionComercial::productosEnOportunidad($empresaId);
@@ -166,14 +164,14 @@ class OportunidadController extends CrmBaseController
             'fecha_cierre_esperada' => 'nullable|date',
             'notas' => 'nullable|string',
             'tipo_producto' => $this->apertura->reglasTipoProducto($empresaId, $conProductos),
-        ] + $this->reglasProductos($empresaId, $conProductos, 'required'), self::MENSAJE_MONTO_MAXIMO);
+        ] + $this->reglasProductos($empresaId, $conProductos, 'required'), $this->mensajesMontoMaximo());
 
         // Asignarla a otro vendedor es decisión de gerencia (misma regla que
         // update): sin equipo solo al CrmVendedor activo propio.
         if (! $this->visibilidad->veAlEquipo($empresaId)) {
             $propio = $this->visibilidad->vendedorPropioId($empresaId);
-            abort_unless($propio !== null, 403, VisibilidadOportunidades::MENSAJE_SIN_VENDEDOR);
-            abort_unless((int) $validated['vendedor_id'] === $propio, 403, 'No puedes asignar la oportunidad a otro vendedor.');
+            abort_unless($propio !== null, 403, IdiomaCrm::t(VisibilidadOportunidades::MENSAJE_SIN_VENDEDOR));
+            abort_unless((int) $validated['vendedor_id'] === $propio, 403, IdiomaCrm::t('No puedes asignar la oportunidad a otro vendedor.'));
         }
 
         $error = $this->validarProspectoOCliente($validated);
@@ -185,7 +183,7 @@ class OportunidadController extends CrmBaseController
             $this->exigirTotalDentroDeLimite($validated['productos']);
             $inactivo = $this->productoInactivoNuevo($empresaId, $validated['productos'], []);
             if ($inactivo) {
-                return $this->jsonError("El producto «{$inactivo}» está inactivo.", 422);
+                return $this->jsonError(IdiomaCrm::t('El producto «:nombre» está inactivo.', ['nombre' => $inactivo]), 422);
             }
         }
 
@@ -209,7 +207,7 @@ class OportunidadController extends CrmBaseController
 
         $this->difundir(new OportunidadUpdated('created', $oportunidad->toArray()));
 
-        return $this->jsonSuccess($oportunidad, 'Oportunidad creada correctamente', 201);
+        return $this->jsonSuccess($oportunidad, IdiomaCrm::t('Oportunidad creada correctamente'), 201);
     }
 
     /**
@@ -220,7 +218,7 @@ class OportunidadController extends CrmBaseController
     public function rapida(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         $this->exigirPermisoSubmodulo($empresaId, 'oportunidades', 'oportunidades', 'crear', 'No tienes permiso para crear oportunidades.');
 
         $conProductos = CrmConfiguracionComercial::productosEnOportunidad($empresaId);
@@ -232,17 +230,17 @@ class OportunidadController extends CrmBaseController
             'monto_esperado' => 'nullable|numeric|min:0|max:'.CrmOportunidad::MONTO_MAXIMO,
             'tipo_producto' => $this->apertura->reglasTipoProducto($empresaId, $conProductos),
         ], [
-            'cliente_id.required_without' => 'Elige un cliente o un prospecto.',
-            'cliente_id.prohibits' => 'Elige un cliente o un prospecto, no los dos.',
-            'cliente_id.exists' => 'El cliente no existe o fue eliminado.',
-            'prospecto_id.exists' => 'El prospecto no existe o fue eliminado.',
+            'cliente_id.required_without' => IdiomaCrm::t('Elige un cliente o un prospecto.'),
+            'cliente_id.prohibits' => IdiomaCrm::t('Elige un cliente o un prospecto, no los dos.'),
+            'cliente_id.exists' => IdiomaCrm::t('El cliente no existe o fue eliminado.'),
+            'prospecto_id.exists' => IdiomaCrm::t('El prospecto no existe o fue eliminado.'),
         ]);
 
         $entidad = isset($validated['cliente_id'])
             ? CrmCliente::where('empresa_id', $empresaId)->find($validated['cliente_id'])
             : CrmProspecto::where('empresa_id', $empresaId)->find($validated['prospecto_id']);
         // Red de seguridad: la validación ya excluye lo eliminado, pero una carrera no debe terminar en 500.
-        abort_unless($entidad, 404, 'El cliente o prospecto no existe o fue eliminado.');
+        abort_unless($entidad, 404, IdiomaCrm::t('El cliente o prospecto no existe o fue eliminado.'));
 
         $oportunidad = DB::transaction(fn () => $this->apertura->abrir(
             $empresaId,
@@ -254,7 +252,7 @@ class OportunidadController extends CrmBaseController
 
         $this->difundir(new OportunidadUpdated('created', $oportunidad->toArray()));
 
-        return $this->jsonSuccess($oportunidad, 'Oportunidad creada correctamente', 201);
+        return $this->jsonSuccess($oportunidad, IdiomaCrm::t('Oportunidad creada correctamente'), 201);
     }
 
     /** PUT /crm/oportunidades/{oportunidad} */
@@ -277,7 +275,7 @@ class OportunidadController extends CrmBaseController
             'fecha_cierre_esperada' => 'sometimes|nullable|date',
             'notas' => 'sometimes|nullable|string',
             'tipo_producto' => $this->apertura->reglasTipoProducto($empresaId, $conProductos, $oportunidad),
-        ] + $this->reglasProductos($empresaId, $conProductos, 'sometimes'), self::MENSAJE_MONTO_MAXIMO);
+        ] + $this->reglasProductos($empresaId, $conProductos, 'sometimes'), $this->mensajesMontoMaximo());
         $this->exigirTipoProductoNoVacio($empresaId, $conProductos, $oportunidad, $validated);
 
         $lineas = null;
@@ -287,14 +285,14 @@ class OportunidadController extends CrmBaseController
             unset($validated['monto_esperado']);
             if ($oportunidad->estaCerrada()) {
                 if (array_key_exists('productos', $validated)) {
-                    return $this->jsonError('Esta oportunidad está cerrada; sus productos no se pueden cambiar.', 422);
+                    return $this->jsonError(IdiomaCrm::t('Esta oportunidad está cerrada; sus productos no se pueden cambiar.'), 422);
                 }
             } elseif (array_key_exists('productos', $validated)) {
                 $this->exigirTotalDentroDeLimite($validated['productos']);
                 $actuales = $oportunidad->productos()->pluck('producto_id')->all();
                 $inactivo = $this->productoInactivoNuevo($empresaId, $validated['productos'], $actuales);
                 if ($inactivo) {
-                    return $this->jsonError("El producto «{$inactivo}» está inactivo.", 422);
+                    return $this->jsonError(IdiomaCrm::t('El producto «:nombre» está inactivo.', ['nombre' => $inactivo]), 422);
                 }
                 $lineas = $validated['productos'];
             }
@@ -317,7 +315,7 @@ class OportunidadController extends CrmBaseController
                 && (int) $validated['vendedor_id'] !== (int) $oportunidad->vendedor_id
                 && ! $this->visibilidad->veAlEquipo($empresaId),
             403,
-            'No puedes asignar la oportunidad a otro vendedor.',
+            IdiomaCrm::t('No puedes asignar la oportunidad a otro vendedor.'),
         );
 
         if (array_key_exists('prospecto_id', $validated) || array_key_exists('cliente_id', $validated)) {
@@ -352,7 +350,7 @@ class OportunidadController extends CrmBaseController
         $this->difundir(new OportunidadUpdated('updated', $oportunidad->toArray()));
         $this->difundirEventos('updated', $eventosMovidos);
 
-        return $this->jsonSuccess($oportunidad, 'Oportunidad actualizada correctamente');
+        return $this->jsonSuccess($oportunidad, IdiomaCrm::t('Oportunidad actualizada correctamente'));
     }
 
     /** DELETE /crm/oportunidades/{oportunidad} */
@@ -367,7 +365,13 @@ class OportunidadController extends CrmBaseController
 
         $this->difundir(new OportunidadUpdated('deleted', $data));
 
-        return $this->jsonSuccess(null, 'Oportunidad eliminada correctamente');
+        return $this->jsonSuccess(null, IdiomaCrm::t('Oportunidad eliminada correctamente'));
+    }
+
+    /** Mensaje del 422 cuando monto_esperado no cabe en decimal(12,2). */
+    private function mensajesMontoMaximo(): array
+    {
+        return ['monto_esperado.max' => IdiomaCrm::t('El monto es demasiado grande.')];
     }
 
     /**
@@ -401,7 +405,7 @@ class OportunidadController extends CrmBaseController
     {
         if ($this->productos->monto($lineas) > CrmOportunidad::MONTO_MAXIMO) {
             throw ValidationException::withMessages([
-                'productos' => 'El total de la oportunidad excede el máximo permitido.',
+                'productos' => IdiomaCrm::t('El total de la oportunidad excede el máximo permitido.'),
             ]);
         }
     }
@@ -414,14 +418,17 @@ class OportunidadController extends CrmBaseController
     {
         if ($oportunidad->estaCerrada()) {
             throw ValidationException::withMessages([
-                'monto_esperado' => 'La oportunidad está cerrada; su monto ya no se puede cambiar.',
+                'monto_esperado' => IdiomaCrm::t('La oportunidad está cerrada; su monto ya no se puede cambiar.'),
             ]);
         }
 
         $cotizacion = $oportunidad->cotizacionDelMonto();
         if ($cotizacion !== null) {
             throw ValidationException::withMessages([
-                'monto_esperado' => "El monto viene de la cotización {$cotizacion->folio}; para cambiarlo edita o crea una cotización.",
+                'monto_esperado' => IdiomaCrm::t(
+                    'El monto viene de la cotización :folio; para cambiarlo edita o crea una cotización.',
+                    ['folio' => $cotizacion->folio],
+                ),
             ]);
         }
     }
@@ -459,7 +466,7 @@ class OportunidadController extends CrmBaseController
         $tieneCliente = ! empty($datos['cliente_id'] ?? null);
 
         if ($tieneProspecto === $tieneCliente) {
-            return 'Debe indicar exactamente un prospecto o un cliente, no ambos ni ninguno.';
+            return IdiomaCrm::t('Debe indicar exactamente un prospecto o un cliente, no ambos ni ninguno.');
         }
 
         return null;
@@ -468,10 +475,10 @@ class OportunidadController extends CrmBaseController
     protected function verificarEmpresa(CrmOportunidad $oportunidad): void
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
 
         if ((int) $oportunidad->empresa_id !== (int) $empresaId) {
-            abort(404, 'Oportunidad no encontrada');
+            abort(404, IdiomaCrm::t('Oportunidad no encontrada'));
         }
     }
 
@@ -525,20 +532,20 @@ class OportunidadController extends CrmBaseController
         // como ganada desde una etapa activa — nunca para reabrir un cierre.
         if ($oportunidad->estaCerrada()) {
             return $this->jsonError(
-                'Esta oportunidad ya está cerrada y su etapa no se puede volver a cambiar.',
+                IdiomaCrm::t('Esta oportunidad ya está cerrada y su etapa no se puede volver a cambiar.'),
                 422
             );
         }
 
         if (! $oportunidad->puedeAvanzarA($nuevaEtapa)) {
-            return $this->jsonError('No se puede regresar una oportunidad a una etapa anterior.', 422);
+            return $this->jsonError(IdiomaCrm::t('No se puede regresar una oportunidad a una etapa anterior.'), 422);
         }
 
         if ($nuevaEtapa === 'cerrado_ganado' && ! ($validated['forzar'] ?? false)) {
             $tieneCotizacionAprobada = $oportunidad->cotizaciones()->where('estado', 'aprobado')->exists();
             if (! $tieneCotizacionAprobada) {
                 return $this->jsonError(
-                    'Esta oportunidad no tiene una cotización aprobada. Aprueba una cotización o fuerza el cierre manual con "forzar".',
+                    IdiomaCrm::t('Esta oportunidad no tiene una cotización aprobada. Aprueba una cotización o fuerza el cierre manual con "forzar".'),
                     422
                 );
             }
@@ -570,7 +577,7 @@ class OportunidadController extends CrmBaseController
         $this->difundir(new OportunidadUpdated('updated', $oportunidad->toArray()));
         $this->difundirEventos('completed', $eventosCerrados);
 
-        return $this->jsonSuccess($oportunidad, 'Etapa actualizada correctamente');
+        return $this->jsonSuccess($oportunidad, IdiomaCrm::t('Etapa actualizada correctamente'));
     }
 
     /**
@@ -599,7 +606,7 @@ class OportunidadController extends CrmBaseController
 
             if ($fila->etapa !== 'cerrado_ganado') {
                 throw ValidationException::withMessages([
-                    'estado' => 'Solo las oportunidades ganadas tienen estado de cobro.',
+                    'estado' => IdiomaCrm::t('Solo las oportunidades ganadas tienen estado de cobro.'),
                 ]);
             }
 
@@ -639,7 +646,7 @@ class OportunidadController extends CrmBaseController
             $this->difundir(new ActividadUpdated('created', $actividad->toArray()));
         }
 
-        return $this->jsonSuccess($oportunidad, 'Estado de cobro actualizado correctamente');
+        return $this->jsonSuccess($oportunidad, IdiomaCrm::t('Estado de cobro actualizado correctamente'));
     }
 
     /** Motivo de la última nota «Cobro rechazado: …» de la oportunidad (el motivo solo vive en la nota). */
@@ -678,7 +685,7 @@ class OportunidadController extends CrmBaseController
         }
 
         throw ValidationException::withMessages([
-            'tipo_producto' => 'El tipo de producto es obligatorio.',
+            'tipo_producto' => IdiomaCrm::t('El tipo de producto es obligatorio.'),
         ]);
     }
 }

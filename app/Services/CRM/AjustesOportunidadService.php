@@ -9,6 +9,7 @@ use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmOportunidadAjuste;
 use App\Models\CRM\CrmOportunidadVenta;
 use App\Models\CRM\CrmOportunidadVentaRenglon;
+use App\Support\CRM\IdiomaCrm;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -181,19 +182,19 @@ class AjustesOportunidadService
 
             $actual = CrmOportunidadAjuste::whereKey($ajuste->id)->lockForUpdate()->firstOrFail();
             if ((int) $actual->oportunidad_id !== (int) $oportunidad->id) {
-                throw new VentaNoRegistrableException(self::MENSAJE_SOLO_ULTIMO);
+                throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_SOLO_ULTIMO));
             }
             if ($actual->anulado_at !== null) {
-                throw new VentaNoRegistrableException(self::MENSAJE_YA_ANULADO);
+                throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_YA_ANULADO));
             }
             $ultimo = $this->ajustesVigentes($venta)->last();
             if ($ultimo === null || (int) $ultimo->id !== (int) $actual->id) {
-                throw new VentaNoRegistrableException(self::MENSAJE_SOLO_ULTIMO);
+                throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_SOLO_ULTIMO));
             }
 
             $motivo = trim($motivo);
             if ($motivo === '' || mb_strlen($motivo) > 1000) {
-                throw ValidationException::withMessages(['motivo' => self::MENSAJE_MOTIVO_ANULACION]);
+                throw ValidationException::withMessages(['motivo' => IdiomaCrm::t(self::MENSAJE_MOTIVO_ANULACION)]);
             }
 
             $actual->update([
@@ -307,7 +308,7 @@ class AjustesOportunidadService
     private function ventaFirme(CrmOportunidad $oportunidad): CrmOportunidadVenta
     {
         if ($oportunidad->etapa !== 'cerrado_ganado') {
-            throw new VentaNoRegistrableException(self::MENSAJE_SIN_VENTA);
+            throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_SIN_VENTA));
         }
 
         $venta = CrmOportunidadVenta::where('oportunidad_id', $oportunidad->id)
@@ -316,7 +317,7 @@ class AjustesOportunidadService
             ->first();
 
         if ($venta === null || ! $venta->renglones()->where('vendido', true)->exists()) {
-            throw new VentaNoRegistrableException(self::MENSAJE_SIN_VENTA);
+            throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_SIN_VENTA));
         }
 
         return $venta;
@@ -387,13 +388,13 @@ class AjustesOportunidadService
 
         $renglonId = $this->ventas->entero($datos['venta_renglon_id'] ?? null);
         if ($renglonId === null || ! $renglones->contains('id', $renglonId)) {
-            $errores['venta_renglon_id'] = self::MENSAJE_RENGLON;
+            $errores['venta_renglon_id'] = IdiomaCrm::t(self::MENSAJE_RENGLON);
             $renglonId = null;
         }
 
         $tipo = $datos['tipo'] ?? null;
         if (! in_array($tipo, CrmOportunidadAjuste::TIPOS, true)) {
-            $errores['tipo'] = self::MENSAJE_TIPO;
+            $errores['tipo'] = IdiomaCrm::t(self::MENSAJE_TIPO);
             $tipo = null;
         }
 
@@ -403,12 +404,12 @@ class AjustesOportunidadService
             ->whereIn('categoria_id', CrmCategoriaRechazo::where('empresa_id', $empresaId)->where('activo', true)->select('id'))
             ->exists();
         if (! $validos) {
-            $errores['motivo_rechazo_id'] = self::MENSAJE_MOTIVO;
+            $errores['motivo_rechazo_id'] = IdiomaCrm::t(self::MENSAJE_MOTIVO);
         }
 
         $nota = $datos['nota'] ?? null;
         if ($nota !== null && (! is_string($nota) || mb_strlen(trim($nota)) > 1000)) {
-            $errores['nota'] = self::MENSAJE_NOTA;
+            $errores['nota'] = IdiomaCrm::t(self::MENSAJE_NOTA);
             $nota = null;
         }
         $nota = $nota === null || trim($nota) === '' ? null : trim($nota);
@@ -426,14 +427,17 @@ class AjustesOportunidadService
             $antes = $despues = $this->neto($this->bruto($vigentes), $factor);
 
             if ($vigente['cajas'] < 1) {
-                $errores['venta_renglon_id'] = self::MENSAJE_SIN_CAJAS;
+                $errores['venta_renglon_id'] = IdiomaCrm::t(self::MENSAJE_SIN_CAJAS);
             } elseif ($tipo === 'rechazo') {
                 $cajas = $this->ventas->entero($datos['cajas'] ?? null);
                 if ($cajas === null || $cajas < 1) {
-                    $errores['cajas'] = self::MENSAJE_CAJAS;
+                    $errores['cajas'] = IdiomaCrm::t(self::MENSAJE_CAJAS);
                     $cajas = null;
                 } elseif ($cajas > $vigente['cajas']) {
-                    $errores['cajas'] = 'No puedes rechazar más de '.number_format($vigente['cajas']).' cajas.';
+                    $errores['cajas'] = IdiomaCrm::t(
+                        'No puedes rechazar más de :cajas cajas.',
+                        ['cajas' => number_format($vigente['cajas'])],
+                    );
                     $cajas = null;
                 } else {
                     $despues = $this->netoTras($vigentes, $renglonId, $vigente['cajas'] - $cajas, $vigente['precio'], $factor);
@@ -441,13 +445,13 @@ class AjustesOportunidadService
             } else {
                 $precioNuevo = $this->ventas->precio($datos['precio_nuevo'] ?? null);
                 if ($precioNuevo === null) {
-                    $errores['precio_nuevo'] = self::MENSAJE_PRECIO;
+                    $errores['precio_nuevo'] = IdiomaCrm::t(self::MENSAJE_PRECIO);
                 } elseif ($this->centavos($precioNuevo) === $this->centavos($vigente['precio'])) {
-                    $errores['precio_nuevo'] = self::MENSAJE_PRECIO_IGUAL;
+                    $errores['precio_nuevo'] = IdiomaCrm::t(self::MENSAJE_PRECIO_IGUAL);
                 } else {
                     // Comparado como flotante antes de multiplicar enteros: no desborda.
                     if ((float) $vigente['cajas'] * $this->centavos($precioNuevo) > $maximo) {
-                        $errores['precio_nuevo'] = self::MENSAJE_MONTO;
+                        $errores['precio_nuevo'] = IdiomaCrm::t(self::MENSAJE_MONTO);
                     } else {
                         $despues = $this->netoTras($vigentes, $renglonId, $vigente['cajas'], $precioNuevo, $factor);
                     }
@@ -456,11 +460,11 @@ class AjustesOportunidadService
         }
 
         if ($errores === [] && $despues > (int) round(CrmOportunidad::MONTO_MAXIMO * 100)) {
-            $errores[$tipo === 'precio' ? 'precio_nuevo' : 'cajas'] = self::MENSAJE_MONTO;
+            $errores[$tipo === 'precio' ? 'precio_nuevo' : 'cajas'] = IdiomaCrm::t(self::MENSAJE_MONTO);
         }
         // Defensa: con cajas ≥ 1 y precios ≥ 0 el monto nunca baja de 0; si llegara a pasar, no se escribe.
         if ($errores === [] && $despues < 0) {
-            $errores[$tipo === 'precio' ? 'precio_nuevo' : 'cajas'] = self::MENSAJE_NEGATIVO;
+            $errores[$tipo === 'precio' ? 'precio_nuevo' : 'cajas'] = IdiomaCrm::t(self::MENSAJE_NEGATIVO);
         }
 
         if ($errores !== []) {
@@ -511,14 +515,14 @@ class AjustesOportunidadService
         $valida = $dia !== null && Carbon::createFromFormat('!Y-m-d', $dia) !== false
             && Carbon::createFromFormat('!Y-m-d', $dia)->format('Y-m-d') === $dia;
         if (! $valida) {
-            $errores['fecha'] = self::MENSAJE_FECHA;
+            $errores['fecha'] = IdiomaCrm::t(self::MENSAJE_FECHA);
 
             return $hoy;
         }
         if ($dia > $hoy) {
-            $errores['fecha'] = self::MENSAJE_FECHA_FUTURA;
+            $errores['fecha'] = IdiomaCrm::t(self::MENSAJE_FECHA_FUTURA);
         } elseif ($dia < $venta->created_at->toDateString()) {
-            $errores['fecha'] = self::MENSAJE_FECHA_ANTERIOR;
+            $errores['fecha'] = IdiomaCrm::t(self::MENSAJE_FECHA_ANTERIOR);
         }
 
         return $dia;
