@@ -3,6 +3,7 @@
 namespace App\Services\Abastecimiento;
 
 use App\Models\Abastecimiento\Convenio;
+use App\Models\Abastecimiento\Recepcion;
 use App\Models\Abastecimiento\TipoCarga;
 use Illuminate\Validation\ValidationException;
 
@@ -25,7 +26,7 @@ class PreviaImportacionConvenio
 
     /**
      * @param  array{filas: list<array<string, mixed>>, ignoradas_tipo: int, tiene_calibre: bool}  $lectura  de LectorExcelRecepcion::leer
-     * @param  array{grupos: ?list<string>, calibres: array<array-key, int>, tipo_carga_id: ?int}  $elecciones  ya validadas de forma
+     * @param  array{grupos: ?list<string>, corregir?: list<string>, calibres: array<array-key, int>, tipo_carga_id: ?int}  $elecciones  ya validadas de forma
      * @return array<string, mixed> el `data` de la vista previa más `_nuevas` y `_equivalencias`, que es lo que
      *         guarda el importador y no se responde al cliente
      */
@@ -48,7 +49,8 @@ class PreviaImportacionConvenio
         $guardadas = $this->equivalencias->cargar($convenio->enterprise_id);
 
         $filas = FilasImportacion::preparar($lectura['filas'], $usaCalibres);
-        $grupos = (new GruposImportacion($convenio, $guardadas))->armar($filas, $elecciones['grupos'] ?? null);
+        $grupos = (new GruposImportacion($convenio, $guardadas))
+            ->armar($filas, $elecciones['grupos'] ?? null, $elecciones['corregir'] ?? []);
         $incluidas = array_values(array_filter($filas, fn (array $f) => isset($grupos['marcados'][$f['grupo']])));
 
         // En un convenio sin calibres no hay nada que emparejar (y cualquier elección es ajena a él).
@@ -98,6 +100,11 @@ class PreviaImportacionConvenio
             'errores_filas' => $erroresFilas,
             'resumen' => $resumen,
             'advertencias' => array_merge(
+                $this->cambiosDeEmparejamiento($grupos['grupos'], $grupos['antes']),
+                $this->registradasEnOtroConvenio($convenio, array_filter(
+                    $incluidas,
+                    fn (array $f) => isset($grupos['antes'][$f['grupo']]),
+                )),
                 $this->advertencias($lectura['ignoradas_tipo'], $incluidas),
                 $nuevas === [] ? [] : $this->avisoRezaga($convenio),
                 $this->documentosPartidos($filas, $grupos['grupos'], $incluidas),
@@ -196,6 +203,82 @@ class PreviaImportacionConvenio
         }
 
         return $advertencias;
+    }
+
+    /**
+     * Un aviso por grupo corregido: qué emparejamiento se sobrescribe al importar.
+     *
+     * @param  array<string, list<string>>  $antes  clave del grupo corregido => con quién estaba emparejado
+     * @return list<string>
+     */
+    private function cambiosDeEmparejamiento(array $grupos, array $antes): array
+    {
+        $avisos = [];
+        foreach ($grupos as $grupo) {
+            if (! $grupo['corregir']) {
+                continue;
+            }
+            $nombre = implode(' · ', array_map(
+                fn (string $campo) => ValidadorImportacionRecepciones::corto($grupo[$campo]),
+                ['productor', 'producto', 'variedad'],
+            ));
+            $avisos[] = "Al importar se cambia el emparejamiento de «{$nombre}» (antes: "
+                .implode(', ', $antes[$grupo['clave']]).'). Se usará en los siguientes archivos.';
+        }
+
+        return $this->topar($avisos, fn (int $resto) => 'Y '
+            .($resto === 1 ? '1 grupo más cambia' : "{$resto} grupos más cambian").' su emparejamiento al importar.');
+    }
+
+    /**
+     * Documentos de los grupos corregidos que ya están en otro convenio de la empresa: ahí pudo quedar
+     * lo que se importó mal. Solo informa. Una consulta, y ninguna sin grupos corregidos.
+     *
+     * @param  array<int, array<string, mixed>>  $filas  filas de los grupos corregidos
+     * @return list<string>
+     */
+    private function registradasEnOtroConvenio(Convenio $convenio, array $filas): array
+    {
+        // ticket normalizado => como lo escribe el archivo, en el orden en que aparece.
+        $documentos = [];
+        foreach ($filas as $f) {
+            if ($f['ticket_clave'] !== null) {
+                $documentos[$f['ticket_clave']] ??= $f['ticket'];
+            }
+        }
+        if ($documentos === []) {
+            return [];
+        }
+
+        $registradas = [];
+        // El ticket se compara en PHP (`normalizarTicket`): se recorren sin hidratar modelos.
+        Recepcion::deEmpresa($convenio->enterprise_id)
+            ->join('abs_convenios', 'abs_convenios.id', '=', 'abs_recepciones.convenio_id')
+            ->whereNull('abs_convenios.deleted_at')
+            ->where('abs_recepciones.convenio_id', '!=', $convenio->id)
+            ->whereNotNull('abs_recepciones.ticket_proveedor')
+            ->orderBy('abs_recepciones.id')
+            ->toBase()
+            ->select(['abs_recepciones.folio', 'abs_recepciones.ticket_proveedor', 'abs_convenios.folio as convenio'])
+            ->cursor()
+            ->each(function (object $r) use ($documentos, &$registradas) {
+                $clave = ValidadorImportacionRecepciones::normalizarTicket($r->ticket_proveedor);
+                if (isset($documentos[$clave])) {
+                    $registradas[$clave][] = $r;
+                }
+            });
+
+        $avisos = [];
+        foreach ($documentos as $clave => $documento) {
+            foreach ($registradas[$clave] ?? [] as $r) {
+                $avisos[] = 'El documento '.ValidadorImportacionRecepciones::corto($documento)
+                    ." ya está registrado en el convenio {$r->convenio} (recepción {$r->folio}): si fue un error, revísala allá.";
+            }
+        }
+
+        return $this->topar($avisos, fn (int $resto) => 'Y '.($resto === 1
+            ? '1 recepción más con estos documentos en otros convenios: revísala allá.'
+            : "{$resto} recepciones más con estos documentos en otros convenios: revísalas allá."));
     }
 
     /** @return list<string> el Excel no trae kilos ni rezaga, y con rezaga pactada hacen falta para pagar */

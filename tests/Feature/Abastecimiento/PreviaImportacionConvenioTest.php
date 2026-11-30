@@ -6,6 +6,7 @@ use App\Models\Abastecimiento\Convenio;
 use App\Models\Abastecimiento\ConvenioPrecio;
 use App\Models\Abastecimiento\Cultivo;
 use App\Models\Abastecimiento\Productor;
+use App\Models\Abastecimiento\Recepcion;
 use App\Models\Abastecimiento\TipoCarga;
 use App\Models\Abastecimiento\Variedad;
 use App\Models\CRM\CrmProductoCalibre;
@@ -184,7 +185,8 @@ class PreviaImportacionConvenioTest extends TestCase
         $this->assertSame(['id' => $this->convenio->id, 'folio' => $this->convenio->folio, 'usa_calibres' => true], $r['convenio']);
         $this->assertSame([
             'clave' => self::TAVARI, 'productor' => 'Grupo Tavari S.A.C', 'producto' => 'Mangoes', 'variedad' => 'Kent',
-            'filas' => 2, 'cajas' => 385, 'estado' => 'del_convenio', 'motivo' => null, 'marcado' => true,
+            'filas' => 2, 'cajas' => 385, 'estado' => 'del_convenio', 'motivo' => null,
+            'corregible' => false, 'corregir' => false, 'marcado' => true,
         ], $this->grupo($r, self::TAVARI));
 
         $otro = $this->grupo($r, self::SPLENDID);
@@ -265,7 +267,7 @@ class PreviaImportacionConvenioTest extends TestCase
         $r = $this->armar([$this->fila()]);
 
         $this->assertSame('de_otro', $this->grupo($r, self::TAVARI)['estado']);
-        $this->assertSame('Es de otro productor (Splendid Farms SPR de RL).', $this->grupo($r, self::TAVARI)['motivo']);
+        $this->assertSame('Emparejado antes con otro productor (Splendid Farms SPR de RL).', $this->grupo($r, self::TAVARI)['motivo']);
     }
 
     public function test_una_equivalencia_de_variedad_de_otro_cultivo_es_de_otro(): void
@@ -277,7 +279,7 @@ class PreviaImportacionConvenioTest extends TestCase
 
         $grupo = $this->grupo($r, 'grupo tavari sac|corn|yellow');
         $this->assertSame('de_otro', $grupo['estado']);
-        $this->assertSame('Es de otra variedad (Amarillo).', $grupo['motivo']);
+        $this->assertSame('Emparejado antes con otra variedad (Amarillo).', $grupo['motivo']);
     }
 
     public function test_las_equivalencias_hacia_el_convenio_lo_reconocen_y_no_se_guardan_otra_vez(): void
@@ -346,6 +348,379 @@ class PreviaImportacionConvenioTest extends TestCase
         $this->assertSame(285, $r['recepciones'][0]['cantidad']);
         $this->assertSame([2], $r['recepciones'][0]['filas']);
         $this->assertSame(['calibre 10'], array_column($r['calibres'], 'clave'));
+    }
+
+    // --- Corregir un grupo emparejado por error ---------------------------------
+
+    private const MAL = 'tavari group|mangoes|kent';
+
+    /** El caso del error: «Tavari Group» quedó emparejado con otro productor. */
+    private function malEmparejado(): void
+    {
+        $this->equivalencia('productor', null, 'tavari group', $this->splendid->id);
+    }
+
+    private function deTavariGroup(array $over = []): array
+    {
+        return $this->fila($over + ['productor' => 'Tavari Group']);
+    }
+
+    private function cambio(string $grupo, string $antes): string
+    {
+        return "Al importar se cambia el emparejamiento de «{$grupo}» (antes: {$antes}). Se usará en los siguientes archivos.";
+    }
+
+    private function enOtroConvenio(string $documento, Convenio $convenio, Recepcion $recepcion): string
+    {
+        return "El documento {$documento} ya está registrado en el convenio {$convenio->folio}"
+            ." (recepción {$recepcion->folio}): si fue un error, revísala allá.";
+    }
+
+    private function estadoDe(array $grupo): array
+    {
+        return [$grupo['estado'], $grupo['motivo'], $grupo['corregible'], $grupo['corregir'], $grupo['marcado']];
+    }
+
+    private function assertCorregible(array $grupo, string $motivo): void
+    {
+        $this->assertSame(['de_otro', $motivo, true, false, false], $this->estadoDe($grupo));
+    }
+
+    private function assertNoCorregible(array $filas, string $clave, string $motivo): void
+    {
+        $grupo = $this->grupo($this->armar($filas), $clave);
+        $this->assertSame(['de_otro', $motivo, false, false, false], $this->estadoDe($grupo));
+
+        $errores = $this->errores422(fn () => $this->armar($filas, ['corregir' => [$clave]]));
+        $this->assertSame(['elecciones.corregir'], array_keys($errores));
+        $this->assertStringContainsString($motivo, $errores['elecciones.corregir'][0]);
+    }
+
+    public function test_es_corregible_si_el_otro_productor_viene_de_una_equivalencia(): void
+    {
+        $this->malEmparejado();
+        // El nombre del catálogo es el del convenio: la equivalencia es lo único que lo manda a otro.
+        $this->equivalencia('productor', null, 'grupo tavari sac', $this->splendid->id);
+
+        $r = $this->armar([$this->deTavariGroup(), $this->fila()]);
+
+        foreach ([self::MAL, self::TAVARI] as $clave) {
+            $this->assertCorregible($this->grupo($r, $clave), 'Emparejado antes con otro productor (Splendid Farms SPR de RL).');
+        }
+        $this->assertSame([], $r['recepciones']);
+        $this->assertSame([], $r['_equivalencias']);
+        $this->assertSame([], $r['advertencias']);
+    }
+
+    public function test_es_corregible_si_la_otra_variedad_viene_de_una_equivalencia(): void
+    {
+        $ataulfo = $this->variedad('Mango', 'Ataulfo');
+        $this->equivalencia('variedad', null, 'mangoes|kent export', $ataulfo->id);
+        $this->equivalencia('variedad', null, 'mangoes|kent', $ataulfo->id);
+
+        $r = $this->armar([$this->fila(['variedad' => 'Kent Export']), $this->fila()]);
+
+        foreach (['grupo tavari sac|mangoes|kent export', self::TAVARI] as $clave) {
+            $this->assertCorregible($this->grupo($r, $clave), 'Emparejado antes con otra variedad (Ataulfo).');
+        }
+    }
+
+    public function test_con_los_dos_lados_mal_emparejados_el_motivo_y_el_aviso_nombran_ambos(): void
+    {
+        $this->malEmparejado();
+        $ataulfo = $this->variedad('Mango', 'Ataulfo');
+        $this->equivalencia('variedad', null, 'mangoes|kent', $ataulfo->id);
+
+        $this->assertCorregible(
+            $this->grupo($this->armar([$this->deTavariGroup()]), self::MAL),
+            'Emparejado antes con otro productor (Splendid Farms SPR de RL) y otra variedad (Ataulfo).',
+        );
+
+        $r = $this->armar([$this->deTavariGroup()], ['corregir' => [self::MAL]]);
+
+        $this->assertSame(
+            [$this->cambio('Tavari Group · Mangoes · Kent', 'Splendid Farms SPR de RL, Ataulfo')],
+            $r['advertencias'],
+        );
+        $this->assertContains(
+            ['tipo' => 'productor', 'ambito_id' => null, 'texto' => 'Tavari Group', 'destino_id' => $this->tavari->id],
+            $r['_equivalencias'],
+        );
+        $this->assertContains(
+            ['tipo' => 'variedad', 'ambito_id' => null, 'texto' => 'Mangoes|Kent', 'destino_id' => $this->kent->id],
+            $r['_equivalencias'],
+        );
+    }
+
+    public function test_no_es_corregible_un_productor_que_por_nombre_es_otro(): void
+    {
+        $clave = 'splendid farms spr de rl|mangoes|kent';
+        $filas = [$this->fila(['productor' => 'Splendid Farms SPR de RL'])];
+        $motivo = 'Es de otro productor (Splendid Farms SPR de RL).';
+
+        $this->assertNoCorregible($filas, $clave, $motivo);
+
+        // Ni con una equivalencia que además diga lo mismo, ni con una hacia un tercero.
+        $this->equivalencia('productor', null, 'splendid farms spr de rl', $this->splendid->id);
+        $this->assertNoCorregible($filas, $clave, $motivo);
+
+        $tercero = $this->productor('Tercero SA');
+        DB::table('abs_equivalencias_importacion')->update(['destino_id' => $tercero->id]);
+        $this->assertNoCorregible($filas, $clave, 'Es de otro productor (Tercero SA).');
+    }
+
+    public function test_no_es_corregible_una_variedad_que_por_nombre_es_otra_del_cultivo(): void
+    {
+        $ataulfo = $this->variedad('Mango', 'Ataulfo');
+        $clave = 'grupo tavari sac|mangoes|ataulfo';
+        $filas = [$this->fila(['variedad' => 'Ataulfo'])];
+
+        $this->assertNoCorregible($filas, $clave, 'Es de otra variedad (Ataulfo).');
+
+        $this->equivalencia('variedad', null, 'mangoes|ataulfo', $ataulfo->id);
+        $this->assertNoCorregible($filas, $clave, 'Es de otra variedad (Ataulfo).');
+    }
+
+    public function test_no_es_corregible_una_variedad_que_por_nombre_es_de_otro_cultivo(): void
+    {
+        $amarillo = $this->variedad('Elote', 'Amarillo');
+        $this->equivalencia('variedad', null, 'corn|amarillo', $amarillo->id);
+
+        $this->assertNoCorregible(
+            [$this->fila(['producto' => 'Corn', 'variedad' => 'Amarillo'])],
+            'grupo tavari sac|corn|amarillo',
+            'Es de otra variedad (Amarillo).',
+        );
+    }
+
+    public function test_corregir_el_productor_no_mete_una_variedad_que_por_nombre_es_de_otro_cultivo(): void
+    {
+        $this->variedad('Elote', 'Amarillo');
+        $this->malEmparejado();
+
+        // La variedad no tiene equivalencia y por nombre solo existe en otro cultivo.
+        $this->assertNoCorregible(
+            [$this->deTavariGroup(['producto' => 'Corn', 'variedad' => 'Amarillo'])],
+            'tavari group|corn|amarillo',
+            'Es de otro productor (Splendid Farms SPR de RL).',
+        );
+    }
+
+    public function test_un_homonimo_de_la_variedad_del_convenio_en_otro_cultivo_sigue_siendo_corregible(): void
+    {
+        $homonimo = $this->variedad('Elote', 'Kent');
+        $this->equivalencia('variedad', null, 'mangoes|kent', $homonimo->id);
+
+        $this->assertCorregible(
+            $this->grupo($this->armar([$this->fila()]), self::TAVARI),
+            'Emparejado antes con otra variedad (Kent).',
+        );
+
+        $r = $this->armar([$this->fila()], ['corregir' => [self::TAVARI]]);
+
+        $this->assertTrue($r['puede_importar']);
+        $this->assertContains(
+            ['tipo' => 'variedad', 'ambito_id' => null, 'texto' => 'Mangoes|Kent', 'destino_id' => $this->kent->id],
+            $r['_equivalencias'],
+        );
+    }
+
+    public function test_no_es_corregible_si_cualquiera_de_los_lados_es_de_otro_por_nombre(): void
+    {
+        $ataulfo = $this->variedad('Mango', 'Ataulfo');
+
+        // Productor por equivalencia, variedad por nombre.
+        $this->malEmparejado();
+        $this->assertNoCorregible(
+            [$this->deTavariGroup(['variedad' => 'Ataulfo'])],
+            'tavari group|mangoes|ataulfo',
+            'Es de otro productor (Splendid Farms SPR de RL).',
+        );
+
+        // Productor por nombre, variedad por equivalencia.
+        $this->equivalencia('variedad', null, 'mangoes|kent export', $ataulfo->id);
+        $this->assertNoCorregible(
+            [$this->fila(['productor' => 'Splendid Farms SPR de RL', 'variedad' => 'Kent Export'])],
+            'splendid farms spr de rl|mangoes|kent export',
+            'Es de otro productor (Splendid Farms SPR de RL).',
+        );
+    }
+
+    public function test_marcar_la_casilla_de_un_corregible_sigue_siendo_422(): void
+    {
+        $this->malEmparejado();
+        $filas = [$this->deTavariGroup()];
+
+        foreach ([['grupos' => [self::MAL]], ['grupos' => [self::MAL], 'corregir' => [self::MAL]]] as $elecciones) {
+            $errores = $this->errores422(fn () => $this->armar($filas, $elecciones));
+            $this->assertSame(['elecciones.grupos'], array_keys($errores));
+        }
+    }
+
+    public function test_corregir_un_grupo_que_no_es_de_otro_es_422(): void
+    {
+        $filas = [$this->fila(), $this->deTavariGroup()];
+
+        foreach ([self::TAVARI, self::MAL] as $clave) {
+            $errores = $this->errores422(fn () => $this->armar($filas, ['corregir' => [$clave]]));
+            $this->assertSame(['elecciones.corregir'], array_keys($errores));
+        }
+    }
+
+    public function test_corregir_incluye_el_grupo_y_deja_las_equivalencias_y_el_aviso(): void
+    {
+        $this->malEmparejado();
+        $filas = [$this->fila(['documento' => 'A']), $this->deTavariGroup(['documento' => 'B'])];
+
+        // Entra aunque `grupos` venga vacío o no lo traiga; una clave ajena al archivo se ignora.
+        foreach ([null, [], [self::TAVARI]] as $grupos) {
+            $r = $this->armar($filas, ['grupos' => $grupos, 'corregir' => [self::MAL, 'no|esta|en-el-archivo']]);
+
+            $this->assertSame(
+                ['de_otro', 'Emparejado antes con otro productor (Splendid Farms SPR de RL).', true, true, true],
+                $this->estadoDe($this->grupo($r, self::MAL)),
+            );
+            $this->assertContains('B', array_column($r['_nuevas'], 'ticket'));
+            $this->assertContains(
+                ['tipo' => 'productor', 'ambito_id' => null, 'texto' => 'Tavari Group', 'destino_id' => $this->tavari->id],
+                $r['_equivalencias'],
+            );
+            $this->assertContains(
+                ['tipo' => 'variedad', 'ambito_id' => null, 'texto' => 'Mangoes|Kent', 'destino_id' => $this->kent->id],
+                $r['_equivalencias'],
+            );
+            $this->assertSame(
+                [$this->cambio('Tavari Group · Mangoes · Kent', 'Splendid Farms SPR de RL')],
+                $r['advertencias'],
+            );
+            $this->assertTrue($r['puede_importar']);
+        }
+    }
+
+    public function test_el_aviso_de_correccion_recorta_los_textos_y_se_topa_en_cinco(): void
+    {
+        $nombre = fn (int $i) => "Grower {$i} ".str_repeat('x', 70);
+        for ($i = 1; $i <= 8; $i++) {
+            $this->equivalencia('productor', null, mb_strtolower($nombre($i)), $this->splendid->id);
+        }
+
+        $armar = function (int $grupos) use ($nombre): array {
+            $filas = $claves = [];
+            for ($i = 1; $i <= $grupos; $i++) {
+                $filas[] = $this->fila(['productor' => $nombre($i), 'documento' => "DOC-{$i}"]);
+                $claves[] = mb_strtolower($nombre($i)).'|mangoes|kent';
+            }
+
+            return $this->armar($filas, ['corregir' => $claves])['advertencias'];
+        };
+
+        $cinco = $armar(5);
+        $this->assertCount(5, $cinco);
+        $this->assertSame(
+            $this->cambio(mb_substr($nombre(1), 0, 60).'… · Mangoes · Kent', 'Splendid Farms SPR de RL'),
+            $cinco[0],
+        );
+        $this->assertSame('Y 1 grupo más cambia su emparejamiento al importar.', $armar(6)[5]);
+        $this->assertSame('Y 3 grupos más cambian su emparejamiento al importar.', $armar(8)[5]);
+    }
+
+    public function test_avisa_los_documentos_del_grupo_corregido_registrados_en_otro_convenio(): void
+    {
+        $this->malEmparejado();
+        $otro = $this->porCalibre([$this->c10], ['productor_id' => $this->splendid->id]);
+        $ajeno = $this->crearConvenio($this->otra);
+        $borrado = $this->porCalibre([$this->c10], ['productor_id' => $this->splendid->id]);
+
+        $en = fn (Convenio $c, string $ticket) => $this->crearRecepcion($c, ['ticket_proveedor' => $ticket]);
+        $registrada = $en($otro, '  tav-001-fl ');
+        // Ninguna de estas cuenta: de otra empresa, borrada, de un convenio borrado, de este convenio
+        // o de un documento que no es del grupo corregido.
+        $en($ajeno, 'TAV-002-FL');
+        $en($otro, 'TAV-003-FL')->delete();
+        $en($borrado, 'TAV-004-FL');
+        $borrado->delete();
+        $en($this->convenio, 'TAV-005-FL');
+        $en($otro, 'NORMAL-1');
+
+        $filas = [$this->fila(['documento' => 'NORMAL-1'])];
+        foreach (range(1, 5) as $i) {
+            $filas[] = $this->deTavariGroup(['documento' => "TAV-00{$i}-FL"]);
+        }
+        // Dos filas del mismo documento: un solo aviso.
+        $filas[] = $this->deTavariGroup(['documento' => 'tav-001-fl', 'calibre' => 'Calibre 12']);
+        $deDocumento = fn (array $r) => array_values(array_filter(
+            $r['advertencias'],
+            fn (string $a) => str_starts_with($a, 'El documento'),
+        ));
+
+        $r = $this->armar($filas, ['corregir' => [self::MAL]]);
+
+        $this->assertSame([$this->enOtroConvenio('TAV-001-FL', $otro, $registrada)], $deDocumento($r));
+        $this->assertTrue($r['puede_importar']);
+
+        // Sin pedir la corrección no se avisa.
+        $this->assertSame([], $deDocumento($this->armar($filas)));
+    }
+
+    public function test_los_avisos_de_documentos_en_otro_convenio_se_topan_en_cinco_y_se_recortan(): void
+    {
+        $this->malEmparejado();
+        $otro = $this->porCalibre([$this->c10], ['productor_id' => $this->splendid->id]);
+        $documento = fn (int $i) => "{$i}-".str_repeat('D', 70);
+        $registradas = [];
+        for ($i = 1; $i <= 8; $i++) {
+            $registradas[$i] = $this->crearRecepcion($otro, ['ticket_proveedor' => $documento($i)]);
+        }
+
+        $armar = function (int $documentos) use ($documento): array {
+            $filas = [];
+            for ($i = 1; $i <= $documentos; $i++) {
+                $filas[] = $this->deTavariGroup(['documento' => $documento($i)]);
+            }
+
+            return array_values(array_filter(
+                $this->armar($filas, ['corregir' => [self::MAL]])['advertencias'],
+                fn (string $a) => ! str_starts_with($a, 'Al importar'),
+            ));
+        };
+
+        $cinco = $armar(5);
+        $this->assertCount(5, $cinco);
+        $this->assertSame(
+            $this->enOtroConvenio(mb_substr($documento(1), 0, 60).'…', $otro, $registradas[1]),
+            $cinco[0],
+        );
+        $this->assertSame('Y 1 recepción más con estos documentos en otros convenios: revísala allá.', $armar(6)[5]);
+        $this->assertSame('Y 3 recepciones más con estos documentos en otros convenios: revísalas allá.', $armar(8)[5]);
+    }
+
+    public function test_corregir_hace_una_sola_consulta_mas_sin_importar_cuantos_documentos(): void
+    {
+        $this->malEmparejado();
+        $otro = $this->porCalibre([$this->c10], ['productor_id' => $this->splendid->id]);
+        $this->crearRecepcion($otro, ['ticket_proveedor' => 'DOC-1']);
+        $this->crearRecepcion($otro, ['ticket_proveedor' => 'DOC-2']);
+
+        $consultas = function (string $productor, int $documentos, array $elecciones): int {
+            $filas = [];
+            for ($i = 1; $i <= $documentos; $i++) {
+                $filas[] = $this->fila(['documento' => "DOC-{$i}", 'productor' => $productor]);
+            }
+            $convenio = Convenio::findOrFail($this->convenio->id);
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $r = $this->armar($filas, $elecciones, $convenio);
+            $n = count(DB::getQueryLog());
+            DB::disableQueryLog();
+            $this->assertCount($documentos, $r['recepciones']);
+
+            return $n;
+        };
+        $corregir = ['corregir' => [self::MAL]];
+
+        $pocas = $consultas('Tavari Group', 30, $corregir);
+        $this->assertSame($pocas, $consultas('Tavari Group', 300, $corregir));
+        $this->assertSame($consultas('Grupo Tavari S.A.C', 30, []) + 1, $pocas);
     }
 
     // --- Recepciones y calibres ------------------------------------------------

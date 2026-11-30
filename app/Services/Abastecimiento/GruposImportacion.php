@@ -12,6 +12,8 @@ use Illuminate\Validation\ValidationException;
  * Grupos del archivo (productor + producto + variedad) y cuáles son del convenio. Es el filtro
  * que impide que una tarima de otro productor o variedad entre al convenio: solo se preselecciona
  * lo que resuelve a SU productor y SU variedad, y lo que resuelve a otro no se puede marcar.
+ * La única salida es pedir la corrección de un grupo que es «de otro» solo por un emparejamiento
+ * guardado; si el catálogo lo identifica por nombre como de otro, no se puede corregir.
  * Dos consultas (productores de la empresa y variedades), sin importar cuántas filas.
  */
 class GruposImportacion
@@ -24,23 +26,28 @@ class GruposImportacion
     /**
      * @param  list<array<string, mixed>>  $filas  de FilasImportacion::preparar
      * @param  list<string>|null  $elegidos  claves marcadas por el usuario; nulo = las del convenio
-     * @return array{grupos: list<array<string, mixed>>, marcados: array<string, true>, equivalencias: list<array<string, mixed>>}
+     * @param  list<string>  $corregir  claves cuyo emparejamiento guardado pidió cambiar; entran aunque no estén marcadas
+     * @return array{grupos: list<array<string, mixed>>, marcados: array<string, true>, equivalencias: list<array<string, mixed>>, antes: array<string, list<string>>}
+     *         `antes`: por cada grupo corregido, los nombres con los que estaba emparejado
      */
-    public function armar(array $filas, ?array $elegidos): array
+    public function armar(array $filas, ?array $elegidos, array $corregir = []): array
     {
         $productores = Productor::deEmpresa($this->convenio->enterprise_id)->orderBy('id')->get(['id', 'nombre']);
-        // Todas las de la empresa (una equivalencia puede apuntar a otro cultivo); por nombre solo las del cultivo.
+        // Todas las de la empresa (una equivalencia puede apuntar a otro cultivo); por nombre se resuelve solo en
+        // las del cultivo, pero para saber si el catálogo dice que es de otro se miran todas.
         $variedades = Variedad::deEmpresa($this->convenio->enterprise_id)->orderBy('id')->get(['id', 'cultivo_id', 'nombre']);
         $delCultivo = $variedades->where('cultivo_id', $this->convenio->cultivo_id);
 
         $productorPorNombre = $this->porNombre($productores);
         $variedadPorNombre = $this->porNombre($delCultivo);
+        $variedadEnCatalogo = $this->porNombre($variedades);
         $nombresProductor = $productores->pluck('nombre', 'id')->all();
         $nombresVariedad = $variedades->pluck('nombre', 'id')->all();
 
         $grupos = [];
         $marcados = [];
         $recordar = [];
+        $antes = [];
 
         foreach (collect($filas)->groupBy('grupo') as $clave => $delGrupo) {
             $clave = (string) $clave;
@@ -54,30 +61,47 @@ class GruposImportacion
             $claveProductor = $textoProductor === null ? null : EquivalenciasImportacion::clave($textoProductor);
             $claveVariedad = $textoVariedad === null ? null : EquivalenciasImportacion::clave($textoVariedad);
 
-            $idProductor = $this->resolver(
+            $ladoProductor = $this->lado(
                 $claveProductor === null ? null : ($this->equivalencias['productor'][$claveProductor] ?? null),
                 $nombresProductor,
+                $claveProductor === null ? [] : ($productorPorNombre[$claveProductor] ?? []),
                 $claveProductor === null ? [] : ($productorPorNombre[$claveProductor] ?? []),
                 $this->convenio->productor_id,
             );
             $nombre = FilasImportacion::sirveComoNombre($variedad)
                 ? EquivalenciasImportacion::clave(FilasImportacion::sinSeparador($variedad))
                 : null;
-            $idVariedad = $this->resolver(
+            $ladoVariedad = $this->lado(
                 $claveVariedad === null ? null : ($this->equivalencias['variedad'][$claveVariedad] ?? null),
                 $nombresVariedad,
                 $nombre === null ? [] : ($variedadPorNombre[$nombre] ?? []),
+                $nombre === null ? [] : ($variedadEnCatalogo[$nombre] ?? []),
                 $this->convenio->variedad_id,
             );
 
-            [$estado, $motivo] = $this->estado($idProductor, $idVariedad, $nombresProductor, $nombresVariedad);
-            $marcado = $elegidos === null ? $estado === 'del_convenio' : in_array($clave, $elegidos, true);
+            [$estado, $motivo, $corregible] = $this->estado($ladoProductor, $ladoVariedad);
+            $pedido = $elegidos !== null && in_array($clave, $elegidos, true);
+            $corregido = in_array($clave, $corregir, true);
+            $nombreGrupo = ValidadorImportacionRecepciones::corto(implode(' / ', [$productor, $producto, $variedad]));
 
-            if ($marcado && $estado === 'de_otro') {
-                $nombreGrupo = ValidadorImportacionRecepciones::corto(implode(' / ', [$productor, $producto, $variedad]));
+            // La casilla nunca mete un grupo de otro: la corrección se pide aparte.
+            if ($pedido && $estado === 'de_otro') {
                 throw ValidationException::withMessages([
                     'elecciones.grupos' => "No se puede marcar «{$nombreGrupo}». {$motivo}",
                 ]);
+            }
+            if ($corregido && ! $corregible) {
+                throw ValidationException::withMessages([
+                    'elecciones.corregir' => "No se puede corregir «{$nombreGrupo}». "
+                        .($motivo ?? 'No está emparejado con otro productor ni variedad.'),
+                ]);
+            }
+            $marcado = $corregido || ($elegidos === null ? $estado === 'del_convenio' : $pedido);
+            if ($corregido) {
+                $antes[$clave] = array_values(array_filter(
+                    [$ladoProductor['otro'], $ladoVariedad['otro']],
+                    fn (?string $nombreOtro) => $nombreOtro !== null,
+                ));
             }
 
             if ($marcado) {
@@ -99,11 +123,34 @@ class GruposImportacion
                 'cajas' => (int) $delGrupo->sum('piezas'),
                 'estado' => $estado,
                 'motivo' => $motivo,
+                'corregible' => $corregible,
+                'corregir' => $corregido,
                 'marcado' => $marcado,
             ];
         }
 
-        return ['grupos' => $grupos, 'marcados' => $marcados, 'equivalencias' => array_values($recordar)];
+        return ['grupos' => $grupos, 'marcados' => $marcados, 'equivalencias' => array_values($recordar), 'antes' => $antes];
+    }
+
+    /**
+     * Un lado del grupo (productor o variedad): a qué resuelve, el nombre del registro si es otro que
+     * el del convenio y si, sin ser el del convenio, el catálogo solo por nombre dice que es de otro.
+     *
+     * @param  array<int, string>  $existentes  id => nombre de los registros vivos
+     * @param  list<int>  $porNombre  con los que se resuelve
+     * @param  list<int>  $enCatalogo  los de ese nombre en toda la empresa (en variedades, de cualquier cultivo)
+     * @return array{id: ?int, otro: ?string, otro_por_nombre: bool}
+     */
+    private function lado(?int $equivalencia, array $existentes, array $porNombre, array $enCatalogo, int $delConvenio): array
+    {
+        $id = $this->resolver($equivalencia, $existentes, $porNombre, $delConvenio);
+        $segunNombre = $this->resolver(null, $existentes, $enCatalogo, $delConvenio);
+
+        return [
+            'id' => $id,
+            'otro' => $id === null || $id === $delConvenio ? null : ($existentes[$id] ?? "#{$id}"),
+            'otro_por_nombre' => $id !== $delConvenio && $segunNombre !== null && $segunNombre !== $delConvenio,
+        ];
     }
 
     /**
@@ -125,17 +172,36 @@ class GruposImportacion
         return $porNombre[0] ?? null;
     }
 
-    /** @return array{0: string, 1: ?string} [estado, motivo] */
-    private function estado(?int $productor, ?int $variedad, array $productores, array $variedades): array
+    /**
+     * Es corregible un grupo de otro cuando ningún lado es de otro por nombre: cada lado que apunta a
+     * otro registro lo hace solo por una equivalencia guardada. Un lado sin reconocer cuyo nombre es el de
+     * una variedad de otro cultivo también lo impide.
+     *
+     * @param  array{id: ?int, otro: ?string, otro_por_nombre: bool}  $productor
+     * @param  array{id: ?int, otro: ?string, otro_por_nombre: bool}  $variedad
+     * @return array{0: string, 1: ?string, 2: bool} [estado, motivo, corregible]
+     */
+    private function estado(array $productor, array $variedad): array
     {
-        if ($productor !== null && $productor !== $this->convenio->productor_id) {
-            return ['de_otro', 'Es de otro productor ('.($productores[$productor] ?? "#{$productor}").').'];
+        $otros = [];
+        $corregible = true;
+        foreach ([[$productor, 'otro productor'], [$variedad, 'otra variedad']] as [$lado, $que]) {
+            if ($lado['otro'] !== null) {
+                $otros[] = "{$que} ({$lado['otro']})";
+            }
+            $corregible = $corregible && ! $lado['otro_por_nombre'];
         }
-        if ($variedad !== null && $variedad !== $this->convenio->variedad_id) {
-            return ['de_otro', 'Es de otra variedad ('.($variedades[$variedad] ?? "#{$variedad}").').'];
+        if ($otros === []) {
+            $ambos = $productor['id'] !== null && $variedad['id'] !== null;
+
+            return [$ambos ? 'del_convenio' : 'sin_reconocer', null, false];
         }
 
-        return [$productor !== null && $variedad !== null ? 'del_convenio' : 'sin_reconocer', null];
+        $motivo = $corregible
+            ? 'Emparejado antes con '.implode(' y ', $otros).'.'
+            : "Es de {$otros[0]}.";
+
+        return ['de_otro', $motivo, $corregible];
     }
 
     /** Anota la equivalencia a guardar, salvo que ya exista igual. */
