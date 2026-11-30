@@ -5,6 +5,7 @@ namespace App\Services\CRM;
 use App\Exceptions\CRM\VendedorNoVinculadoException;
 use App\Models\CRM\CrmVendedor;
 use App\Models\User;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 
 /**
@@ -49,11 +50,11 @@ class VendedorActualService
         abort_unless(
             $this->puedeVerEquipo($empresaId),
             403,
-            'No puedes ver ni asignar trabajo de otro vendedor.',
+            IdiomaCrm::t('No puedes ver ni asignar trabajo de otro vendedor.'),
         );
 
         $otro = CrmVendedor::where('empresa_id', $empresaId)->find($vendedorIdSolicitado);
-        abort_unless($otro, 404, 'Vendedor no encontrado.');
+        abort_unless($otro, 404, IdiomaCrm::t('Vendedor no encontrado.'));
 
         return $otro;
     }

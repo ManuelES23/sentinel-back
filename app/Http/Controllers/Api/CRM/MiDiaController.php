@@ -18,6 +18,7 @@ use App\Services\CRM\MiMesService;
 use App\Services\CRM\NuevaActividadService;
 use App\Services\CRM\SeguimientoService;
 use App\Services\CRM\VendedorActualService;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Carbon\CarbonImmutable;
@@ -87,7 +88,7 @@ class MiDiaController extends CrmBaseController
     {
         $empresaId = $this->getEmpresaId();
         $this->exigirPermisoSubmodulo($empresaId, 'mi-dia', 'mi-dia', 'ver', 'No tienes permiso para ver Mi día.');
-        abort_unless((int) $oportunidad->empresa_id === (int) $empresaId, 404, 'Oportunidad no encontrada');
+        abort_unless((int) $oportunidad->empresa_id === (int) $empresaId, 404, IdiomaCrm::t('Oportunidad no encontrada'));
 
         $validated = $request->validate(['vendedor_id' => 'nullable|integer']);
         $solicitado = isset($validated['vendedor_id']) ? (int) $validated['vendedor_id'] : null;
@@ -109,7 +110,7 @@ class MiDiaController extends CrmBaseController
     public function crearActividad(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         $this->exigirPermisoSubmodulo($empresaId, 'mi-dia', 'mi-dia', 'ver', 'No tienes permiso para ver Mi día.');
 
         $validated = $this->validarNuevaActividad($request, $empresaId);
@@ -151,7 +152,7 @@ class MiDiaController extends CrmBaseController
 
         return $this->jsonSuccess(
             ['oportunidad' => $oportunidad, 'evento' => $evento, 'actividad' => $actividad, 'prospecto' => $prospecto],
-            'Actividad registrada correctamente',
+            IdiomaCrm::t('Actividad registrada correctamente'),
             201,
         );
     }
@@ -212,11 +213,11 @@ class MiDiaController extends CrmBaseController
             $this->seguimientos->mensajesSiguiente('evento'),
             $this->seguimientos->mensajesEtiqueta('actividad.etiqueta_id'),
             [
-                'prospecto_nuevo.email.unique' => 'Ya existe un prospecto con este correo.',
-                'cliente_id.exists' => 'El cliente no existe o fue eliminado.',
-                'prospecto_id.exists' => 'El prospecto no existe o fue eliminado.',
-                'evento.fecha_inicio.after' => 'El evento debe programarse en el futuro.',
-                'actividad.fecha_actividad.before_or_equal' => 'La fecha de la actividad no puede ser futura.',
+                'prospecto_nuevo.email.unique' => IdiomaCrm::t('Ya existe un prospecto con este correo.'),
+                'cliente_id.exists' => IdiomaCrm::t('El cliente no existe o fue eliminado.'),
+                'prospecto_id.exists' => IdiomaCrm::t('El prospecto no existe o fue eliminado.'),
+                'evento.fecha_inicio.after' => IdiomaCrm::t('El evento debe programarse en el futuro.'),
+                'actividad.fecha_actividad.before_or_equal' => IdiomaCrm::t('La fecha de la actividad no puede ser futura.'),
             ],
         );
 
@@ -226,14 +227,14 @@ class MiDiaController extends CrmBaseController
                     ->filter(fn (string $campo) => $this->dado($request, $campo))
                     ->count();
                 if ($origenes !== 1) {
-                    $validador->errors()->add('origen', 'Elige un solo origen: prospecto nuevo, cliente, prospecto u oportunidad.');
+                    $validador->errors()->add('origen', IdiomaCrm::t('Elige un solo origen: prospecto nuevo, cliente, prospecto u oportunidad.'));
                 }
 
                 $registros = collect(['evento', 'actividad'])
                     ->filter(fn (string $campo) => $this->dado($request, $campo))
                     ->count();
                 if ($registros !== 1) {
-                    $validador->errors()->add('registro', 'Programa un evento o registra una actividad ya hecha, no ambos ni ninguno.');
+                    $validador->errors()->add('registro', IdiomaCrm::t('Programa un evento o registra una actividad ya hecha, no ambos ni ninguno.'));
                 }
             })
             ->validate();

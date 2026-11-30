@@ -7,6 +7,7 @@ use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmProducto;
 use App\Models\CRM\CrmProspecto;
 use App\Models\CRM\CrmVendedor;
+use App\Support\CRM\IdiomaCrm;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\ValidationException;
@@ -21,8 +22,10 @@ use Illuminate\Validation\ValidationException;
  */
 class AperturaOportunidadService
 {
-    /** `{vendedor}` es el nombre del vendedor asignado; para prospectos se dice «prospecto». */
+    /** `{vendedor}` es el nombre del vendedor asignado. */
     public const MENSAJE_AJENA = 'Este cliente es de {vendedor}; pide que te lo reasignen.';
+
+    public const MENSAJE_AJENA_PROSPECTO = 'Este prospecto es de {vendedor}; pide que te lo reasignen.';
 
     public function __construct(private readonly VisibilidadOportunidades $visibilidad) {}
 
@@ -34,7 +37,7 @@ class AperturaOportunidadService
      */
     public function abrir(int $empresaId, Model $entidad, array $datos, ?int $vendedorSolicitado): CrmOportunidad
     {
-        abort_unless((int) $entidad->empresa_id === $empresaId, 404, 'Registro no encontrado.');
+        abort_unless((int) $entidad->empresa_id === $empresaId, 404, IdiomaCrm::t('Registro no encontrado.'));
 
         if ($entidad instanceof CrmProspecto) {
             $this->exigirNoConvertido($empresaId, $entidad);
@@ -80,7 +83,7 @@ class AperturaOportunidadService
         }
         $reglas[] = function (string $atributo, mixed $valor, Closure $fail) use ($commodities, $actual) {
             if ($valor !== $actual?->tipo_producto && ! $commodities->contains($valor)) {
-                $fail('El tipo de producto debe ser uno de los productos de la empresa.');
+                $fail(IdiomaCrm::t('El tipo de producto debe ser uno de los productos de la empresa.'));
             }
         };
 
@@ -92,7 +95,10 @@ class AperturaOportunidadService
         $cliente = CrmCliente::where('empresa_id', $empresaId)->where('prospecto_id', $prospecto->id)->first();
         if ($cliente) {
             throw ValidationException::withMessages([
-                'prospecto_id' => "Este prospecto ya es cliente ({$cliente->nombre}); registra la actividad con el cliente.",
+                'prospecto_id' => IdiomaCrm::t(
+                    'Este prospecto ya es cliente (:nombre); registra la actividad con el cliente.',
+                    ['nombre' => $cliente->nombre],
+                ),
             ]);
         }
     }
@@ -109,8 +115,8 @@ class AperturaOportunidadService
         $asignado = $entidad->vendedor_id !== null ? (int) $entidad->vendedor_id : null;
 
         if (! $this->visibilidad->veAlEquipo($empresaId)) {
-            abort_unless($propio !== null, 403, VisibilidadOportunidades::MENSAJE_SIN_VENDEDOR);
-            abort_unless($solicitado === null || $solicitado === $propio, 403, 'No puedes asignar la oportunidad a otro vendedor.');
+            abort_unless($propio !== null, 403, IdiomaCrm::t(VisibilidadOportunidades::MENSAJE_SIN_VENDEDOR));
+            abort_unless($solicitado === null || $solicitado === $propio, 403, IdiomaCrm::t('No puedes asignar la oportunidad a otro vendedor.'));
             if ($asignado !== null && $asignado !== $propio) {
                 abort(403, $this->mensajeAjena($entidad, $asignado));
             }
@@ -121,14 +127,14 @@ class AperturaOportunidadService
         $vendedorId = $solicitado ?? $asignado ?? $propio;
         if ($vendedorId === null) {
             throw ValidationException::withMessages([
-                'vendedor_id' => 'Elige el vendedor al que se asignará la oportunidad.',
+                'vendedor_id' => IdiomaCrm::t('Elige el vendedor al que se asignará la oportunidad.'),
             ]);
         }
 
         $activo = CrmVendedor::where('empresa_id', $empresaId)->activo()->whereKey($vendedorId)->exists();
         if (! $activo) {
             throw ValidationException::withMessages([
-                'vendedor_id' => 'El vendedor no existe, está inactivo o no es de esta empresa.',
+                'vendedor_id' => IdiomaCrm::t('El vendedor no existe, está inactivo o no es de esta empresa.'),
             ]);
         }
 
@@ -137,9 +143,11 @@ class AperturaOportunidadService
 
     private function mensajeAjena(Model $entidad, int $vendedorId): string
     {
-        $nombre = CrmVendedor::whereKey($vendedorId)->value('nombre') ?? 'otro vendedor';
-        $mensaje = str_replace('{vendedor}', $nombre, self::MENSAJE_AJENA);
+        $nombre = CrmVendedor::whereKey($vendedorId)->value('nombre') ?? IdiomaCrm::t('otro vendedor');
+        $mensaje = $entidad instanceof CrmProspecto
+            ? IdiomaCrm::t(self::MENSAJE_AJENA_PROSPECTO)
+            : IdiomaCrm::t(self::MENSAJE_AJENA);
 
-        return $entidad instanceof CrmProspecto ? str_replace('Este cliente', 'Este prospecto', $mensaje) : $mensaje;
+        return str_replace('{vendedor}', $nombre, $mensaje);
     }
 }

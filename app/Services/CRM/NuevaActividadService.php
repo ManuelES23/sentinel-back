@@ -9,6 +9,7 @@ use App\Models\CRM\CrmContacto;
 use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmProspecto;
 use App\Models\User;
+use App\Support\CRM\IdiomaCrm;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -113,7 +114,7 @@ class NuevaActividadService
             ? CrmCliente::where('empresa_id', $empresaId)->find($datos['cliente_id'])
             : CrmProspecto::where('empresa_id', $empresaId)->find($datos['prospecto_id']);
         // La validación ya excluye lo inexistente o eliminado; esto cubre una carrera.
-        abort_unless($entidad, 404, 'El cliente o prospecto no existe o fue eliminado.');
+        abort_unless($entidad, 404, IdiomaCrm::t('El cliente o prospecto no existe o fue eliminado.'));
 
         return $entidad;
     }
@@ -130,11 +131,11 @@ class NuevaActividadService
         $oportunidad = $this->visibilidad->entidadVisible(
             CrmOportunidad::where('empresa_id', $empresaId)->lockForUpdate()->find($oportunidadId)
         );
-        abort_unless($oportunidad, 404, 'Oportunidad no encontrada');
+        abort_unless($oportunidad, 404, IdiomaCrm::t('Oportunidad no encontrada'));
 
         if ($oportunidad->etapa === 'cerrado_perdido') {
             throw ValidationException::withMessages([
-                'oportunidad_id' => 'Esta oportunidad está perdida; abre una nueva para registrar la actividad.',
+                'oportunidad_id' => IdiomaCrm::t('Esta oportunidad está perdida; abre una nueva para registrar la actividad.'),
             ]);
         }
 

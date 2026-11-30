@@ -8,6 +8,7 @@ use App\Models\CRM\CrmContacto;
 use App\Models\CRM\CrmEmpresaExterna;
 use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmProspecto;
+use App\Support\CRM\IdiomaCrm;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\ValidationException;
 
@@ -101,12 +102,12 @@ class ContactoActividadService
         $nuevo = ($datos['contacto_nuevo'] ?? null) ?: null;
 
         if ($contactoId !== null && $nuevo !== null) {
-            $this->fallar(self::MENSAJE_AMBOS);
+            $this->fallar(IdiomaCrm::t(self::MENSAJE_AMBOS));
         }
 
         if ($contactoId === null && $nuevo === null) {
             if ($obligatorio) {
-                $this->fallar(self::MENSAJE_FALTA);
+                $this->fallar(IdiomaCrm::t(self::MENSAJE_FALTA));
             }
 
             return null;
@@ -114,7 +115,7 @@ class ContactoActividadService
 
         $empresa = $this->empresaDe($entidad);
         if (! $empresa) {
-            $this->fallar(self::MENSAJE_SIN_ENTIDAD);
+            $this->fallar(IdiomaCrm::t(self::MENSAJE_SIN_ENTIDAD));
         }
 
         if ($contactoId !== null) {
@@ -125,7 +126,7 @@ class ContactoActividadService
                 ->exists();
 
             if (! $pertenece) {
-                $this->fallar(self::MENSAJE_AJENO);
+                $this->fallar(IdiomaCrm::t(self::MENSAJE_AJENO));
             }
 
             return (int) $contactoId;
