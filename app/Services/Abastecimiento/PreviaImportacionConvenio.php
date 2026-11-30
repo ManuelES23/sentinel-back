@@ -272,7 +272,7 @@ class PreviaImportacionConvenio
         foreach ($documentos as $clave => $documento) {
             foreach ($registradas[$clave] ?? [] as $r) {
                 $avisos[] = 'El documento '.ValidadorImportacionRecepciones::corto($documento)
-                    ." ya está registrado en el convenio {$r->convenio} (recepción {$r->folio}): si fue un error, bórrala allá.";
+                    ." ya está registrado en el convenio {$r->convenio} (recepción {$r->folio}): si fue un error, revísala allá.";
             }
         }
 

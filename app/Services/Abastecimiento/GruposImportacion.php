@@ -33,12 +33,14 @@ class GruposImportacion
     public function armar(array $filas, ?array $elegidos, array $corregir = []): array
     {
         $productores = Productor::deEmpresa($this->convenio->enterprise_id)->orderBy('id')->get(['id', 'nombre']);
-        // Todas las de la empresa (una equivalencia puede apuntar a otro cultivo); por nombre solo las del cultivo.
+        // Todas las de la empresa (una equivalencia puede apuntar a otro cultivo); por nombre se resuelve solo en
+        // las del cultivo, pero para saber si el catálogo dice que es de otro se miran todas.
         $variedades = Variedad::deEmpresa($this->convenio->enterprise_id)->orderBy('id')->get(['id', 'cultivo_id', 'nombre']);
         $delCultivo = $variedades->where('cultivo_id', $this->convenio->cultivo_id);
 
         $productorPorNombre = $this->porNombre($productores);
         $variedadPorNombre = $this->porNombre($delCultivo);
+        $variedadEnCatalogo = $this->porNombre($variedades);
         $nombresProductor = $productores->pluck('nombre', 'id')->all();
         $nombresVariedad = $variedades->pluck('nombre', 'id')->all();
 
@@ -63,6 +65,7 @@ class GruposImportacion
                 $claveProductor === null ? null : ($this->equivalencias['productor'][$claveProductor] ?? null),
                 $nombresProductor,
                 $claveProductor === null ? [] : ($productorPorNombre[$claveProductor] ?? []),
+                $claveProductor === null ? [] : ($productorPorNombre[$claveProductor] ?? []),
                 $this->convenio->productor_id,
             );
             $nombre = FilasImportacion::sirveComoNombre($variedad)
@@ -72,6 +75,7 @@ class GruposImportacion
                 $claveVariedad === null ? null : ($this->equivalencias['variedad'][$claveVariedad] ?? null),
                 $nombresVariedad,
                 $nombre === null ? [] : ($variedadPorNombre[$nombre] ?? []),
+                $nombre === null ? [] : ($variedadEnCatalogo[$nombre] ?? []),
                 $this->convenio->variedad_id,
             );
 
@@ -130,21 +134,22 @@ class GruposImportacion
 
     /**
      * Un lado del grupo (productor o variedad): a qué resuelve, el nombre del registro si es otro que
-     * el del convenio y si el catálogo, solo por nombre y sin equivalencias, también dice que es otro.
+     * el del convenio y si, sin ser el del convenio, el catálogo solo por nombre dice que es de otro.
      *
      * @param  array<int, string>  $existentes  id => nombre de los registros vivos
-     * @param  list<int>  $porNombre
+     * @param  list<int>  $porNombre  con los que se resuelve
+     * @param  list<int>  $enCatalogo  los de ese nombre en toda la empresa (en variedades, de cualquier cultivo)
      * @return array{id: ?int, otro: ?string, otro_por_nombre: bool}
      */
-    private function lado(?int $equivalencia, array $existentes, array $porNombre, int $delConvenio): array
+    private function lado(?int $equivalencia, array $existentes, array $porNombre, array $enCatalogo, int $delConvenio): array
     {
         $id = $this->resolver($equivalencia, $existentes, $porNombre, $delConvenio);
-        $segunNombre = $this->resolver(null, $existentes, $porNombre, $delConvenio);
+        $segunNombre = $this->resolver(null, $existentes, $enCatalogo, $delConvenio);
 
         return [
             'id' => $id,
             'otro' => $id === null || $id === $delConvenio ? null : ($existentes[$id] ?? "#{$id}"),
-            'otro_por_nombre' => $segunNombre !== null && $segunNombre !== $delConvenio,
+            'otro_por_nombre' => $id !== $delConvenio && $segunNombre !== null && $segunNombre !== $delConvenio,
         ];
     }
 
@@ -168,8 +173,9 @@ class GruposImportacion
     }
 
     /**
-     * Es corregible un grupo de otro cuando cada lado que apunta a otro registro lo hace solo por una
-     * equivalencia guardada: por nombre no da ninguno o da el del convenio.
+     * Es corregible un grupo de otro cuando ningún lado es de otro por nombre: cada lado que apunta a
+     * otro registro lo hace solo por una equivalencia guardada. Un lado sin reconocer cuyo nombre es el de
+     * una variedad de otro cultivo también lo impide.
      *
      * @param  array{id: ?int, otro: ?string, otro_por_nombre: bool}  $productor
      * @param  array{id: ?int, otro: ?string, otro_por_nombre: bool}  $variedad
@@ -182,8 +188,8 @@ class GruposImportacion
         foreach ([[$productor, 'otro productor'], [$variedad, 'otra variedad']] as [$lado, $que]) {
             if ($lado['otro'] !== null) {
                 $otros[] = "{$que} ({$lado['otro']})";
-                $corregible = $corregible && ! $lado['otro_por_nombre'];
             }
+            $corregible = $corregible && ! $lado['otro_por_nombre'];
         }
         if ($otros === []) {
             $ambos = $productor['id'] !== null && $variedad['id'] !== null;

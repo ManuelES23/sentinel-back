@@ -635,7 +635,7 @@ class ImportarExcelConvenioTest extends TestCase
         $registrada = Recepcion::where('convenio_id', $otro->id)->where('ticket_proveedor', 'TAV-001-FL')->firstOrFail();
         $this->assertContains(
             "El documento TAV-001-FL ya está registrado en el convenio {$otro->folio}"
-                ." (recepción {$registrada->folio}): si fue un error, bórrala allá.",
+                ." (recepción {$registrada->folio}): si fue un error, revísala allá.",
             $previa->json('data.advertencias'),
         );
         // La vista previa no cambia nada.

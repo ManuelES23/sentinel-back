@@ -373,7 +373,7 @@ class PreviaImportacionConvenioTest extends TestCase
     private function enOtroConvenio(string $documento, Convenio $convenio, Recepcion $recepcion): string
     {
         return "El documento {$documento} ya está registrado en el convenio {$convenio->folio}"
-            ." (recepción {$recepcion->folio}): si fue un error, bórrala allá.";
+            ." (recepción {$recepcion->folio}): si fue un error, revísala allá.";
     }
 
     private function estadoDe(array $grupo): array
@@ -479,6 +479,50 @@ class PreviaImportacionConvenioTest extends TestCase
 
         $this->equivalencia('variedad', null, 'mangoes|ataulfo', $ataulfo->id);
         $this->assertNoCorregible($filas, $clave, 'Es de otra variedad (Ataulfo).');
+    }
+
+    public function test_no_es_corregible_una_variedad_que_por_nombre_es_de_otro_cultivo(): void
+    {
+        $amarillo = $this->variedad('Elote', 'Amarillo');
+        $this->equivalencia('variedad', null, 'corn|amarillo', $amarillo->id);
+
+        $this->assertNoCorregible(
+            [$this->fila(['producto' => 'Corn', 'variedad' => 'Amarillo'])],
+            'grupo tavari sac|corn|amarillo',
+            'Es de otra variedad (Amarillo).',
+        );
+    }
+
+    public function test_corregir_el_productor_no_mete_una_variedad_que_por_nombre_es_de_otro_cultivo(): void
+    {
+        $this->variedad('Elote', 'Amarillo');
+        $this->malEmparejado();
+
+        // La variedad no tiene equivalencia y por nombre solo existe en otro cultivo.
+        $this->assertNoCorregible(
+            [$this->deTavariGroup(['producto' => 'Corn', 'variedad' => 'Amarillo'])],
+            'tavari group|corn|amarillo',
+            'Es de otro productor (Splendid Farms SPR de RL).',
+        );
+    }
+
+    public function test_un_homonimo_de_la_variedad_del_convenio_en_otro_cultivo_sigue_siendo_corregible(): void
+    {
+        $homonimo = $this->variedad('Elote', 'Kent');
+        $this->equivalencia('variedad', null, 'mangoes|kent', $homonimo->id);
+
+        $this->assertCorregible(
+            $this->grupo($this->armar([$this->fila()]), self::TAVARI),
+            'Emparejado antes con otra variedad (Kent).',
+        );
+
+        $r = $this->armar([$this->fila()], ['corregir' => [self::TAVARI]]);
+
+        $this->assertTrue($r['puede_importar']);
+        $this->assertContains(
+            ['tipo' => 'variedad', 'ambito_id' => null, 'texto' => 'Mangoes|Kent', 'destino_id' => $this->kent->id],
+            $r['_equivalencias'],
+        );
     }
 
     public function test_no_es_corregible_si_cualquiera_de_los_lados_es_de_otro_por_nombre(): void
