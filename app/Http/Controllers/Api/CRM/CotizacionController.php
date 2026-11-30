@@ -327,7 +327,8 @@ class CotizacionController extends CrmBaseController
     /**
      * PATCH /crm/cotizaciones/{cotizacion}/idioma — idioma del PDF, en
      * cualquier estado. No es un cambio del trato: no crea versión ni bitácora
-     * (guardado sin eventos) y no se difunde en tiempo real.
+     * propia y no se difunde en tiempo real. Queda la auditoría estándar de
+     * cualquier edición (Loggable).
      */
     public function idioma(Request $request, CrmCotizacion $cotizacion): JsonResponse
     {
@@ -336,7 +337,7 @@ class CotizacionController extends CrmBaseController
         $this->exigirOportunidadVisible($cotizacion, self::MENSAJE_MODIFICAR_AJENA);
 
         $validated = $request->validate(['idioma' => 'required|in:es,en']);
-        $cotizacion->fill($validated)->saveQuietly();
+        $cotizacion->fill($validated)->save();
 
         // fresh(): solo la cotización, sin la oportunidad cargada para el permiso.
         return $this->jsonSuccess($cotizacion->fresh(), IdiomaCrm::t('Idioma de la cotización actualizado'));

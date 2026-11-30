@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\CRM;
 
+use App\Events\CRM\ActividadUpdated;
 use App\Events\CRM\CotizacionUpdated;
+use App\Events\CRM\OportunidadUpdated;
 use App\Models\ActivityLog;
 use App\Models\CRM\CrmActividad;
 use App\Models\CRM\CrmCliente;
@@ -288,7 +290,7 @@ class IdiomaCrmTest extends TestCase
         }
     }
 
-    public function test_patch_idioma_no_crea_version_ni_bitacora_ni_difunde(): void
+    public function test_patch_idioma_deja_la_auditoria_estandar_sin_version_ni_actividad_ni_difusion(): void
     {
         $this->otorgarTodosLosPermisosCrm();
         CrmConfiguracionComercial::paraEmpresa($this->enterprise->id)->update(['cotizacion_por_caja' => true]);
@@ -296,16 +298,28 @@ class IdiomaCrmTest extends TestCase
         $this->withHeaders($this->crmHeaders())->patchJson("/api/crm/cotizaciones/{$c->id}/enviar")->assertOk();
 
         $versiones = CrmCotizacionVersion::count();
-        $bitacora = ActivityLog::count();
+        $ultimoRegistro = (int) ActivityLog::max('id');
         $actividades = CrmActividad::count();
-        Event::fake([CotizacionUpdated::class]);
+        Event::fake([CotizacionUpdated::class, OportunidadUpdated::class, ActividadUpdated::class]);
 
         $this->patchIdioma($c, ['idioma' => 'en'])->assertOk();
 
+        // Solo la fila de auditoría de cualquier edición (trait Loggable).
+        $registros = ActivityLog::where('id', '>', $ultimoRegistro)->get();
+        $this->assertCount(1, $registros);
+        $registro = $registros->first();
+        $this->assertSame('update', $registro->action);
+        $this->assertSame('CrmCotizacion', $registro->model);
+        $this->assertSame($c->id, (int) $registro->model_id);
+        $this->assertSame($this->actingUser->id, (int) $registro->user_id);
+        $this->assertSame('es', $registro->old_values['idioma']);
+        $this->assertSame('en', $registro->new_values['idioma']);
+
         $this->assertSame($versiones, CrmCotizacionVersion::count());
-        $this->assertSame($bitacora, ActivityLog::count());
         $this->assertSame($actividades, CrmActividad::count());
         Event::assertNotDispatched(CotizacionUpdated::class);
+        Event::assertNotDispatched(OportunidadUpdated::class);
+        Event::assertNotDispatched(ActividadUpdated::class);
     }
 
     public function test_patch_idioma_exige_editar(): void

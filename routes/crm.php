@@ -259,7 +259,7 @@ Route::middleware(['auth:sanctum', 'idioma.crm'])->prefix('crm')->group(function
     Route::patch('cotizaciones/{cotizacion}/rechazar', [
         App\Http\Controllers\Api\CRM\CotizacionController::class, 'rechazar'
     ]);
-    // Idioma del PDF: se cambia en cualquier estado, sin versión ni bitácora.
+    // Idioma del PDF: se cambia en cualquier estado, sin versión ni bitácora propia.
     Route::patch('cotizaciones/{cotizacion}/idioma', [
         App\Http\Controllers\Api\CRM\CotizacionController::class, 'idioma'
     ]);
