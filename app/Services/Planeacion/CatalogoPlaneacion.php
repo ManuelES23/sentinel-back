@@ -235,9 +235,10 @@ class CatalogoPlaneacion
     {
         if ($this->recetas === null) {
             $this->recetas = [];
-            foreach (RecetaCombinacion::with('receta:id,name')->get() as $c) {
+            foreach (RecetaCombinacion::with('receta:id,name')->orderBy('id')->get() as $c) {
                 if ($c->receta) {
-                    $this->recetas[$c->presentacion_id.'-'.$c->tipo_empaque_id.'-'.($c->variedad_id ?? '*')] = [
+                    // Con varias recetas en la misma combinación se toma la primera capturada.
+                    $this->recetas[$c->presentacion_id.'-'.$c->tipo_empaque_id.'-'.($c->variedad_id ?? '*')] ??= [
                         'id' => $c->receta->id,
                         'nombre' => $c->receta->name,
                     ];
