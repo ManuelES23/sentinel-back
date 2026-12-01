@@ -27,6 +27,7 @@ class User extends Authenticatable
         'role',
         'photo',
         'must_change_password',
+        'idioma',
     ];
 
     /**
@@ -59,6 +60,16 @@ class User extends Authenticatable
     public function isSuperadmin(): bool
     {
         return $this->role === 'superadmin';
+    }
+
+    /**
+     * Idioma del usuario: 'en' solo si la columna vale exactamente 'en'; si no, 'es'.
+     * Lee el atributo crudo: como el método se llama igual que la columna,
+     * `$this->idioma` sin la columna cargada lo tomaría como una relación.
+     */
+    public function idioma(): string
+    {
+        return ($this->attributes['idioma'] ?? null) === 'en' ? 'en' : 'es';
     }
 
     /**

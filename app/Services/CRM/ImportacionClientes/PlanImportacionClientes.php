@@ -5,6 +5,7 @@ namespace App\Services\CRM\ImportacionClientes;
 use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmContacto;
 use App\Models\CRM\CrmVendedor;
+use App\Support\CRM\IdiomaCrm;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -122,12 +123,15 @@ class PlanImportacionClientes
             $rfc = Str::upper(preg_replace('/\s+/', '', $fila['rfc']));
 
             $motivo = match (true) {
-                $clave === '' => 'Falta la clave',
-                $nombre === '' => 'Falta la razón social',
-                isset($clavesVistas[Str::upper($clave)]) => 'Clave repetida en el archivo (fila '.$clavesVistas[Str::upper($clave)].')',
-                mb_strlen($clave) > 30 => 'Clave demasiado larga',
-                mb_strlen($nombre) > 255 => 'Razón social demasiado larga',
-                strlen($rfc) > 20 => 'RFC demasiado largo',
+                $clave === '' => IdiomaCrm::t('Falta la clave'),
+                $nombre === '' => IdiomaCrm::t('Falta la razón social'),
+                isset($clavesVistas[Str::upper($clave)]) => IdiomaCrm::t(
+                    'Clave repetida en el archivo (fila :fila)',
+                    ['fila' => $clavesVistas[Str::upper($clave)]],
+                ),
+                mb_strlen($clave) > 30 => IdiomaCrm::t('Clave demasiado larga'),
+                mb_strlen($nombre) > 255 => IdiomaCrm::t('Razón social demasiado larga'),
+                strlen($rfc) > 20 => IdiomaCrm::t('RFC demasiado largo'),
                 default => null,
             };
             if ($motivo !== null) {
@@ -141,7 +145,7 @@ class PlanImportacionClientes
             $existente = $porClave[Str::upper($clave)] ?? null;
             if ($existente?->trashed()) {
                 $resumen['con_problema']++;
-                $resumen['problemas'][] = ['fila' => $fila['fila'], 'motivo' => 'El cliente se eliminó en el CRM: no se vuelve a crear'];
+                $resumen['problemas'][] = ['fila' => $fila['fila'], 'motivo' => IdiomaCrm::t('El cliente se eliminó en el CRM: no se vuelve a crear')];
 
                 continue;
             }

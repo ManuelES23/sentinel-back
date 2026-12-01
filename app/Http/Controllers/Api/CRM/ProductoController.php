@@ -8,6 +8,7 @@ use App\Models\CRM\CrmLinea;
 use App\Models\CRM\CrmProducto;
 use App\Models\CRM\CrmSublinea;
 use App\Services\CRM\OpcionesCotizacionService;
+use App\Support\CRM\IdiomaCrm;
 use App\Support\CRM\NombreCatalogo;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
@@ -121,7 +122,7 @@ class ProductoController extends CrmBaseController
     public function opcionesCotizacion(Request $request, OpcionesCotizacionService $opciones): JsonResponse
     {
         $empresaId = $this->getEmpresaId($request);
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
 
         return $this->jsonSuccess($opciones->paraEmpresa($empresaId));
     }

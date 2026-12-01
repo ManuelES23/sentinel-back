@@ -12,6 +12,7 @@ use App\Services\CRM\ActividadesDeFicha;
 use App\Services\CRM\ContactoActividadService;
 use App\Services\CRM\SeguimientoService;
 use App\Services\CRM\VisibilidadOportunidades;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Http\JsonResponse;
@@ -101,7 +102,7 @@ class ActividadController extends CrmBaseController
     public function historial(Request $request, string $entidad_type, int $entidad_id): JsonResponse
     {
         if (! array_key_exists($entidad_type, self::TIPOS)) {
-            return $this->jsonError('Tipo de entidad no válido.', 422);
+            return $this->jsonError(IdiomaCrm::t('Tipo de entidad no válido.'), 422);
         }
 
         $empresaId = $this->getEmpresaId($request);
@@ -169,7 +170,7 @@ class ActividadController extends CrmBaseController
 
         return response()->json([
             'success' => true,
-            'message' => 'Operación exitosa',
+            'message' => IdiomaCrm::t('Operación exitosa'),
             'data'    => $items,
             'meta'    => [
                 'total'        => $paginated->total(),
@@ -225,7 +226,7 @@ class ActividadController extends CrmBaseController
             $modelClass::where('empresa_id', $empresaId)->find($validated['entidad_id'])
         );
         if (!$entidad) {
-            return $this->jsonError('La entidad relacionada no existe o no pertenece a la empresa.', 404);
+            return $this->jsonError(IdiomaCrm::t('La entidad relacionada no existe o no pertenece a la empresa.'), 404);
         }
 
         // El contacto (elegido o creado en línea) se guarda junto con la actividad; el
@@ -262,7 +263,7 @@ class ActividadController extends CrmBaseController
         $this->difundirContactoCreado($contactoCreado);
         $this->difundir(new ActividadUpdated('created', $actividad->toArray()));
 
-        return $this->jsonSuccess($actividad, 'Actividad registrada correctamente', 201);
+        return $this->jsonSuccess($actividad, IdiomaCrm::t('Actividad registrada correctamente'), 201);
     }
 
     /**
@@ -288,7 +289,7 @@ class ActividadController extends CrmBaseController
 
         $this->difundir(new ActividadUpdated('updated', $actividad->toArray()));
 
-        return $this->jsonSuccess($actividad, 'Actividad actualizada correctamente');
+        return $this->jsonSuccess($actividad, IdiomaCrm::t('Actividad actualizada correctamente'));
     }
 
     /**
@@ -304,7 +305,7 @@ class ActividadController extends CrmBaseController
 
         $this->difundir(new ActividadUpdated('deleted', $data));
 
-        return $this->jsonSuccess(null, 'Actividad eliminada correctamente');
+        return $this->jsonSuccess(null, IdiomaCrm::t('Actividad eliminada correctamente'));
     }
 
     /**
@@ -323,7 +324,7 @@ class ActividadController extends CrmBaseController
     {
         $empresaId = $this->getEmpresaId($request);
         if ((int) $actividad->empresa_id !== (int) $empresaId) {
-            abort(404, 'Actividad no encontrada');
+            abort(404, IdiomaCrm::t('Actividad no encontrada'));
         }
 
         // La de una oportunidad que no puede ver, igual que inexistente.
@@ -331,7 +332,7 @@ class ActividadController extends CrmBaseController
             $alcance = $this->visibilidad->alcance((int) $empresaId);
             if (! $alcance->todas) {
                 $oportunidad = CrmOportunidad::find($actividad->entidad_id);
-                abort_unless($oportunidad && $alcance->incluye($oportunidad), 404, 'Actividad no encontrada');
+                abort_unless($oportunidad && $alcance->incluye($oportunidad), 404, IdiomaCrm::t('Actividad no encontrada'));
             }
         }
     }

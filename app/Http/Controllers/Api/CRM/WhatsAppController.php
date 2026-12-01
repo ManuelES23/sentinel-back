@@ -8,6 +8,7 @@ use App\Models\Enterprise;
 use App\Services\CRM\VendedorActualService;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Services\CRM\WhatsAppMensajeService;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Database\Eloquent\Model;
@@ -69,7 +70,7 @@ class WhatsAppController extends CrmBaseController
             'destinatario_clave' => ['nullable', 'string', 'max:40', 'regex:/^(entidad|contacto:\d+)$/'],
             'cotizacion_id' => 'nullable|integer',
         ], [
-            'destinatario_clave.regex' => 'El destinatario no pertenece a este registro.',
+            'destinatario_clave.regex' => IdiomaCrm::t('El destinatario no pertenece a este registro.'),
         ]);
 
         $entidad = $this->entidadVisible($empresaId, $validated['entidad_tipo'], (int) $validated['entidad_id']);
@@ -77,7 +78,7 @@ class WhatsAppController extends CrmBaseController
         $plantilla = CrmPlantillaWhatsapp::where('empresa_id', $empresaId)
             ->where('activo', true)
             ->find((int) $validated['plantilla_id']);
-        abort_unless($plantilla, 404, 'Plantilla no encontrada.');
+        abort_unless($plantilla, 404, IdiomaCrm::t('Plantilla no encontrada.'));
 
         $cotizacion = isset($validated['cotizacion_id'])
             ? $this->cotizacionVisible($empresaId, (int) $validated['cotizacion_id'], $entidad)
@@ -88,7 +89,7 @@ class WhatsAppController extends CrmBaseController
             $destinatario = $this->mensajes->destinatario($entidad, $validated['destinatario_clave']);
             if (! $destinatario) {
                 throw ValidationException::withMessages([
-                    'destinatario_clave' => 'El destinatario no pertenece a este registro.',
+                    'destinatario_clave' => IdiomaCrm::t('El destinatario no pertenece a este registro.'),
                 ]);
             }
         }
@@ -106,7 +107,7 @@ class WhatsAppController extends CrmBaseController
         } catch (\InvalidArgumentException) {
             // Cuerpo guardado con UTF-8 inválido (entró sin pasar por la validación).
             throw ValidationException::withMessages([
-                'plantilla_id' => 'La plantilla tiene caracteres no válidos. Corrígela en Catálogos › Plantillas de WhatsApp.',
+                'plantilla_id' => IdiomaCrm::t('La plantilla tiene caracteres no válidos. Corrígela en Catálogos › Plantillas de WhatsApp.'),
             ]);
         }
 
@@ -134,7 +135,7 @@ class WhatsAppController extends CrmBaseController
     private function entidadVisible(int $empresaId, string $tipo, int $id): Model
     {
         $entidad = $this->visibilidad->entidadVisible($this->mensajes->buscarEntidad($empresaId, $tipo, $id));
-        abort_unless($entidad, 404, self::MENSAJE_NO_ENCONTRADO);
+        abort_unless($entidad, 404, IdiomaCrm::t(self::MENSAJE_NO_ENCONTRADO));
 
         return $entidad;
     }
@@ -158,7 +159,7 @@ class WhatsAppController extends CrmBaseController
             && $this->visibilidad->esVisible($cotizacion->oportunidad)
             && $this->mensajes->cotizacionEsDeLaEntidad($entidad, $cotizacion);
 
-        abort_unless($visible, 404, 'Cotización no encontrada.');
+        abort_unless($visible, 404, IdiomaCrm::t('Cotización no encontrada.'));
 
         return $cotizacion;
     }

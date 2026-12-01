@@ -8,6 +8,7 @@ use App\Services\CRM\ContactoActividadService;
 use App\Services\CRM\SeguimientoService;
 use App\Services\CRM\VendedorActualService;
 use App\Services\CRM\VisibilidadOportunidades;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Closure;
@@ -33,7 +34,7 @@ class SeguimientoController extends CrmBaseController
     public function store(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
 
         // Sobre una oportunidad la etiqueta es obligatoria, salvo en lo registrado desde el
         // botón de WhatsApp. En lo demás es opcional (pero válida si viene).
@@ -52,7 +53,7 @@ class SeguimientoController extends CrmBaseController
                 // Lo registrado desde el botón de WhatsApp solo puede ser un whatsapp.
                 function (string $atributo, mixed $valor, Closure $fallar) use ($request) {
                     if ($request->input('actividad.fuente') === SeguimientoService::FUENTE_WHATSAPP_ENLACE && $valor !== 'whatsapp') {
-                        $fallar('Una actividad registrada desde el botón de WhatsApp debe ser de tipo whatsapp.');
+                        $fallar(IdiomaCrm::t('Una actividad registrada desde el botón de WhatsApp debe ser de tipo whatsapp.'));
                     }
                 },
             ],
@@ -76,7 +77,7 @@ class SeguimientoController extends CrmBaseController
         ], $this->seguimientos->reglasSiguiente('siguiente', $empresaId, $esOportunidad), $this->contactos->reglas()), array_merge(
             $this->seguimientos->mensajesSiguiente('siguiente'),
             $this->seguimientos->mensajesEtiqueta('actividad.etiqueta_id'),
-            ['actividad.fuente.in' => 'La fuente de la actividad no es válida.'],
+            ['actividad.fuente.in' => IdiomaCrm::t('La fuente de la actividad no es válida.')],
         ));
 
         $actividad = $validated['actividad'] ?? null;
@@ -93,7 +94,7 @@ class SeguimientoController extends CrmBaseController
 
         if (empty($actividad) && empty($siguiente)) {
             throw ValidationException::withMessages([
-                'actividad' => 'Registra lo que pasó o programa un siguiente paso.',
+                'actividad' => IdiomaCrm::t('Registra lo que pasó o programa un siguiente paso.'),
             ]);
         }
 
@@ -113,7 +114,7 @@ class SeguimientoController extends CrmBaseController
         );
         if (! $entidad) {
             throw ValidationException::withMessages([
-                'entidad_id' => 'El registro no existe o no pertenece a la empresa.',
+                'entidad_id' => IdiomaCrm::t('El registro no existe o no pertenece a la empresa.'),
             ]);
         }
 
@@ -154,6 +155,6 @@ class SeguimientoController extends CrmBaseController
             $this->difundir(new AgendaUpdated('created', $resultado['evento']->load(['vendedor:id,nombre', 'etiqueta:id,nombre', 'contacto:id,nombre,cargo'])->toArray()));
         }
 
-        return $this->jsonSuccess($resultado, 'Seguimiento registrado correctamente', 201);
+        return $this->jsonSuccess($resultado, IdiomaCrm::t('Seguimiento registrado correctamente'), 201);
     }
 }

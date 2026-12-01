@@ -2,6 +2,7 @@
 
 namespace App\Traits\CRM;
 
+use App\Support\CRM\IdiomaCrm;
 use App\Support\PermisoSubmodulo;
 use Illuminate\Support\Facades\Auth;
 
@@ -32,6 +33,10 @@ trait VerificaPermisoSubmodulo
      * Aborta con 403 si no hay empresa de contexto o si el usuario no tiene
      * el permiso. Atajo para las acciones que no necesitan ramificar según el
      * permiso (la mayoría de los store/update/destroy).
+     *
+     * `$mensaje` va en español: aquí pasa por IdiomaCrm::t, así que cada
+     * mensaje del CRM necesita su llave en lang/crm/en.php (fuera de las rutas
+     * del CRM el idioma es siempre `es` y sale igual).
      */
     protected function exigirPermisoSubmodulo(
         ?int $empresaId,
@@ -41,11 +46,11 @@ trait VerificaPermisoSubmodulo
         string $mensaje = 'No tienes permiso para realizar esta acción.',
         string $aplicacionSlug = 'crm',
     ): void {
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         abort_unless(
             $this->tienePermisoSubmodulo($empresaId, $moduloSlug, $submoduloSlug, $permisoSlug, $aplicacionSlug),
             403,
-            $mensaje,
+            IdiomaCrm::t($mensaje),
         );
     }
 }

@@ -13,6 +13,7 @@ use App\Services\CRM\ContactoActividadService;
 use App\Services\CRM\SeguimientoService;
 use App\Services\CRM\VisibilidadAgenda;
 use App\Services\CRM\VisibilidadOportunidades;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Http\JsonResponse;
@@ -74,11 +75,11 @@ class AgendaController extends CrmBaseController
     public function index(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         abort_unless(
             $this->tienePermisoSubmodulo($empresaId, 'agenda', 'agenda', 'ver'),
             403,
-            'No tienes permiso para ver la agenda.',
+            IdiomaCrm::t('No tienes permiso para ver la agenda.'),
         );
 
         $validated = $request->validate([
@@ -127,11 +128,11 @@ class AgendaController extends CrmBaseController
     public function store(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         abort_unless(
             $this->tienePermisoSubmodulo($empresaId, 'agenda', 'agenda', 'crear'),
             403,
-            'No tienes permiso para crear eventos de agenda.',
+            IdiomaCrm::t('No tienes permiso para crear eventos de agenda.'),
         );
 
         $validated = $request->validate([
@@ -150,8 +151,8 @@ class AgendaController extends CrmBaseController
                 ...$this->seguimientos->reglaEtiqueta($empresaId),
             ],
         ] + $this->contactos->reglas(), [
-            'fecha_fin.after_or_equal' => 'La fecha de fin debe ser posterior o igual a la fecha de inicio.',
-            'recordatorio_at.before_or_equal' => 'El recordatorio debe ser antes del inicio del evento.',
+            'fecha_fin.after_or_equal' => IdiomaCrm::t('La fecha de fin debe ser posterior o igual a la fecha de inicio.'),
+            'recordatorio_at.before_or_equal' => IdiomaCrm::t('El recordatorio debe ser antes del inicio del evento.'),
         ] + $this->seguimientos->mensajesEtiqueta('etiqueta_id'));
 
         $vendedorId = $this->visibilidad->vendedorVisible($empresaId, (int) $validated['vendedor_id']);
@@ -167,7 +168,7 @@ class AgendaController extends CrmBaseController
                 $modelClass::where('empresa_id', $empresaId)->find($validated['entidad_id'])
             );
             if (! $entidad) {
-                return $this->jsonError('La entidad relacionada no existe o no pertenece a la empresa.', 404);
+                return $this->jsonError(IdiomaCrm::t('La entidad relacionada no existe o no pertenece a la empresa.'), 404);
             }
             $entidadType = $modelClass;
         }
@@ -202,7 +203,7 @@ class AgendaController extends CrmBaseController
         $this->difundirContactoCreado($contactoCreado);
         $this->difundir(new AgendaUpdated('created', $evento->toArray()));
 
-        return $this->jsonSuccess($evento, 'Evento de agenda creado correctamente', 201);
+        return $this->jsonSuccess($evento, IdiomaCrm::t('Evento de agenda creado correctamente'), 201);
     }
 
     /** PUT /crm/agenda/{agenda} */
@@ -213,7 +214,7 @@ class AgendaController extends CrmBaseController
         abort_unless(
             $this->tienePermisoSubmodulo($empresaId, 'agenda', 'agenda', 'editar'),
             403,
-            'No tienes permiso para editar eventos de agenda.',
+            IdiomaCrm::t('No tienes permiso para editar eventos de agenda.'),
         );
         $this->visibilidad->exigirEventoVisible($agenda);
 
@@ -253,7 +254,7 @@ class AgendaController extends CrmBaseController
                 function (string $attribute, $value, $fail) use ($request, $agenda) {
                     $fechaFin = $request->input('fecha_fin') ?? optional($agenda->fecha_fin)->toDateTimeString();
                     if ($fechaFin && strtotime($value) > strtotime($fechaFin)) {
-                        $fail('La fecha de fin debe ser posterior o igual a la fecha de inicio.');
+                        $fail(IdiomaCrm::t('La fecha de fin debe ser posterior o igual a la fecha de inicio.'));
                     }
                 },
             ],
@@ -264,7 +265,7 @@ class AgendaController extends CrmBaseController
                 function (string $attribute, $value, $fail) use ($request, $agenda) {
                     $fechaInicio = $request->input('fecha_inicio') ?? optional($agenda->fecha_inicio)->toDateTimeString();
                     if ($fechaInicio && strtotime($value) < strtotime($fechaInicio)) {
-                        $fail('La fecha de fin debe ser posterior o igual a la fecha de inicio.');
+                        $fail(IdiomaCrm::t('La fecha de fin debe ser posterior o igual a la fecha de inicio.'));
                     }
                 },
             ],
@@ -275,7 +276,7 @@ class AgendaController extends CrmBaseController
                 function (string $attribute, $value, $fail) use ($request, $agenda) {
                     $fechaInicio = $request->input('fecha_inicio') ?? optional($agenda->fecha_inicio)->toDateTimeString();
                     if ($fechaInicio && strtotime($value) > strtotime($fechaInicio)) {
-                        $fail('El recordatorio debe ser antes del inicio del evento.');
+                        $fail(IdiomaCrm::t('El recordatorio debe ser antes del inicio del evento.'));
                     }
                 },
             ],
@@ -323,7 +324,7 @@ class AgendaController extends CrmBaseController
         $this->difundirContactoCreado($contactoCreado);
         $this->difundir(new AgendaUpdated('updated', $agenda->toArray()));
 
-        return $this->jsonSuccess($agenda, 'Evento de agenda actualizado correctamente');
+        return $this->jsonSuccess($agenda, IdiomaCrm::t('Evento de agenda actualizado correctamente'));
     }
 
     /**
@@ -338,7 +339,7 @@ class AgendaController extends CrmBaseController
         abort_unless(
             $this->tienePermisoSubmodulo($empresaId, 'agenda', 'agenda', 'editar'),
             403,
-            'No tienes permiso para editar eventos de agenda.',
+            IdiomaCrm::t('No tienes permiso para editar eventos de agenda.'),
         );
 
         $validated = $request->validate(array_merge([
@@ -356,21 +357,21 @@ class AgendaController extends CrmBaseController
             abort_unless(
                 $this->tienePermisoSubmodulo($empresaId, 'agenda', 'agenda', 'crear'),
                 403,
-                'No tienes permiso para programar eventos de agenda.',
+                IdiomaCrm::t('No tienes permiso para programar eventos de agenda.'),
             );
         }
 
         $this->visibilidad->exigirEventoVisible($agenda);
 
         if ($agenda->completado) {
-            return $this->jsonError('Este evento ya fue marcado como completado.', 422);
+            return $this->jsonError(IdiomaCrm::t('Este evento ya fue marcado como completado.'), 422);
         }
 
         // Un evento viejo ligado a un cliente o prospecto se completa, pero su siguiente
         // paso necesita una oportunidad: primero se liga (POST agenda/{id}/ligar).
         if (! empty($siguiente) && in_array($agenda->entidad_type, [CrmCliente::class, CrmProspecto::class], true)) {
             throw ValidationException::withMessages([
-                'siguiente' => 'Liga primero el evento a una oportunidad para programar el siguiente paso.',
+                'siguiente' => IdiomaCrm::t('Liga primero el evento a una oportunidad para programar el siguiente paso.'),
             ]);
         }
 
@@ -430,7 +431,7 @@ class AgendaController extends CrmBaseController
 
         return $this->jsonSuccess(
             $agenda->toArray() + ['siguiente_evento' => $siguienteEvento?->toArray()],
-            'Evento marcado como completado',
+            IdiomaCrm::t('Evento marcado como completado'),
         );
     }
 
@@ -447,7 +448,7 @@ class AgendaController extends CrmBaseController
         abort_unless(
             $this->tienePermisoSubmodulo($empresaId, 'agenda', 'agenda', 'editar'),
             403,
-            'No tienes permiso para editar eventos de agenda.',
+            IdiomaCrm::t('No tienes permiso para editar eventos de agenda.'),
         );
         $this->visibilidad->exigirEventoVisible($agenda);
 
@@ -458,7 +459,7 @@ class AgendaController extends CrmBaseController
             CrmOportunidad::where('empresa_id', $empresaId)->find($validated['oportunidad_id'])
         );
         if (! $oportunidad) {
-            return $this->jsonError('La entidad relacionada no existe o no pertenece a la empresa.', 404);
+            return $this->jsonError(IdiomaCrm::t('La entidad relacionada no existe o no pertenece a la empresa.'), 404);
         }
 
         $this->exigirLigable($agenda, $oportunidad);
@@ -471,16 +472,16 @@ class AgendaController extends CrmBaseController
         $agenda->load(self::RELACIONES);
         $this->difundir(new AgendaUpdated('updated', $agenda->toArray()));
 
-        return $this->jsonSuccess($agenda, 'Evento ligado a la oportunidad');
+        return $this->jsonSuccess($agenda, IdiomaCrm::t('Evento ligado a la oportunidad'));
     }
 
     /** @throws ValidationException */
     private function exigirLigable(CrmAgenda $agenda, CrmOportunidad $oportunidad): void
     {
         $falla = match (true) {
-            $oportunidad->etapa === 'cerrado_perdido' => 'La oportunidad está perdida; elige otra.',
-            $agenda->entidad_type === CrmOportunidad::class => 'Este evento ya está ligado a una oportunidad.',
-            $agenda->entidad_type === CrmEmpresaExterna::class => 'Un evento de una empresa externa no puede ligarse a una oportunidad.',
+            $oportunidad->etapa === 'cerrado_perdido' => IdiomaCrm::t('La oportunidad está perdida; elige otra.'),
+            $agenda->entidad_type === CrmOportunidad::class => IdiomaCrm::t('Este evento ya está ligado a una oportunidad.'),
+            $agenda->entidad_type === CrmEmpresaExterna::class => IdiomaCrm::t('Un evento de una empresa externa no puede ligarse a una oportunidad.'),
             default => $this->oportunidadAjenaAlEvento($agenda, $oportunidad),
         };
 
@@ -500,7 +501,7 @@ class AgendaController extends CrmBaseController
         if ($agenda->entidad_type === CrmCliente::class) {
             return (int) $oportunidad->cliente_id === (int) $agenda->entidad_id
                 ? null
-                : 'La oportunidad no es de este cliente.';
+                : IdiomaCrm::t('La oportunidad no es de este cliente.');
         }
 
         if ($agenda->entidad_type === CrmProspecto::class) {
@@ -511,7 +512,7 @@ class AgendaController extends CrmBaseController
                     ->whereKey($oportunidad->cliente_id)
                     ->exists();
 
-            return $esDelProspecto || $esDelClienteConvertido ? null : 'La oportunidad no es de este prospecto.';
+            return $esDelProspecto || $esDelClienteConvertido ? null : IdiomaCrm::t('La oportunidad no es de este prospecto.');
         }
 
         return null;
@@ -525,7 +526,7 @@ class AgendaController extends CrmBaseController
         abort_unless(
             $this->tienePermisoSubmodulo($empresaId, 'agenda', 'agenda', 'eliminar'),
             403,
-            'No tienes permiso para eliminar eventos de agenda.',
+            IdiomaCrm::t('No tienes permiso para eliminar eventos de agenda.'),
         );
         $this->visibilidad->exigirEventoVisible($agenda);
 
@@ -534,16 +535,16 @@ class AgendaController extends CrmBaseController
 
         $this->difundir(new AgendaUpdated('deleted', $data));
 
-        return $this->jsonSuccess(null, 'Evento de agenda eliminado correctamente');
+        return $this->jsonSuccess(null, IdiomaCrm::t('Evento de agenda eliminado correctamente'));
     }
 
     protected function verificarEmpresa(CrmAgenda $agenda): void
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
 
         if ((int) $agenda->empresa_id !== (int) $empresaId) {
-            abort(404, 'Evento de agenda no encontrado');
+            abort(404, IdiomaCrm::t('Evento de agenda no encontrado'));
         }
     }
 }

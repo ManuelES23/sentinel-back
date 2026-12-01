@@ -2,6 +2,7 @@
 
 namespace App\Exceptions\CRM;
 
+use App\Support\CRM\IdiomaCrm;
 use Illuminate\Http\JsonResponse;
 use RuntimeException;
 
@@ -16,7 +17,7 @@ class VendedorNoVinculadoException extends RuntimeException
 
     public function __construct()
     {
-        parent::__construct(self::MENSAJE);
+        parent::__construct(IdiomaCrm::t(self::MENSAJE));
     }
 
     public function render(): JsonResponse

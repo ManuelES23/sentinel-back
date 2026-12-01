@@ -4,6 +4,7 @@ namespace App\Models\CRM;
 
 use App\Models\Enterprise;
 use App\Traits\Loggable;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -19,7 +20,7 @@ class CrmCotizacion extends Model
     protected $fillable = [
         'empresa_id', 'oportunidad_id', 'folio', 'estado',
         'fecha_emision', 'vigencia_dias', 'descuento_global_pct',
-        'subtotal', 'total', 'notas',
+        'subtotal', 'total', 'notas', 'idioma',
     ];
 
     protected $casts = [
@@ -28,6 +29,12 @@ class CrmCotizacion extends Model
         'subtotal' => 'decimal:2',
         'total' => 'decimal:2',
     ];
+
+    /** Idioma del PDF: cualquier valor guardado distinto de `en` es `es`. */
+    protected function idioma(): Attribute
+    {
+        return Attribute::get(fn (?string $valor) => $valor === 'en' ? 'en' : 'es');
+    }
 
     public function empresa(): BelongsTo
     {

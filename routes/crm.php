@@ -5,9 +5,9 @@ use Illuminate\Support\Facades\Route;
 // =====================================================
 // RUTAS CRM — CRM Comercial
 // Prefijo: /api/crm
-// Middleware: auth:sanctum
+// Middleware: auth:sanctum + idioma.crm (idioma del usuario, solo en el CRM)
 // =====================================================
-Route::middleware('auth:sanctum')->prefix('crm')->group(function () {
+Route::middleware(['auth:sanctum', 'idioma.crm'])->prefix('crm')->group(function () {
 
     // -------------------------------------------------
     // CATÁLOGOS
@@ -258,6 +258,10 @@ Route::middleware('auth:sanctum')->prefix('crm')->group(function () {
     ]);
     Route::patch('cotizaciones/{cotizacion}/rechazar', [
         App\Http\Controllers\Api\CRM\CotizacionController::class, 'rechazar'
+    ]);
+    // Idioma del PDF: se cambia en cualquier estado, sin versión ni bitácora propia.
+    Route::patch('cotizaciones/{cotizacion}/idioma', [
+        App\Http\Controllers\Api\CRM\CotizacionController::class, 'idioma'
     ]);
 
     // -------------------------------------------------

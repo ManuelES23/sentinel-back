@@ -11,6 +11,7 @@ use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmPlantillaWhatsapp;
 use App\Models\CRM\CrmProspecto;
 use App\Models\CRM\CrmVendedor;
+use App\Support\CRM\IdiomaCrm;
 use App\Support\CRM\PlantillaWhatsappVariables;
 use App\Support\CRM\TelefonoWhatsApp;
 use Illuminate\Database\Eloquent\Model;
@@ -86,7 +87,7 @@ class WhatsAppMensajeService
             $lista[] = [
                 'clave' => self::CLAVE_ENTIDAD,
                 'nombre' => $titular->nombre,
-                'rol' => $titular instanceof CrmCliente ? 'Cliente' : 'Prospecto',
+                'rol' => $titular instanceof CrmCliente ? IdiomaCrm::t('Cliente') : IdiomaCrm::t('Prospecto'),
                 'telefono' => $titular->telefono,
                 'telefono_whatsapp' => TelefonoWhatsApp::normalizar($titular->telefono),
             ];
@@ -194,9 +195,9 @@ class WhatsAppMensajeService
 
     private function rolContacto(CrmContacto $contacto): string
     {
-        $rol = trim((string) $contacto->cargo) ?: 'Contacto';
+        $rol = trim((string) $contacto->cargo) ?: IdiomaCrm::t('Contacto');
 
-        return $contacto->es_principal ? "{$rol} · principal" : $rol;
+        return $contacto->es_principal ? IdiomaCrm::t(':rol · principal', ['rol' => $rol]) : $rol;
     }
 
     /**

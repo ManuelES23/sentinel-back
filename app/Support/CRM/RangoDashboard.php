@@ -35,28 +35,31 @@ final class RangoDashboard
                 $hoy->endOfMonth(),
                 $hoy->subMonthNoOverflow()->startOfMonth(),
                 $hoy->subMonthNoOverflow()->endOfDay(),
-                'vs '.self::mesCorto($hoy->subMonthNoOverflow()).' al día '.$hoy->subMonthNoOverflow()->day,
+                IdiomaCrm::t('vs :mes al día :dia', [
+                    'mes' => self::mesCorto($hoy->subMonthNoOverflow()),
+                    'dia' => $hoy->subMonthNoOverflow()->day,
+                ]),
             ),
             'mes_anterior' => new self(
                 $hoy->subMonthNoOverflow()->startOfMonth(),
                 $hoy->subMonthNoOverflow()->endOfMonth(),
                 $hoy->subMonthsNoOverflow(2)->startOfMonth(),
                 $hoy->subMonthsNoOverflow(2)->endOfMonth(),
-                'vs '.self::mesCorto($hoy->subMonthsNoOverflow(2)),
+                IdiomaCrm::t('vs :mes', ['mes' => self::mesCorto($hoy->subMonthsNoOverflow(2))]),
             ),
             'trimestre' => new self(
                 $hoy->startOfQuarter(),
                 $hoy->endOfQuarter(),
                 $hoy->subQuarterNoOverflow()->startOfQuarter(),
                 $hoy->subQuarterNoOverflow()->endOfDay(),
-                'vs trimestre anterior',
+                IdiomaCrm::t('vs trimestre anterior'),
             ),
             'anio' => new self(
                 $hoy->startOfYear(),
                 $hoy->endOfYear(),
                 $hoy->subYearNoOverflow()->startOfYear(),
                 $hoy->subYearNoOverflow()->endOfDay(),
-                'vs '.($hoy->year - 1).' a la misma fecha',
+                IdiomaCrm::t('vs :anio a la misma fecha', ['anio' => $hoy->year - 1]),
             ),
             'personalizado' => self::personalizado($desde, $hasta),
             default => throw new InvalidArgumentException("Periodo inválido: {$periodo}"),
@@ -80,7 +83,10 @@ final class RangoDashboard
             $fin,
             $inicioAnterior,
             $finAnterior,
-            'vs '.self::fechaCorta($inicioAnterior).' – '.self::fechaCorta($finAnterior),
+            IdiomaCrm::t('vs :desde – :hasta', [
+                'desde' => self::fechaCorta($inicioAnterior),
+                'hasta' => self::fechaCorta($finAnterior),
+            ]),
         );
     }
 
@@ -106,13 +112,17 @@ final class RangoDashboard
         return $meses;
     }
 
+    /** Mes abreviado en el idioma de la petición (`sep` | `Sep`). */
     private static function mesCorto(CarbonImmutable $fecha): string
     {
-        return self::MESES_CORTOS[$fecha->month - 1];
+        return IdiomaCrm::actual() === 'en'
+            ? $fecha->locale('en')->shortMonthName
+            : self::MESES_CORTOS[$fecha->month - 1];
     }
 
+    /** `23 sep` en español, `Sep 23` en inglés. */
     private static function fechaCorta(CarbonImmutable $fecha): string
     {
-        return $fecha->day.' '.self::mesCorto($fecha);
+        return IdiomaCrm::t(':dia :mes', ['dia' => $fecha->day, 'mes' => self::mesCorto($fecha)]);
     }
 }

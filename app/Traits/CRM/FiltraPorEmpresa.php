@@ -2,6 +2,7 @@
 
 namespace App\Traits\CRM;
 
+use App\Support\CRM\IdiomaCrm;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rules\Exists;
 
@@ -90,7 +91,7 @@ trait FiltraPorEmpresa
         $empresaId = $this->getEmpresaId();
 
         if (! $empresaId) {
-            abort(403, 'No se pudo determinar el contexto de empresa.');
+            abort(403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
         }
 
         return $query->where('empresa_id', $empresaId);

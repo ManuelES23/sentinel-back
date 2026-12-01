@@ -10,6 +10,7 @@ use App\Models\CRM\CrmOportunidadAjuste;
 use App\Services\CRM\AjustesOportunidadService;
 use App\Services\CRM\VentaNoRegistrableException;
 use App\Services\CRM\VisibilidadOportunidades;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Http\JsonResponse;
@@ -40,7 +41,7 @@ class VentaOportunidadController extends CrmBaseController
         $this->visibilidad->exigirVisible((int) $oportunidad->empresa_id, $oportunidad);
 
         if (! CrmConfiguracionComercial::cotizacionPorCaja((int) $oportunidad->empresa_id)) {
-            return $this->jsonError(self::MENSAJE_SIN_BANDERA, 422);
+            return $this->jsonError(IdiomaCrm::t(self::MENSAJE_SIN_BANDERA), 422);
         }
 
         return $this->jsonSuccess($this->ajustes->resumen($oportunidad));
@@ -53,7 +54,7 @@ class VentaOportunidadController extends CrmBaseController
         $this->exigirEditar($oportunidad);
 
         if (! CrmConfiguracionComercial::cotizacionPorCaja((int) $oportunidad->empresa_id)) {
-            return $this->jsonError(self::MENSAJE_SIN_BANDERA, 422);
+            return $this->jsonError(IdiomaCrm::t(self::MENSAJE_SIN_BANDERA), 422);
         }
 
         try {
@@ -68,7 +69,7 @@ class VentaOportunidadController extends CrmBaseController
 
         return $this->jsonSuccess(
             $this->respuesta($resultado),
-            $resultado['ajuste']->tipo === 'rechazo' ? 'Rechazo registrado' : 'Ajuste de precio registrado',
+            $resultado['ajuste']->tipo === 'rechazo' ? IdiomaCrm::t('Rechazo registrado') : IdiomaCrm::t('Ajuste de precio registrado'),
             201
         );
     }
@@ -79,10 +80,10 @@ class VentaOportunidadController extends CrmBaseController
         $this->verificarEmpresa($oportunidad);
         $this->exigirEditar($oportunidad);
         // Un ajuste de otra oportunidad responde como si no existiera (ya con permiso y visibilidad).
-        abort_unless((int) $ajuste->oportunidad_id === (int) $oportunidad->id, 404, 'Ajuste no encontrado');
+        abort_unless((int) $ajuste->oportunidad_id === (int) $oportunidad->id, 404, IdiomaCrm::t('Ajuste no encontrado'));
 
         if (! CrmConfiguracionComercial::cotizacionPorCaja((int) $oportunidad->empresa_id)) {
-            return $this->jsonError(self::MENSAJE_SIN_BANDERA, 422);
+            return $this->jsonError(IdiomaCrm::t(self::MENSAJE_SIN_BANDERA), 422);
         }
 
         $motivo = $request->input('motivo');
@@ -95,7 +96,7 @@ class VentaOportunidadController extends CrmBaseController
 
         $this->difundirResultado($resultado);
 
-        return $this->jsonSuccess($this->respuesta($resultado), 'Ajuste anulado');
+        return $this->jsonSuccess($this->respuesta($resultado), IdiomaCrm::t('Ajuste anulado'));
     }
 
     /** oportunidades.editar sobre una oportunidad visible para el usuario. */
@@ -141,10 +142,10 @@ class VentaOportunidadController extends CrmBaseController
     protected function verificarEmpresa(CrmOportunidad $oportunidad): void
     {
         $empresaId = $this->getEmpresaId();
-        abort_unless($empresaId, 403, 'No se pudo determinar el contexto de empresa.');
+        abort_unless($empresaId, 403, IdiomaCrm::t('No se pudo determinar el contexto de empresa.'));
 
         if ((int) $oportunidad->empresa_id !== (int) $empresaId) {
-            abort(404, 'Oportunidad no encontrada');
+            abort(404, IdiomaCrm::t('Oportunidad no encontrada'));
         }
     }
 }

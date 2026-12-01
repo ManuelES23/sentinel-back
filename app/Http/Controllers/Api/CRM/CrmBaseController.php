@@ -9,6 +9,7 @@ use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmContacto;
 use App\Models\CRM\CrmEmpresaExterna;
 use App\Models\CRM\CrmProspecto;
+use App\Support\CRM\IdiomaCrm;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,11 +20,11 @@ abstract class CrmBaseController extends Controller
     /**
      * Respuesta JSON de éxito con el formato estándar de Sentinel.
      */
-    protected function jsonSuccess(mixed $data, string $message = 'Operación exitosa', int $status = 200): JsonResponse
+    protected function jsonSuccess(mixed $data, ?string $message = null, int $status = 200): JsonResponse
     {
         return response()->json([
             'success' => true,
-            'message' => $message,
+            'message' => $message ?? IdiomaCrm::t('Operación exitosa'),
             'data'    => $data,
         ], $status);
     }
@@ -31,11 +32,11 @@ abstract class CrmBaseController extends Controller
     /**
      * Respuesta JSON de éxito con paginación.
      */
-    protected function jsonPaginated(mixed $paginated, string $message = 'Operación exitosa'): JsonResponse
+    protected function jsonPaginated(mixed $paginated, ?string $message = null): JsonResponse
     {
         return response()->json([
             'success' => true,
-            'message' => $message,
+            'message' => $message ?? IdiomaCrm::t('Operación exitosa'),
             'data'    => $paginated->items(),
             'meta'    => [
                 'total'        => $paginated->total(),

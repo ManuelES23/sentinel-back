@@ -3,6 +3,7 @@
 namespace App\Services\CRM;
 
 use App\Models\CRM\CrmAgenda;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Support\Facades\Auth;
 
@@ -45,8 +46,8 @@ class VisibilidadAgenda
         }
 
         $propio = $this->vendedores->vendedorDelUsuario($empresaId, (int) Auth::id());
-        abort_unless($propio !== null, 403, self::MENSAJE_SIN_VENDEDOR);
-        abort_unless((int) $propio->id === $solicitado, 403, self::MENSAJE_AJENA);
+        abort_unless($propio !== null, 403, IdiomaCrm::t(self::MENSAJE_SIN_VENDEDOR));
+        abort_unless((int) $propio->id === $solicitado, 403, IdiomaCrm::t(self::MENSAJE_AJENA));
 
         return $solicitado;
     }

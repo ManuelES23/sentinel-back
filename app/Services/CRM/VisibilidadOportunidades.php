@@ -4,6 +4,7 @@ namespace App\Services\CRM;
 
 use App\Models\CRM\CrmOportunidad;
 use App\Support\CRM\AlcanceOportunidades;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
@@ -77,8 +78,8 @@ class VisibilidadOportunidades
         }
 
         $propio = $this->vendedorPropioId($empresaId);
-        abort_unless($propio !== null, 403, self::MENSAJE_SIN_VENDEDOR);
-        abort_unless($solicitado === null || $solicitado === $propio, 403, $mensajeAjeno);
+        abort_unless($propio !== null, 403, IdiomaCrm::t(self::MENSAJE_SIN_VENDEDOR));
+        abort_unless($solicitado === null || $solicitado === $propio, 403, IdiomaCrm::t($mensajeAjeno));
 
         return $propio;
     }

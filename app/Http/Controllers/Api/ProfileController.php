@@ -225,6 +225,27 @@ class ProfileController extends Controller
     }
 
     /**
+     * Cambiar el idioma del usuario (es|en)
+     */
+    public function actualizarIdioma(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'idioma' => 'required|string|in:es,en',
+        ]);
+
+        $user = $request->user();
+        $user->update($validated);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Idioma actualizado correctamente',
+            'data' => [
+                'idioma' => $user->idioma(),
+            ],
+        ]);
+    }
+
+    /**
      * Cambiar contraseña
      */
     public function changePassword(Request $request): JsonResponse

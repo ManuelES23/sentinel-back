@@ -9,6 +9,7 @@ use App\Models\CRM\CrmEmpresaExterna;
 use App\Models\CRM\CrmEtiquetaActividad;
 use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmProspecto;
+use App\Support\CRM\IdiomaCrm;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -77,7 +78,7 @@ class SeguimientoService
     public function mensajesSiguiente(string $prefijo): array
     {
         return [
-            "{$prefijo}.fecha_inicio.after" => 'El siguiente paso debe programarse en el futuro.',
+            "{$prefijo}.fecha_inicio.after" => IdiomaCrm::t('El siguiente paso debe programarse en el futuro.'),
         ] + $this->mensajesEtiqueta("{$prefijo}.etiqueta_id");
     }
 
@@ -100,10 +101,10 @@ class SeguimientoService
     public function mensajesEtiqueta(string $campo): array
     {
         return [
-            "{$campo}.required" => self::MENSAJE_ETIQUETA,
-            "{$campo}.required_with" => self::MENSAJE_ETIQUETA,
-            "{$campo}.integer" => self::MENSAJE_ETIQUETA,
-            "{$campo}.exists" => self::MENSAJE_ETIQUETA,
+            "{$campo}.required" => IdiomaCrm::t(self::MENSAJE_ETIQUETA),
+            "{$campo}.required_with" => IdiomaCrm::t(self::MENSAJE_ETIQUETA),
+            "{$campo}.integer" => IdiomaCrm::t(self::MENSAJE_ETIQUETA),
+            "{$campo}.exists" => IdiomaCrm::t(self::MENSAJE_ETIQUETA),
         ];
     }
 
@@ -121,7 +122,9 @@ class SeguimientoService
         }
 
         throw ValidationException::withMessages([
-            $campo => "Elige una oportunidad o abre una nueva para este {$entidadTipo}.",
+            $campo => IdiomaCrm::t($entidadTipo === 'cliente'
+                ? 'Elige una oportunidad o abre una nueva para este cliente.'
+                : 'Elige una oportunidad o abre una nueva para este prospecto.'),
         ]);
     }
 

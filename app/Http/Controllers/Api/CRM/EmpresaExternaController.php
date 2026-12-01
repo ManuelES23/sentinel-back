@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\CRM;
 
 use App\Events\CRM\EmpresaExternaUpdated;
 use App\Models\CRM\CrmEmpresaExterna;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Http\JsonResponse;
@@ -77,7 +78,7 @@ class EmpresaExternaController extends CrmBaseController
 
         $this->difundir(new EmpresaExternaUpdated('created', $empresaExterna->toArray()));
 
-        return $this->jsonSuccess($empresaExterna, 'Empresa externa creada correctamente', 201);
+        return $this->jsonSuccess($empresaExterna, IdiomaCrm::t('Empresa externa creada correctamente'), 201);
     }
 
     /**
@@ -100,7 +101,7 @@ class EmpresaExternaController extends CrmBaseController
 
         $this->difundir(new EmpresaExternaUpdated('updated', $empresaExterna->toArray()));
 
-        return $this->jsonSuccess($empresaExterna, 'Empresa externa actualizada correctamente');
+        return $this->jsonSuccess($empresaExterna, IdiomaCrm::t('Empresa externa actualizada correctamente'));
     }
 
     /**
@@ -117,7 +118,7 @@ class EmpresaExternaController extends CrmBaseController
 
         $this->difundir(new EmpresaExternaUpdated('deleted', $data));
 
-        return $this->jsonSuccess(null, 'Empresa externa eliminada correctamente');
+        return $this->jsonSuccess(null, IdiomaCrm::t('Empresa externa eliminada correctamente'));
     }
 
     /**
@@ -127,7 +128,7 @@ class EmpresaExternaController extends CrmBaseController
     {
         $empresaId = $this->getEmpresaId($request);
         if ((int) $empresaExterna->empresa_id !== (int) $empresaId) {
-            abort(404, 'Empresa externa no encontrada');
+            abort(404, IdiomaCrm::t('Empresa externa no encontrada'));
         }
     }
 }

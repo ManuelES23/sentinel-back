@@ -9,6 +9,7 @@ use App\Models\CRM\CrmCotizacion;
 use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmProspecto;
 use App\Models\CRM\CrmVendedor;
+use App\Support\CRM\IdiomaCrm;
 use Carbon\CarbonImmutable;
 
 /**
@@ -55,7 +56,7 @@ class MiDiaDetalleService
      */
     public function para(CrmVendedor $vendedor, CrmOportunidad $oportunidad, bool $conCotizaciones): array
     {
-        abort_unless($this->puedeAbrir($vendedor, $oportunidad), 403, self::MENSAJE_AJENA);
+        abort_unless($this->puedeAbrir($vendedor, $oportunidad), 403, IdiomaCrm::t(self::MENSAJE_AJENA));
 
         $oportunidad->load(MiDiaService::CARGA_OPORTUNIDAD);
 

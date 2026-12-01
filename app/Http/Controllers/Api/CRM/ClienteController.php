@@ -9,6 +9,7 @@ use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmVendedor;
 use App\Services\CRM\ActividadesDeFicha;
 use App\Services\CRM\VisibilidadOportunidades;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Http\JsonResponse;
@@ -88,7 +89,7 @@ class ClienteController extends CrmBaseController
             'oportunidades' => fn ($q) => $alcance->aplicar($q),
         ]));
 
-        return $this->jsonSuccess($cliente, 'Cliente encontrado');
+        return $this->jsonSuccess($cliente, IdiomaCrm::t('Cliente encontrado'));
     }
 
     /**
@@ -142,7 +143,7 @@ class ClienteController extends CrmBaseController
             'actividades'   => $actividadesRecientes,
         ];
 
-        return $this->jsonSuccess($resumen, 'Resumen del cliente');
+        return $this->jsonSuccess($resumen, IdiomaCrm::t('Resumen del cliente'));
     }
 
     /**
@@ -182,7 +183,7 @@ class ClienteController extends CrmBaseController
 
         $this->difundir(new ClienteUpdated('created', $cliente->toArray()));
 
-        return $this->jsonSuccess($cliente, 'Cliente creado', 201);
+        return $this->jsonSuccess($cliente, IdiomaCrm::t('Cliente creado'), 201);
     }
 
     /**
@@ -221,7 +222,7 @@ class ClienteController extends CrmBaseController
 
         $this->difundir(new ClienteUpdated('updated', $cliente->toArray()));
 
-        return $this->jsonSuccess($cliente, 'Cliente actualizado');
+        return $this->jsonSuccess($cliente, IdiomaCrm::t('Cliente actualizado'));
     }
 
     /**
@@ -237,7 +238,7 @@ class ClienteController extends CrmBaseController
 
         $this->difundir(new ClienteUpdated('deleted', ['id' => $id]));
 
-        return $this->jsonSuccess(['id' => $id], 'Cliente eliminado');
+        return $this->jsonSuccess(['id' => $id], IdiomaCrm::t('Cliente eliminado'));
     }
 
     /**
@@ -280,7 +281,7 @@ class ClienteController extends CrmBaseController
             $request->user()?->name,
         ));
 
-        return $this->jsonSuccess($cliente, 'Vendedor asignado');
+        return $this->jsonSuccess($cliente, IdiomaCrm::t('Vendedor asignado'));
     }
 
     /**
@@ -298,7 +299,7 @@ class ClienteController extends CrmBaseController
             ->limit(self::TOPE_PENDIENTES)
             ->get(['id', 'clave', 'nombre', 'ciudad', 'estado']);
 
-        return $this->jsonSuccess($clientes, 'Clientes pendientes por asignar');
+        return $this->jsonSuccess($clientes, IdiomaCrm::t('Clientes pendientes por asignar'));
     }
 
     /**
@@ -320,8 +321,8 @@ class ClienteController extends CrmBaseController
                 Rule::exists('crm_vendedores', 'id')->where(fn ($q) => $q->where('empresa_id', $empresaId)->where('activo', true)),
             ],
         ], [
-            'cliente_ids.max' => 'Asigna como máximo '.self::TOPE_LOTE.' clientes a la vez.',
-            'vendedor_id.exists' => 'El vendedor no existe o no está activo.',
+            'cliente_ids.max' => IdiomaCrm::t('Asigna como máximo :max clientes a la vez.', ['max' => self::TOPE_LOTE]),
+            'vendedor_id.exists' => IdiomaCrm::t('El vendedor no existe o no está activo.'),
         ]);
 
         $vendedor = CrmVendedor::findOrFail($validated['vendedor_id']);
@@ -372,7 +373,9 @@ class ClienteController extends CrmBaseController
             'asignados' => $asignados,
             'omitidos' => count($validated['cliente_ids']) - $asignados,
             'vendedor' => ['id' => $vendedor->id, 'nombre' => $vendedor->nombre],
-        ], $asignados === 1 ? 'Vendedor asignado a 1 cliente' : "Vendedor asignado a {$asignados} clientes");
+        ], $asignados === 1
+            ? IdiomaCrm::t('Vendedor asignado a 1 cliente')
+            : IdiomaCrm::t('Vendedor asignado a :total clientes', ['total' => $asignados]));
     }
 
     /**
@@ -382,7 +385,7 @@ class ClienteController extends CrmBaseController
     {
         $empresaId = $this->getEmpresaId($request);
         if ((int) $cliente->empresa_id !== (int) $empresaId) {
-            abort(404, 'Cliente no encontrado');
+            abort(404, IdiomaCrm::t('Cliente no encontrado'));
         }
     }
 }

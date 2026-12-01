@@ -2,6 +2,7 @@
 
 namespace App\Services\CRM\ImportacionClientes;
 
+use App\Support\CRM\IdiomaCrm;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
@@ -48,14 +49,14 @@ class LectorClientes
             $lector = IOFactory::createReader('Xlsx');
             $info = $lector->listWorksheetInfo($ruta)[0] ?? null;
         } catch (Throwable) {
-            throw new RuntimeException('No se pudo leer el archivo; súbelo como Excel (.xlsx).');
+            throw new RuntimeException(IdiomaCrm::t('No se pudo leer el archivo; súbelo como Excel (.xlsx).'));
         }
 
         if ($info === null) {
-            throw new RuntimeException('El archivo no tiene hojas.');
+            throw new RuntimeException(IdiomaCrm::t('El archivo no tiene hojas.'));
         }
         if (($info['totalRows'] ?? 0) > self::MAX_FILAS + 1) {
-            throw new RuntimeException('El archivo tiene más de '.number_format(self::MAX_FILAS).' filas.');
+            throw new RuntimeException(IdiomaCrm::t('El archivo tiene más de :max filas.', ['max' => number_format(self::MAX_FILAS)]));
         }
 
         $lector->setReadEmptyCells(false);
@@ -93,7 +94,7 @@ class LectorClientes
         }
 
         if ($columnas === null || ! isset($columnas['clave'], $columnas['nombre'])) {
-            throw new RuntimeException('El archivo no tiene las columnas Clave y Razón Social.');
+            throw new RuntimeException(IdiomaCrm::t('El archivo no tiene las columnas Clave y Razón Social.'));
         }
 
         return $filas;

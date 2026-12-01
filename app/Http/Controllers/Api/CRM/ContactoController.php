@@ -10,6 +10,7 @@ use App\Models\CRM\CrmProspecto;
 use App\Services\CRM\ContactoActividadService;
 use App\Services\CRM\SeguimientoService;
 use App\Services\CRM\VisibilidadOportunidades;
+use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Http\JsonResponse;
@@ -91,7 +92,7 @@ class ContactoController extends CrmBaseController
 
         return response()->json([
             'success' => true,
-            'message' => 'Operación exitosa',
+            'message' => IdiomaCrm::t('Operación exitosa'),
             'data'    => $items,
             'meta'    => [
                 'total'        => $paginated->total(),
@@ -133,7 +134,7 @@ class ContactoController extends CrmBaseController
         $entidad = $visibilidad->entidadVisible(
             $clase::where('empresa_id', $empresaId)->find($datos['entidad_id'])
         );
-        abort_unless($entidad, 404, 'La entidad relacionada no existe o no pertenece a la empresa.');
+        abort_unless($entidad, 404, IdiomaCrm::t('La entidad relacionada no existe o no pertenece a la empresa.'));
 
         // Los contactos viven en la empresa de la actividad. La empresa externa
         // no es «empresa» en este sentido (no exige contacto): se responde
@@ -192,7 +193,7 @@ class ContactoController extends CrmBaseController
 
         $entidad = $modelClass::where('empresa_id', $empresaId)->find($validated['entidad_id']);
         if (!$entidad) {
-            return $this->jsonError('La entidad relacionada no existe o no pertenece a la empresa.', 404);
+            return $this->jsonError(IdiomaCrm::t('La entidad relacionada no existe o no pertenece a la empresa.'), 404);
         }
 
         $contacto = DB::transaction(function () use ($validated, $modelClass, $empresaId) {
@@ -220,7 +221,7 @@ class ContactoController extends CrmBaseController
 
         $this->difundir(new ContactoUpdated('created', $contacto->toArray()));
 
-        return $this->jsonSuccess($contacto, 'Contacto creado correctamente', 201);
+        return $this->jsonSuccess($contacto, IdiomaCrm::t('Contacto creado correctamente'), 201);
     }
 
     /**
@@ -256,7 +257,7 @@ class ContactoController extends CrmBaseController
 
         $this->difundir(new ContactoUpdated('updated', $contacto->toArray()));
 
-        return $this->jsonSuccess($contacto, 'Contacto actualizado correctamente');
+        return $this->jsonSuccess($contacto, IdiomaCrm::t('Contacto actualizado correctamente'));
     }
 
     /**
@@ -272,7 +273,7 @@ class ContactoController extends CrmBaseController
 
         $this->difundir(new ContactoUpdated('deleted', $data));
 
-        return $this->jsonSuccess(null, 'Contacto eliminado correctamente');
+        return $this->jsonSuccess(null, IdiomaCrm::t('Contacto eliminado correctamente'));
     }
 
     /** Aborta con 403 si el usuario no tiene NINGUNO de los permisos [módulo, submódulo, permiso]. */
@@ -284,12 +285,12 @@ class ContactoController extends CrmBaseController
             }
         }
 
-        abort(403, 'No tienes permiso para ver los contactos de este registro.');
+        abort(403, IdiomaCrm::t('No tienes permiso para ver los contactos de este registro.'));
     }
 
     private function exigirPermisoContactos(string $entidadType): void
     {
-        abort_unless(isset(self::PERMISO_POR_TIPO[$entidadType]), 403, 'No tienes permiso para gestionar estos contactos.');
+        abort_unless(isset(self::PERMISO_POR_TIPO[$entidadType]), 403, IdiomaCrm::t('No tienes permiso para gestionar estos contactos.'));
         [$modulo, $submodulo, $permiso] = self::PERMISO_POR_TIPO[$entidadType];
 
         $this->exigirPermisoSubmodulo($this->getEmpresaId(), $modulo, $submodulo, $permiso, 'No tienes permiso para gestionar estos contactos.');
@@ -302,7 +303,7 @@ class ContactoController extends CrmBaseController
     {
         $empresaId = $this->getEmpresaId($request);
         if ((int) $contacto->empresa_id !== (int) $empresaId) {
-            abort(404, 'Contacto no encontrado');
+            abort(404, IdiomaCrm::t('Contacto no encontrado'));
         }
     }
 }

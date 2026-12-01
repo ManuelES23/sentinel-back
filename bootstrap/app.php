@@ -36,6 +36,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,
             'password.changed' => \App\Http\Middleware\EnsurePasswordIsChanged::class,
             'portal.vacaciones' => \App\Http\Middleware\AuthenticatePortalSession::class,
+            'idioma.crm' => \App\Http\Middleware\EstablecerIdiomaCrm::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
