@@ -122,6 +122,23 @@ class AvanceEmpaqueTest extends TestCase
         $this->assertSame([], $d['sin_programa']);
     }
 
+    public function test_dos_recetas_de_la_misma_presentacion_suman_en_un_renglon(): void
+    {
+        $p = $this->programa();
+        $this->necesidad($p, 'Nogales', 'Vesta', 'Tray', ['Amarillo'], 'Cartón', [200, 0, 0, 0, 0, 0, 0]);
+        $tray45 = $this->recetaEmpaque('Pallet Carton Euro Tray 45');
+        $tray40 = $this->recetaEmpaque('Pallet Carton Euro Tray 40');
+        $this->combinacion($tray45, 'Tray', 'Cartón');
+        $this->combinacion($tray40, 'Tray', 'Cartón');
+        $this->pallet('2026-11-23', $tray45, 90, 'Amarillo');
+        $this->pallet('2026-11-23', $tray40, 80, 'Amarillo');
+
+        $d = $this->datos();
+
+        $this->assertSame([170, 0, 0, 0, 0, 0, 0], $this->fila($d['renglones'], 'Tray', $this->ab(), 'Cartón')['real']);
+        $this->assertSame([], $d['sin_programa']);
+    }
+
     public function test_el_programado_viene_por_dia_de_empaque(): void
     {
         $this->antelacion('Texas', 2);

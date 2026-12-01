@@ -387,17 +387,18 @@ class ConfiguracionPlaneacionController extends Controller
             ],
         ]);
 
-        // El índice único de la base no frena los duplicados con variedad nula.
+        // Varias recetas pueden dar la misma presentación + empaque (Euro Tray 45 y 40 → Tray Cartón); solo
+        // se rechaza el renglón idéntico. El índice único de la base no frena los duplicados con variedad nula.
         $vistas = [];
         // El Avance resuelve por (receta, variedad) → un solo par presentación|empaque: una misma receta no
         // puede ocupar dos combinaciones para la misma variedad (nulo = «cualquiera»); con variedades
         // distintas, o una genérica y una específica, sí.
         $recetasVistas = [];
         foreach ($datos['filas'] as $i => $fila) {
-            $llave = $fila['presentacion_id'].'-'.$fila['tipo_empaque_id'].'-'.($fila['variedad_id'] ?? '*');
+            $llave = $fila['presentacion_id'].'-'.$fila['tipo_empaque_id'].'-'.($fila['variedad_id'] ?? '*').'-'.$fila['recipe_id'];
             if (isset($vistas[$llave])) {
                 throw ValidationException::withMessages([
-                    "filas.$i" => 'Esa combinación de presentación, empaque y variedad ya tiene receta.',
+                    "filas.$i" => 'Ese renglón está repetido: la misma receta ya da esa presentación y empaque.',
                 ]);
             }
             $vistas[$llave] = true;

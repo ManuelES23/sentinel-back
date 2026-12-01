@@ -481,7 +481,26 @@ class ConfiguracionTest extends TestCase
         $this->assertSame($r1->id, RecetaCombinacion::where('presentacion_id', $bulk)->whereNull('variedad_id')->value('recipe_id'));
     }
 
-    public function test_recetas_combinacion_duplicada_es_422(): void
+    public function test_recetas_combinacion_varias_recetas_dan_la_misma_presentacion(): void
+    {
+        $this->conPermisos();
+        $r45 = $this->receta('R-45', 'Pallet Carton Euro Tray 45');
+        $r40 = $this->receta('R-40', 'Pallet Carton Euro Tray 40');
+        $tray = $this->presentacion('Tray')->id;
+        $carton = $this->tipoEmpaque('Cartón')->id;
+        $am = $this->variedades['Amarillo']->id;
+
+        // Dos recetas distintas → la misma presentación y empaque (genéricas y de una variedad).
+        $this->putJson(self::URL.'/configuracion/recetas-combinacion', ['filas' => [
+            ['presentacion_id' => $tray, 'tipo_empaque_id' => $carton, 'recipe_id' => $r45->id],
+            ['presentacion_id' => $tray, 'tipo_empaque_id' => $carton, 'variedad_id' => null, 'recipe_id' => $r40->id],
+            ['presentacion_id' => $tray, 'tipo_empaque_id' => $carton, 'variedad_id' => $am, 'recipe_id' => $r45->id],
+            ['presentacion_id' => $tray, 'tipo_empaque_id' => $carton, 'variedad_id' => $am, 'recipe_id' => $r40->id],
+        ]])->assertOk();
+        $this->assertSame(4, RecetaCombinacion::count());
+    }
+
+    public function test_recetas_combinacion_renglon_repetido_es_422(): void
     {
         $this->conPermisos();
         $r1 = $this->receta('R-1', 'Bulk RPC');
@@ -490,18 +509,12 @@ class ConfiguracionTest extends TestCase
         $rpc = $this->tipoEmpaque('RPC')->id;
         RecetaCombinacion::create(['presentacion_id' => $bulk, 'tipo_empaque_id' => $rpc, 'variedad_id' => null, 'recipe_id' => $r2->id]);
 
-        // Duplicado con variedad nula (el índice único de la base no lo detiene).
-        $this->putJson(self::URL.'/configuracion/recetas-combinacion', ['filas' => [
+        // La misma receta dos veces en la misma combinación (con variedad nula el índice de la base no lo detiene).
+        $mensaje = $this->putJson(self::URL.'/configuracion/recetas-combinacion', ['filas' => [
             ['presentacion_id' => $bulk, 'tipo_empaque_id' => $rpc, 'recipe_id' => $r1->id],
-            ['presentacion_id' => $bulk, 'tipo_empaque_id' => $rpc, 'variedad_id' => null, 'recipe_id' => $r2->id],
-        ]])->assertStatus(422);
-
-        // Duplicado con variedad concreta.
-        $am = $this->variedades['Amarillo']->id;
-        $this->putJson(self::URL.'/configuracion/recetas-combinacion', ['filas' => [
-            ['presentacion_id' => $bulk, 'tipo_empaque_id' => $rpc, 'variedad_id' => $am, 'recipe_id' => $r1->id],
-            ['presentacion_id' => $bulk, 'tipo_empaque_id' => $rpc, 'variedad_id' => $am, 'recipe_id' => $r2->id],
-        ]])->assertStatus(422);
+            ['presentacion_id' => $bulk, 'tipo_empaque_id' => $rpc, 'variedad_id' => null, 'recipe_id' => $r1->id],
+        ]])->assertStatus(422)->json('errors')['filas.1'][0];
+        $this->assertSame('Ese renglón está repetido: la misma receta ya da esa presentación y empaque.', $mensaje);
 
         // No se tocó lo que había.
         $this->assertSame(1, RecetaCombinacion::count());
