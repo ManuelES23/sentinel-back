@@ -487,4 +487,21 @@ class CarteraAsignacionTest extends TestCase
         $this->otorgarPermisosCrm('clientes', 'clientes', ['asignar_vendedor']);
         $importar($this->revisar()->assertOk()->json('data.token'))->assertOk();
     }
+
+    public function test_vendedor_id_que_no_es_un_id_da_422(): void
+    {
+        $this->gerencia();
+
+        foreach ([true, false] as $encendido) {
+            $this->interruptor($encendido);
+
+            foreach (['clientes' => $this->c1, 'prospectos' => $this->p1] as $url => $entidad) {
+                $envio = ['nombre' => 'Con arreglo', 'vendedor_id' => [$this->propio->id]];
+
+                $this->api('POST', $url, $envio)->assertStatus(422)->assertJsonValidationErrors('vendedor_id');
+                $this->api('PUT', "{$url}/{$entidad->id}", $envio)->assertStatus(422)->assertJsonValidationErrors('vendedor_id');
+                $this->assertSame($this->propio->id, $entidad->fresh()->vendedor_id);
+            }
+        }
+    }
 }
