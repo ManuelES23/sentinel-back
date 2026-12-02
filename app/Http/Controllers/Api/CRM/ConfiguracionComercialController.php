@@ -34,6 +34,7 @@ class ConfiguracionComercialController extends CrmBaseController
             'venta_por_renglon' => (bool) $config->cotizacion_por_caja,
             'catalogo_por_lineas' => CrmConfiguracionComercial::catalogoPorLineas($empresaId),
             'prospecto_como_empresa' => CrmConfiguracionComercial::prospectoComoEmpresa($empresaId),
+            'clientes_por_vendedor' => CrmConfiguracionComercial::clientesPorVendedor($empresaId),
             'impuestos' => $impuestos,
             'oportunidad_eje' => true,
         ]);

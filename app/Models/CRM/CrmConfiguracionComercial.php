@@ -12,7 +12,7 @@ class CrmConfiguracionComercial extends Model
 
     protected $table = 'crm_configuraciones_comerciales';
 
-    protected $fillable = ['empresa_id', 'descuento_global_habilitado', 'moneda', 'productos_en_oportunidad', 'cotizacion_por_caja', 'catalogo_por_lineas', 'prospecto_como_empresa'];
+    protected $fillable = ['empresa_id', 'descuento_global_habilitado', 'moneda', 'productos_en_oportunidad', 'cotizacion_por_caja', 'catalogo_por_lineas', 'prospecto_como_empresa', 'clientes_por_vendedor'];
 
     protected $casts = [
         'descuento_global_habilitado' => 'boolean',
@@ -20,6 +20,7 @@ class CrmConfiguracionComercial extends Model
         'cotizacion_por_caja' => 'boolean',
         'catalogo_por_lineas' => 'boolean',
         'prospecto_como_empresa' => 'boolean',
+        'clientes_por_vendedor' => 'boolean',
     ];
 
     public function empresa(): BelongsTo
@@ -32,7 +33,7 @@ class CrmConfiguracionComercial extends Model
     {
         return self::firstOrCreate(
             ['empresa_id' => $empresaId],
-            ['descuento_global_habilitado' => true, 'moneda' => 'MXN', 'productos_en_oportunidad' => false, 'cotizacion_por_caja' => false, 'catalogo_por_lineas' => false, 'prospecto_como_empresa' => false]
+            ['descuento_global_habilitado' => true, 'moneda' => 'MXN', 'productos_en_oportunidad' => false, 'cotizacion_por_caja' => false, 'catalogo_por_lineas' => false, 'prospecto_como_empresa' => false, 'clientes_por_vendedor' => false]
         );
     }
 
@@ -40,6 +41,12 @@ class CrmConfiguracionComercial extends Model
     public static function prospectoComoEmpresa(int $empresaId): bool
     {
         return (bool) self::paraEmpresa($empresaId)->prospecto_como_empresa;
+    }
+
+    /** ¿Cada vendedor ve y trabaja solo su cartera de clientes y prospectos? Apagada por defecto. */
+    public static function clientesPorVendedor(int $empresaId): bool
+    {
+        return (bool) self::paraEmpresa($empresaId)->clientes_por_vendedor;
     }
 
     /** Moneda de la empresa ('MXN' | 'USD'). */
