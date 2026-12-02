@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\CRM;
 
 use App\Services\CRM\ImportacionClientes\LectorClientes;
 use App\Services\CRM\ImportacionClientes\PlanImportacionClientes;
+use App\Services\CRM\VisibilidadCartera;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
@@ -35,13 +36,14 @@ class ImportacionClientesController extends CrmBaseController
     public function __construct(
         private readonly LectorClientes $lector,
         private readonly PlanImportacionClientes $plan,
+        private readonly VisibilidadCartera $cartera,
     ) {}
 
     /** POST /crm/clientes/importar/revisar (multipart `archivo`). */
     public function revisar(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        $this->exigirPermisoSubmodulo($empresaId, 'clientes', 'clientes', 'crear', 'No tienes permiso para importar clientes.');
+        $this->exigirPuedeImportar($empresaId);
 
         $request->validate(
             ['archivo' => 'required|file|mimes:xlsx|max:10240'],
@@ -79,7 +81,7 @@ class ImportacionClientesController extends CrmBaseController
     public function importar(Request $request): JsonResponse
     {
         $empresaId = $this->getEmpresaId();
-        $this->exigirPermisoSubmodulo($empresaId, 'clientes', 'clientes', 'crear', 'No tienes permiso para importar clientes.');
+        $this->exigirPuedeImportar($empresaId);
 
         $datos = $request->validate([
             'token' => 'required|string|max:64',
@@ -152,6 +154,18 @@ class ImportacionClientesController extends CrmBaseController
         Storage::disk('local')->delete($guardado['ruta']);
 
         return $this->jsonSuccess($aplicado, IdiomaCrm::t('Clientes importados'));
+    }
+
+    /**
+     * Con la cartera repartida la importación (revisión incluida: muestra
+     * clientes que ya existen) es de quien asigna vendedores.
+     */
+    private function exigirPuedeImportar(?int $empresaId): void
+    {
+        $this->exigirPermisoSubmodulo($empresaId, 'clientes', 'clientes', 'crear', 'No tienes permiso para importar clientes.');
+        if ($this->cartera->activa((int) $empresaId)) {
+            $this->exigirPermisoSubmodulo($empresaId, 'clientes', 'clientes', 'asignar_vendedor', 'No tienes permiso para asignar vendedor a clientes.');
+        }
     }
 
     private function llave(string $token): string

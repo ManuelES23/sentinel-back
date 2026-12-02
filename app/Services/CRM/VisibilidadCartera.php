@@ -2,6 +2,7 @@
 
 namespace App\Services\CRM;
 
+use App\Exceptions\CRM\VendedorNoVinculadoException;
 use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmConfiguracionComercial;
 use App\Models\CRM\CrmContacto;
@@ -52,6 +53,52 @@ class VisibilidadCartera
 
         return ! $this->activa($empresaId)
             || $this->tienePermisoSubmodulo($empresaId, $submodulo, $submodulo, 'asignar_vendedor');
+    }
+
+    /**
+     * Vendedor obligado de lo que el usuario da de alta (spec §4): quien no
+     * asigna ese submódulo solo crea en su propia ficha activa, sin importar lo
+     * que mande la petición. Null = sin obligación (interruptor apagado o quien
+     * asigna): vale lo pedido.
+     *
+     * @throws VendedorNoVinculadoException si está obligado y no tiene ficha activa.
+     */
+    public function vendedorForzado(int $empresaId, string $tipo): ?int
+    {
+        if ($this->veTodos($empresaId, $tipo)) {
+            return null;
+        }
+
+        $propio = $this->vendedores->vendedorDelUsuario($empresaId, (int) Auth::id());
+        if (! $propio) {
+            throw new VendedorNoVinculadoException;
+        }
+
+        return (int) $propio->id;
+    }
+
+    /**
+     * Para la edición: 403 si quien no asigna manda un `vendedor_id` distinto
+     * del que ya tiene el cliente o prospecto. Sin el campo, o igual, pasa.
+     *
+     * @param  CrmCliente|CrmProspecto  $entidad
+     * @param  array<string, mixed>  $datos  ya validados
+     */
+    public function exigirMismoVendedor(Model $entidad, array $datos): void
+    {
+        if (! array_key_exists('vendedor_id', $datos)) {
+            return;
+        }
+
+        $comoId = fn (mixed $valor): ?int => $valor === null ? null : (int) $valor;
+        $tipo = $entidad instanceof CrmCliente ? 'cliente' : 'prospecto';
+
+        abort_unless(
+            $comoId($datos['vendedor_id']) === $comoId($entidad->vendedor_id)
+                || $this->veTodos((int) $entidad->empresa_id, $tipo),
+            403,
+            IdiomaCrm::t('Solo quien asigna vendedores puede cambiar el vendedor.'),
+        );
     }
 
     /** Sin abortar: para filtrar listados y búsquedas. */

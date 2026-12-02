@@ -115,6 +115,7 @@ return [
     'No puedes modificar las oportunidades de otro vendedor.' => "You can't change another sales rep's deals.",
     'No puedes ver o modificar la agenda de otro vendedor.' => "You can't view or change another sales rep's calendar.",
     'No puedes asignar la oportunidad a otro vendedor.' => "You can't assign the deal to another sales rep.",
+    'Solo quien asigna vendedores puede cambiar el vendedor.' => 'Only someone who assigns sales reps can change the sales rep.',
 
     // Apertura de oportunidad
     'Este cliente es de {vendedor}; pide que te lo reasignen.' => 'This customer belongs to {vendedor}; ask to have it reassigned to you.',

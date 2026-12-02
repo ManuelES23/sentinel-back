@@ -18,7 +18,8 @@ use Illuminate\Validation\ValidationException;
  * «Nueva actividad» de Mi día (spec 2026-10-30 §5.3): en una sola transacción
  * crea el prospecto (si es nuevo), abre la oportunidad (si hace falta) y
  * registra un evento futuro o una actividad ya hecha, todo a nombre del
- * vendedor que se está viendo.
+ * vendedor que se está viendo (salvo un prospecto nuevo de quien no asigna
+ * con la cartera repartida: va a nombre propio).
  *
  * No emite eventos en tiempo real: lo hace el controlador con lo devuelto, ya
  * confirmada la transacción. Los datos llegan validados por el controlador.
@@ -31,6 +32,7 @@ class NuevaActividadService
         private readonly SeguimientoService $seguimientos,
         private readonly VendedorActualService $vendedores,
         private readonly VisibilidadOportunidades $visibilidad,
+        private readonly VisibilidadCartera $cartera,
     ) {}
 
     /**
@@ -43,10 +45,14 @@ class NuevaActividadService
      */
     public function crear(int $empresaId, User $usuario, array $datos): array
     {
+        // Con la cartera repartida, quien no asigna prospectos crea el nuevo (y lo
+        // que cuelga de él) a su nombre, aunque esté mirando el día de otro.
+        $soloPropio = ! empty($datos['prospecto_nuevo']) && ! $this->cartera->veTodos($empresaId, 'prospecto');
+
         $vendedor = $this->vendedores->resolver(
             $empresaId,
             $usuario,
-            isset($datos['vendedor_id']) ? (int) $datos['vendedor_id'] : null,
+            ! $soloPropio && isset($datos['vendedor_id']) ? (int) $datos['vendedor_id'] : null,
         );
 
         return DB::transaction(function () use ($empresaId, $datos, $vendedor) {

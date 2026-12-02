@@ -175,7 +175,7 @@ class ClienteController extends CrmBaseController
             ],
             'telefono'    => 'nullable|string|max:50',
             'estatus'     => 'nullable|in:activo,inactivo,suspendido',
-            'vendedor_id' => 'nullable|exists:crm_vendedores,id',
+            'vendedor_id' => ['nullable', $this->existeEnEmpresa('crm_vendedores', $empresaId)],
             'region_id'   => 'nullable|exists:crm_regiones,id',
             'notas'       => 'nullable|string',
             'giro'        => 'nullable|string|max:150',
@@ -186,6 +186,9 @@ class ClienteController extends CrmBaseController
 
         $validated['empresa_id'] = $empresaId;
         $validated['estatus']   = $validated['estatus'] ?? 'activo';
+        if ($propio = $this->cartera->vendedorForzado((int) $empresaId, 'cliente')) {
+            $validated['vendedor_id'] = $propio;
+        }
 
         $cliente = CrmCliente::create($validated);
         $cliente->load(self::RELACIONES);
@@ -221,7 +224,7 @@ class ClienteController extends CrmBaseController
             ],
             'telefono'    => 'sometimes|nullable|string|max:50',
             'estatus'     => 'sometimes|in:activo,inactivo,suspendido',
-            'vendedor_id' => 'sometimes|nullable|exists:crm_vendedores,id',
+            'vendedor_id' => ['sometimes', 'nullable', $this->existeEnEmpresa('crm_vendedores', $empresaId)],
             'region_id'   => 'sometimes|nullable|exists:crm_regiones,id',
             'notas'       => 'sometimes|nullable|string',
             'giro'        => 'sometimes|nullable|string|max:150',
@@ -229,6 +232,8 @@ class ClienteController extends CrmBaseController
             'ciudad'      => 'sometimes|nullable|string|max:100',
             'estado'      => 'sometimes|nullable|string|max:100',
         ]);
+
+        $this->cartera->exigirMismoVendedor($cliente, $validated);
 
         $cliente->update($validated);
         $cliente->load(self::RELACIONES);
@@ -305,8 +310,14 @@ class ClienteController extends CrmBaseController
      */
     public function pendientesAsignar(Request $request): JsonResponse
     {
+        $empresaId = $this->getEmpresaId($request);
+        // Con la cartera repartida, los pendientes solo los ve quien asigna.
+        if ($this->cartera->activa((int) $empresaId)) {
+            $this->exigirPermisoSubmodulo($empresaId, 'clientes', 'clientes', 'asignar_vendedor', 'No tienes permiso para asignar vendedor a clientes.');
+        }
+
         $clientes = CrmCliente::query()
-            ->where('empresa_id', $this->getEmpresaId($request))
+            ->where('empresa_id', $empresaId)
             ->whereNull('vendedor_id')
             ->orderBy('nombre')
             ->orderBy('id')

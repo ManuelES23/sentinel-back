@@ -123,7 +123,7 @@ class ProspectoController extends CrmBaseController
             ],
             'telefono'    => 'nullable|string|max:50',
             'estatus'     => 'nullable|in:nuevo,contactado,calificado,descartado',
-            'vendedor_id' => 'nullable|exists:crm_vendedores,id',
+            'vendedor_id' => ['nullable', $this->existeEnEmpresa('crm_vendedores', $empresaId)],
             'region_id'   => 'nullable|exists:crm_regiones,id',
             'zona_id'     => 'nullable|exists:crm_zonas,id',
             'bodega_id'   => 'nullable|exists:crm_bodegas,id',
@@ -136,6 +136,9 @@ class ProspectoController extends CrmBaseController
 
         $validated['empresa_id'] = $empresaId;
         $validated['estatus'] ??= 'nuevo';
+        if ($propio = $this->cartera->vendedorForzado((int) $empresaId, 'prospecto')) {
+            $validated['vendedor_id'] = $propio;
+        }
 
         $prospecto = CrmProspecto::create($validated);
         $prospecto->load(self::RELACIONES);
@@ -185,11 +188,12 @@ class ProspectoController extends CrmBaseController
             $this->exigirPermisoSubmodulo($empresaId, 'agenda', 'agenda', 'crear', 'No tienes permiso para programar eventos de agenda.');
         }
 
-        $vendedor = $this->vendedores->resolver(
-            $empresaId,
-            $request->user(),
-            isset($validated['vendedor_id']) ? (int) $validated['vendedor_id'] : null,
-        );
+        // Quien no asigna prospectos captura siempre a su nombre: lo que mande
+        // el cuerpo no cuenta (resolver con null = su ficha activa o el 422).
+        $solicitado = $this->cartera->veTodos((int) $empresaId, 'prospecto') && isset($validated['vendedor_id'])
+            ? (int) $validated['vendedor_id']
+            : null;
+        $vendedor = $this->vendedores->resolver($empresaId, $request->user(), $solicitado);
 
         // Un `{}` llega como [] y equivale a no mandar contacto.
         $datosContacto = ($validated['contacto'] ?? null) ?: null;
@@ -263,7 +267,7 @@ class ProspectoController extends CrmBaseController
             ],
             'telefono'    => 'nullable|string|max:50',
             'estatus'     => 'sometimes|in:nuevo,contactado,calificado,descartado',
-            'vendedor_id' => 'nullable|exists:crm_vendedores,id',
+            'vendedor_id' => ['nullable', $this->existeEnEmpresa('crm_vendedores', (int) $prospecto->empresa_id)],
             'region_id'   => 'nullable|exists:crm_regiones,id',
             'zona_id'     => 'nullable|exists:crm_zonas,id',
             'bodega_id'   => 'nullable|exists:crm_bodegas,id',
@@ -273,6 +277,8 @@ class ProspectoController extends CrmBaseController
             'ciudad'      => 'nullable|string|max:100',
             'estado'      => 'nullable|string|max:100',
         ]);
+
+        $this->cartera->exigirMismoVendedor($prospecto, $validated);
 
         $prospecto->update($validated);
         $prospecto->load(self::RELACIONES);
@@ -303,7 +309,8 @@ class ProspectoController extends CrmBaseController
 
     /**
      * POST /crm/prospectos/{prospecto}/convertir-cliente
-     * Crea un CrmCliente heredando vendedor, región y datos base.
+     * Crea un CrmCliente heredando vendedor, región y datos base. Con la cartera
+     * repartida, quien no asigna clientes lo crea a su propio nombre.
      */
     public function convertirCliente(CrmProspecto $prospecto): JsonResponse
     {
@@ -312,10 +319,11 @@ class ProspectoController extends CrmBaseController
         // Convertir crea un cliente: se exige el permiso de crear clientes.
         $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'clientes', 'clientes', 'crear', 'No tienes permiso para convertir prospectos en clientes.');
 
+        $vendedorId = $this->cartera->vendedorForzado((int) $prospecto->empresa_id, 'cliente') ?? $prospecto->vendedor_id;
         $movidas = new Collection;
         $contactosMovidos = new Collection;
 
-        $cliente = DB::transaction(function () use ($prospecto, &$movidas, &$contactosMovidos) {
+        $cliente = DB::transaction(function () use ($prospecto, $vendedorId, &$movidas, &$contactosMovidos) {
             $cliente = CrmCliente::create([
                 'empresa_id'   => $prospecto->empresa_id,
                 'prospecto_id' => $prospecto->id,
@@ -324,7 +332,7 @@ class ProspectoController extends CrmBaseController
                 'email'        => $prospecto->email,
                 'telefono'     => $prospecto->telefono,
                 'estatus'      => 'activo',
-                'vendedor_id'  => $prospecto->vendedor_id,
+                'vendedor_id'  => $vendedorId,
                 'region_id'    => $prospecto->region_id,
                 'notas'        => $prospecto->notas,
                 'giro'         => $prospecto->giro,
@@ -351,7 +359,7 @@ class ProspectoController extends CrmBaseController
                 'tipo'            => 'nota',
                 'entidad_type'    => CrmCliente::class,
                 'entidad_id'      => $cliente->id,
-                'vendedor_id'     => $prospecto->vendedor_id,
+                'vendedor_id'     => $vendedorId,
                 'descripcion'     => "Cliente creado a partir del prospecto #{$prospecto->id}: {$prospecto->nombre}",
                 'fecha_actividad' => now(),
                 'fuente'          => 'sistema',
