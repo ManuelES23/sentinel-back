@@ -14,6 +14,7 @@ use App\Models\CRM\CrmProducto;
 use App\Models\CRM\CrmProspecto;
 use App\Services\CRM\AperturaOportunidadService;
 use App\Services\CRM\CompraAntesService;
+use App\Services\CRM\CorreccionGanada;
 use App\Services\CRM\DashboardResumenService;
 use App\Services\CRM\EmbudoService;
 use App\Services\CRM\OportunidadProductosService;
@@ -527,17 +528,7 @@ class OportunidadController extends CrmBaseController
             'forzar' => 'sometimes|boolean',
         ];
         if ($conCatalogo) {
-            $reglas['motivo_perdida'] = 'nullable|string|max:1000';
-            $reglas['motivo_rechazo_id'] = [
-                'required',
-                'integer',
-                Rule::exists('crm_motivos_rechazo', 'id')->where(fn ($q) => $q
-                    ->where('activo', true)
-                    ->whereIn('categoria_id', CrmCategoriaRechazo::query()
-                        ->where('empresa_id', $oportunidad->empresa_id)
-                        ->where('activo', true)
-                        ->select('id'))),
-            ];
+            $reglas = array_merge($reglas, $this->reglasMotivoDeCatalogo((int) $oportunidad->empresa_id));
         }
 
         $validated = $request->validate($reglas);
@@ -607,6 +598,64 @@ class OportunidadController extends CrmBaseController
         $this->difundirEventos('completed', $eventosCerrados);
 
         return $this->jsonSuccess($oportunidad, IdiomaCrm::t('Etapa actualizada correctamente'));
+    }
+
+    /**
+     * PATCH /crm/oportunidades/{oportunidad}/corregir-ganada -- la ganada que
+     * nunca se vendió pasa a perdida (spec 2026-12-02 §6, solo con la cartera
+     * por vendedor encendida). El cuerpo es el mismo que al perder.
+     */
+    public function corregirGanada(Request $request, CrmOportunidad $oportunidad, CorreccionGanada $correccion): JsonResponse
+    {
+        $this->verificarEmpresa($oportunidad);
+        $empresaId = (int) $oportunidad->empresa_id;
+        abort_unless(CrmConfiguracionComercial::clientesPorVendedor($empresaId), 404, IdiomaCrm::t('Oportunidad no encontrada'));
+        $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'oportunidades', 'oportunidades', 'cerrar', 'No tienes permiso para cerrar oportunidades.');
+        $this->visibilidad->exigirVisible($empresaId, $oportunidad, VisibilidadOportunidades::MENSAJE_MODIFICAR_AJENA);
+
+        $impedimento = CorreccionGanada::impedimento($oportunidad);
+        if ($impedimento !== null) {
+            return $this->jsonError($impedimento, 422);
+        }
+
+        $motivo = $request->validate(CrmCategoriaRechazo::empresaTieneCatalogo($empresaId)
+            ? $this->reglasMotivoDeCatalogo($empresaId)
+            : ['motivo_perdida' => 'required|string']);
+
+        $eventos = $nota = null;
+        $oportunidad = $correccion->corregir($oportunidad, $motivo, $request->user(), $eventos, $nota);
+        $oportunidad->load(self::RELACIONES)->conMontoOrigen();
+
+        $this->difundir(new OportunidadUpdated('updated', $oportunidad->toArray()));
+        $this->difundirEventos('completed', $eventos);
+        $nota->load(ActividadController::RELACIONES);
+        $nota->entidad_tipo = 'oportunidad';
+        $this->difundir(new ActividadUpdated('created', $nota->toArray()));
+
+        return $this->jsonSuccess($oportunidad, IdiomaCrm::t('Etapa actualizada correctamente'));
+    }
+
+    /**
+     * Motivo de pérdida cuando la empresa tiene catálogo de rechazo: se elige
+     * uno activo y el texto pasa a ser un comentario opcional.
+     *
+     * @return array<string, mixed>
+     */
+    private function reglasMotivoDeCatalogo(int $empresaId): array
+    {
+        return [
+            'motivo_perdida' => 'nullable|string|max:1000',
+            'motivo_rechazo_id' => [
+                'required',
+                'integer',
+                Rule::exists('crm_motivos_rechazo', 'id')->where(fn ($q) => $q
+                    ->where('activo', true)
+                    ->whereIn('categoria_id', CrmCategoriaRechazo::query()
+                        ->where('empresa_id', $empresaId)
+                        ->where('activo', true)
+                        ->select('id'))),
+            ],
+        ];
     }
 
     /**

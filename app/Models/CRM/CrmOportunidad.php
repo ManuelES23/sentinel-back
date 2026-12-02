@@ -99,10 +99,13 @@ class CrmOportunidad extends Model
         'estado_cobro',
         'cobro_actualizado_at',
         'cobro_actualizado_por',
+        'corregida_at',
+        'corregida_por',
     ];
 
     protected $casts = [
         'cobro_actualizado_at'  => 'datetime',
+        'corregida_at'          => 'datetime',
         'monto_esperado'        => 'decimal:2',
         'probabilidad'          => 'integer',
         'fecha_cierre_esperada' => 'date',

@@ -225,6 +225,7 @@ class MiDiaOportunidadEjeTest extends TestCase
             'monto_esperado' => 1500.5,
             'monto_origen' => ['tipo' => 'cotizacion', 'folio' => 'COT-0139'],
             'estado_cobro' => $op->fresh()->estado_cobro,
+            'corregida_at' => null,
             'entidad' => ['tipo' => 'cliente', 'id' => $op->cliente_id, 'nombre' => $op->cliente->nombre],
             'motivo_perdida' => null,
             'motivo_rechazo' => null,

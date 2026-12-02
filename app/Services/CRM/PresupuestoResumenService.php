@@ -34,7 +34,8 @@ class PresupuestoResumenService
 
         $montoCotizado = (float) CrmCotizacion::where('empresa_id', $empresaId)
             ->where('estado', 'aprobado')
-            ->whereHas('oportunidad', fn ($q) => $q->where('vendedor_id', $vendedorId))
+            // Una ganada corregida («no se vendió») conserva su cotización aprobada: no cuenta.
+            ->whereHas('oportunidad', fn ($q) => $q->where('vendedor_id', $vendedorId)->whereNull('corregida_at'))
             ->whereBetween('fecha_emision', [$inicio->toDateString(), $fin->toDateString()])
             ->sum('total');
 

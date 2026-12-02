@@ -205,6 +205,10 @@ Route::middleware(['auth:sanctum', 'idioma.crm'])->prefix('crm')->group(function
     Route::patch('oportunidades/{oportunidad}/cambiar-etapa', [
         App\Http\Controllers\Api\CRM\OportunidadController::class, 'cambiarEtapa'
     ]);
+    // Deshacer una ganada por error (solo con la cartera por vendedor).
+    Route::patch('oportunidades/{oportunidad}/corregir-ganada', [
+        App\Http\Controllers\Api\CRM\OportunidadController::class, 'corregirGanada'
+    ]);
     Route::patch('oportunidades/{oportunidad}/cobro', [
         App\Http\Controllers\Api\CRM\OportunidadController::class, 'cobro'
     ]);

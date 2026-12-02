@@ -169,6 +169,7 @@ class MiDiaService
             'monto_esperado' => (float) $op->monto_esperado,
             'monto_origen' => $op->montoOrigen(),
             'estado_cobro' => $op->estado_cobro,
+            'corregida_at' => $op->corregida_at?->toIso8601String(),
             'entidad' => $this->entidad($op->cliente ?? $op->prospecto),
             // Solo las perdidas los tienen; null en el resto.
             'motivo_perdida' => $op->motivo_perdida,

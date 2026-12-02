@@ -165,9 +165,10 @@ class EmbudoService
         $cohorte->where('etapa', 'cerrado_perdido');
 
         if ($etapa === 'sin_registro') {
+            // Sin etapa abierta de origen, como en conversion(): incluye las ganadas corregidas.
             return $cohorte->whereDoesntHave('historialEtapas', fn ($h) => $h
                 ->where('etapa_hasta', 'cerrado_perdido')
-                ->whereNotNull('etapa_desde'));
+                ->whereIn('etapa_desde', self::ETAPAS_ABIERTAS));
         }
 
         return $cohorte->whereHas('historialEtapas', fn ($h) => $h

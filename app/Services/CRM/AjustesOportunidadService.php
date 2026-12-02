@@ -250,7 +250,8 @@ class AjustesOportunidadService
             ->with(['motivoRechazo.categoria:id,nombre', 'usuario:id,name', 'anuladoPor:id,name'])
             ->orderBy('id')
             ->get();
-        $ultimoVigenteId = $todos->whereNull('anulado_at')->last()?->id;
+        // Fuera de «ganada» (p. ej. corregida) la venta es de solo lectura: nada se anula.
+        $ultimoVigenteId = $op->etapa === 'cerrado_ganado' ? $todos->whereNull('anulado_at')->last()?->id : null;
         $descripciones = $venta->renglones->mapWithKeys(fn ($r) => [$r->id => $this->descripcionRenglon($r)]);
 
         $ajustes = $todos->map(function (CrmOportunidadAjuste $a) use ($ultimoVigenteId, $descripciones) {
