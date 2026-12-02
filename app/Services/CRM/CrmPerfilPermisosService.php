@@ -3,6 +3,7 @@
 namespace App\Services\CRM;
 
 use App\Models\Application;
+use App\Models\CRM\CrmConfiguracionComercial;
 use App\Models\Enterprise;
 use App\Models\User;
 use App\Models\UserApplicationAccess;
@@ -26,6 +27,10 @@ use InvalidArgumentException;
  * Nota sobre Agenda: ver la agenda de otro vendedor exige `agenda.equipo`
  * (solo gerencia). "crear" y "editar" ya no cuentan como gerencia: el
  * vendedor los necesita para registrar y completar sus propios eventos.
+ *
+ * Con la cartera por vendedor encendida en la empresa
+ * (`clientes_por_vendedor`), el vendedor además cierra sus oportunidades
+ * (`oportunidades.cerrar`): por eso las definiciones dependen de la empresa.
  */
 class CrmPerfilPermisosService
 {
@@ -87,11 +92,21 @@ class CrmPerfilPermisosService
         'administracion' => 'Catálogos, configuración comercial e integraciones. Sin acceso a la operación de ventas.',
     ];
 
-    /** @return array<string, array<string, array<string, string[]>>> */
-    public static function definiciones(): array
+    /**
+     * Sin `$empresaId` devuelve las definiciones generales, sin las reglas
+     * propias de ninguna empresa.
+     *
+     * @return array<string, array<string, array<string, string[]>>>
+     */
+    public static function definiciones(?int $empresaId = null): array
     {
+        $vendedor = self::BASE_VENDEDOR;
+        if ($empresaId !== null && CrmConfiguracionComercial::clientesPorVendedor($empresaId)) {
+            $vendedor['oportunidades']['oportunidades'][] = 'cerrar';
+        }
+
         return [
-            'vendedor' => self::BASE_VENDEDOR,
+            'vendedor' => $vendedor,
             'gerencia' => array_merge_recursive(self::BASE_VENDEDOR, self::EXTRA_GERENCIA),
             'administracion' => self::ADMINISTRACION,
         ];
@@ -110,13 +125,14 @@ class CrmPerfilPermisosService
      * (base + extras) y catalogos → administración.
      *
      * @param  string[]  $roles  subconjunto de ROLES
+     * @param  int|null  $empresaId  empresa cuyas reglas aplican (ver definiciones())
      * @return array<string, array<string, string[]>>
      *
      * @throws InvalidArgumentException si algún rol no existe.
      */
-    public static function definicionRoles(array $roles): array
+    public static function definicionRoles(array $roles, ?int $empresaId = null): array
     {
-        $definiciones = self::definiciones();
+        $definiciones = self::definiciones($empresaId);
         $porRol = [
             'vende' => $definiciones['vendedor'],
             'gerencia' => $definiciones['gerencia'],
@@ -166,7 +182,7 @@ class CrmPerfilPermisosService
      */
     public function aplicar(User $usuario, Enterprise $empresa, string $perfil): array
     {
-        $definiciones = self::definiciones();
+        $definiciones = self::definiciones($empresa->id);
         if (! array_key_exists($perfil, $definiciones)) {
             throw new InvalidArgumentException("El perfil \"{$perfil}\" no existe.");
         }
@@ -188,7 +204,7 @@ class CrmPerfilPermisosService
      */
     public function aplicarRoles(User $usuario, Enterprise $empresa, array $roles): array
     {
-        return $this->reemplazar($usuario, $empresa, self::definicionRoles($roles));
+        return $this->reemplazar($usuario, $empresa, self::definicionRoles($roles, $empresa->id));
     }
 
     /**

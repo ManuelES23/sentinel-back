@@ -33,7 +33,7 @@ class DeduccionRolesCrm
      * Deducción pura a partir de los permisos reales y la ficha.
      *
      * @param  string[]  $reales  claves `modulo.submodulo.permiso` concedidas
-     * @param  array{base: string[], gerencia: string[], catalogos: string[]}  $definiciones  ya intersectadas con el CRM de la empresa
+     * @param  array{base: string[], base_minima?: string[], gerencia: string[], catalogos: string[]}  $definiciones  ya intersectadas con el CRM de la empresa; `base_minima` es la base sin lo que suma la empresa (si falta, la base)
      * @return array{vende: bool, gerencia: bool, catalogos: bool, ajustado: bool, aviso: ?string}
      */
     public static function deducir(array $reales, array $definiciones, bool $tieneFicha, bool $fichaActiva): array
@@ -43,7 +43,8 @@ class DeduccionRolesCrm
         $gerencia = $definiciones['gerencia'] !== [] && ! array_diff($definiciones['gerencia'], $reales);
         $catalogos = $definiciones['catalogos'] !== [] && ! array_diff($definiciones['catalogos'], $reales);
         $vende = $fichaActiva;
-        $baseCompleta = $definiciones['base'] !== [] && ! array_diff($definiciones['base'], $reales);
+        $minima = $definiciones['base_minima'] ?? $definiciones['base'];
+        $baseCompleta = $minima !== [] && ! array_diff($minima, $reales);
 
         $esperado = array_merge(
             $vende ? $definiciones['base'] : [],
@@ -52,10 +53,12 @@ class DeduccionRolesCrm
         );
 
         // Excepción: perfil Vendedor al que le falta la ficha. No es un ajuste
-        // a mano: la base cuenta como esperada y se avisa.
+        // a mano: la base cuenta como esperada y se avisa. Lo que la empresa
+        // suma a la base (cerrar) vale con o sin él: la migración solo lo
+        // concede a quien tiene ficha activa.
         $aviso = null;
         if (! $vende && ! $gerencia && $baseCompleta) {
-            $esperado = array_merge($esperado, $definiciones['base']);
+            $esperado = array_merge($esperado, $minima, array_intersect($definiciones['base'], $reales));
             $aviso = 'falta_ficha';
         }
         if ($tieneFicha && ! $fichaActiva) {
@@ -309,10 +312,10 @@ class DeduccionRolesCrm
     }
 
     /**
-     * Definiciones de los roles intersectadas con los permisos que existen en
-     * el CRM de la empresa (una consulta).
+     * Definiciones de los roles en la empresa de la aplicación, intersectadas
+     * con los permisos que existen en su CRM.
      *
-     * @return array{base: string[], gerencia: string[], catalogos: string[]}
+     * @return array{base: string[], base_minima: string[], gerencia: string[], catalogos: string[]}
      */
     private function definiciones(Application $app): array
     {
@@ -325,15 +328,17 @@ class DeduccionRolesCrm
             ->mapWithKeys(fn ($f) => ["{$f->modulo}.{$f->submodulo}.{$f->permiso}" => true])
             ->all();
 
-        $dejarExistentes = fn (array $roles) => array_values(array_filter(
-            self::claves(CrmPerfilPermisosService::definicionRoles($roles)),
+        $dejarExistentes = fn (array $roles, ?int $empresaId = null) => array_values(array_filter(
+            self::claves(CrmPerfilPermisosService::definicionRoles($roles, $empresaId)),
             fn (string $clave) => isset($existentes[$clave]),
         ));
+        $empresaId = (int) $app->enterprise_id;
 
         return [
-            'base' => $dejarExistentes(['vende']),
-            'gerencia' => $dejarExistentes(['gerencia']),
-            'catalogos' => $dejarExistentes(['catalogos']),
+            'base' => $dejarExistentes(['vende'], $empresaId),
+            'base_minima' => $dejarExistentes(['vende']),
+            'gerencia' => $dejarExistentes(['gerencia'], $empresaId),
+            'catalogos' => $dejarExistentes(['catalogos'], $empresaId),
         ];
     }
 
