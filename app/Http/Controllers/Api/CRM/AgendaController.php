@@ -12,6 +12,7 @@ use App\Models\CRM\CrmProspecto;
 use App\Services\CRM\ContactoActividadService;
 use App\Services\CRM\SeguimientoService;
 use App\Services\CRM\VisibilidadAgenda;
+use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
@@ -31,7 +32,8 @@ use Illuminate\Validation\ValidationException;
  * Visibilidad (VisibilidadAgenda): sin agenda.equipo el usuario solo lee y
  * modifica los eventos de su propio CrmVendedor activo; con él, los de
  * cualquier vendedor de la empresa. Orden en las acciones por id: tenant
- * (404), permiso de la acción (403) y vendedor del evento (403).
+ * (404), permiso de la acción (403), vendedor del evento (403) y cartera (404:
+ * un evento de un cliente o prospecto fuera de ella no se lista ni se toca).
  */
 class AgendaController extends CrmBaseController
 {
@@ -69,6 +71,7 @@ class AgendaController extends CrmBaseController
         private readonly VisibilidadAgenda $visibilidad,
         private readonly VisibilidadOportunidades $oportunidades,
         private readonly ContactoActividadService $contactos,
+        private readonly VisibilidadCartera $cartera,
     ) {}
 
     /** GET /crm/agenda?desde=&hasta=&vendedor_id=&tipo=&completado=&vencidos= */
@@ -97,7 +100,7 @@ class AgendaController extends CrmBaseController
         // pasó, sin importar el rango. Sin esto, la vista de lista (que
         // arranca en "hoy") hacía desaparecer lo que no se hizo ayer.
         if ($request->boolean('vencidos')) {
-            $vencidos = CrmAgenda::with(self::RELACIONES)
+            $vencidos = $this->cartera->limitarPorEntidad(CrmAgenda::with(self::RELACIONES), $empresaId)
                 ->where('empresa_id', $empresaId)
                 ->where('vendedor_id', $vendedorId)
                 ->where('completado', false)
@@ -111,7 +114,7 @@ class AgendaController extends CrmBaseController
         $desde = $validated['desde'] ?? now()->startOfDay()->toDateTimeString();
         $hasta = $validated['hasta'] ?? now()->addDays(30)->endOfDay()->toDateTimeString();
 
-        $eventos = CrmAgenda::with(self::RELACIONES)
+        $eventos = $this->cartera->limitarPorEntidad(CrmAgenda::with(self::RELACIONES), $empresaId)
             ->where('empresa_id', $empresaId)
             ->where('vendedor_id', $vendedorId)
             ->where('fecha_inicio', '<=', $hasta)
@@ -156,6 +159,8 @@ class AgendaController extends CrmBaseController
         ] + $this->seguimientos->mensajesEtiqueta('etiqueta_id'));
 
         $vendedorId = $this->visibilidad->vendedorVisible($empresaId, (int) $validated['vendedor_id']);
+        // Antes que la regla de captura: un cliente o prospecto ajeno es 404.
+        $this->cartera->exigirEntidad($empresaId, $validated['entidad_tipo'] ?? null, $validated['entidad_id'] ?? null);
         // Un evento nuevo no se liga directo a un cliente o prospecto: se elige o se abre una oportunidad.
         $this->seguimientos->exigirCapturaConOportunidad($validated['entidad_tipo'] ?? null);
 
@@ -217,6 +222,7 @@ class AgendaController extends CrmBaseController
             IdiomaCrm::t('No tienes permiso para editar eventos de agenda.'),
         );
         $this->visibilidad->exigirEventoVisible($agenda);
+        $this->exigirEnCartera($agenda);
 
         $validated = $request->validate([
             'tipo' => ['sometimes', 'required', Rule::in(self::TIPOS_AGENDA)],
@@ -362,6 +368,7 @@ class AgendaController extends CrmBaseController
         }
 
         $this->visibilidad->exigirEventoVisible($agenda);
+        $this->exigirEnCartera($agenda);
 
         if ($agenda->completado) {
             return $this->jsonError(IdiomaCrm::t('Este evento ya fue marcado como completado.'), 422);
@@ -451,6 +458,7 @@ class AgendaController extends CrmBaseController
             IdiomaCrm::t('No tienes permiso para editar eventos de agenda.'),
         );
         $this->visibilidad->exigirEventoVisible($agenda);
+        $this->exigirEnCartera($agenda);
 
         $validated = $request->validate(['oportunidad_id' => 'required|integer']);
 
@@ -473,6 +481,12 @@ class AgendaController extends CrmBaseController
         $this->difundir(new AgendaUpdated('updated', $agenda->toArray()));
 
         return $this->jsonSuccess($agenda, IdiomaCrm::t('Evento ligado a la oportunidad'));
+    }
+
+    /** 404 si el evento cuelga de un cliente o prospecto fuera de la cartera. */
+    private function exigirEnCartera(CrmAgenda $agenda): void
+    {
+        abort_unless($this->cartera->registroVisible($agenda), 404, IdiomaCrm::t('Evento de agenda no encontrado'));
     }
 
     /** @throws ValidationException */
@@ -529,6 +543,7 @@ class AgendaController extends CrmBaseController
             IdiomaCrm::t('No tienes permiso para eliminar eventos de agenda.'),
         );
         $this->visibilidad->exigirEventoVisible($agenda);
+        $this->exigirEnCartera($agenda);
 
         $data = $agenda->toArray();
         $agenda->delete();

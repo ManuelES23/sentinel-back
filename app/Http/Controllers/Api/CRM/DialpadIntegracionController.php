@@ -10,6 +10,7 @@ use App\Models\CRM\CrmContacto;
 use App\Models\CRM\CrmDialpadSyncEstado;
 use App\Models\CRM\CrmProspecto;
 use App\Models\CRM\CrmVendedor;
+use App\Services\CRM\VisibilidadCartera;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Illuminate\Http\JsonResponse;
@@ -30,6 +31,10 @@ use Illuminate\Validation\Rule;
  * a cliente/prospecto/contacto (no oportunidad/empresa_externa) porque esas
  * son las únicas entidades contra las que el comando de sincronización
  * compara el teléfono del contacto (ver SincronizarDialpadCommand::resolverEntidad()).
+ *
+ * Con la cartera repartida (VisibilidadCartera), las llamadas de clientes,
+ * prospectos o contactos fuera de ella no se listan ni se clasifican (404), y
+ * tampoco se puede clasificar una hacia ellos.
  */
 class DialpadIntegracionController extends CrmBaseController
 {
@@ -41,6 +46,8 @@ class DialpadIntegracionController extends CrmBaseController
         'prospecto' => CrmProspecto::class,
         'contacto' => CrmContacto::class,
     ];
+
+    public function __construct(private readonly VisibilidadCartera $cartera) {}
 
     /** GET /crm/integraciones/dialpad/llamadas?vendedor_id=&sin_clasificar=&desde=&hasta= */
     public function index(Request $request): JsonResponse
@@ -73,6 +80,8 @@ class DialpadIntegracionController extends CrmBaseController
             ->when($validated['desde'] ?? null, fn ($q, $desde) => $q->where('fecha_actividad', '>=', $desde))
             ->when($validated['hasta'] ?? null, fn ($q, $hasta) => $q->where('fecha_actividad', '<=', $hasta))
             ->orderByDesc('fecha_actividad');
+
+        $this->cartera->limitarPorEntidad($query, $empresaId);
 
         $perPage = $this->perPage($request, 25);
         $paginated = $query->paginate($perPage);
@@ -107,7 +116,8 @@ class DialpadIntegracionController extends CrmBaseController
             'No tienes permiso para clasificar llamadas de Dialpad.',
         );
 
-        if ((int) $actividad->empresa_id !== $empresaId || $actividad->fuente !== 'dialpad') {
+        if ((int) $actividad->empresa_id !== $empresaId || $actividad->fuente !== 'dialpad'
+            || ! $this->cartera->registroVisible($actividad)) {
             abort(404, 'Llamada no encontrada.');
         }
 
@@ -134,7 +144,10 @@ class DialpadIntegracionController extends CrmBaseController
 
                 $modelClass = self::TIPOS[$validated['entidad_tipo']];
                 $entidad = $modelClass::where('empresa_id', $empresaId)->find($validated['entidad_id']);
-                abort_unless($entidad, 404, 'La entidad relacionada no existe o no pertenece a la empresa.');
+                $visible = $entidad && ($entidad instanceof CrmContacto
+                    ? $this->cartera->registroVisible($entidad)
+                    : $this->cartera->esVisible($entidad));
+                abort_unless($visible, 404, 'La entidad relacionada no existe o no pertenece a la empresa.');
 
                 $entidadType = $modelClass;
                 $entidadId = $validated['entidad_id'];

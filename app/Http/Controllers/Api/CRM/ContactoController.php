@@ -9,6 +9,7 @@ use App\Models\CRM\CrmEmpresaExterna;
 use App\Models\CRM\CrmProspecto;
 use App\Services\CRM\ContactoActividadService;
 use App\Services\CRM\SeguimientoService;
+use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
@@ -26,6 +27,10 @@ use Illuminate\Validation\Rule;
  *  - entidad_tipo: 'prospecto' | 'cliente' | 'empresa_externa' (alias corto)
  *  - entidad_id:   ID del recurso relacionado
  * Internamente se traduce a entidad_type (nombre completo del modelo).
+ *
+ * Los contactos de un cliente o prospecto siguen la cartera de su dueño
+ * (VisibilidadCartera): fuera de ella no se listan y por id responden 404. Los
+ * de empresas externas no cambian.
  */
 class ContactoController extends CrmBaseController
 {
@@ -51,6 +56,8 @@ class ContactoController extends CrmBaseController
         CrmCliente::class        => ['clientes', 'clientes', 'editar'],
         CrmEmpresaExterna::class => ['empresas-externas', 'empresas-externas', 'gestionar_contactos'],
     ];
+
+    public function __construct(private readonly VisibilidadCartera $cartera) {}
 
     /**
      * GET /crm/contactos?entidad_tipo=&entidad_id=
@@ -80,6 +87,8 @@ class ContactoController extends CrmBaseController
             })
             ->orderByDesc('es_principal')
             ->orderBy('nombre');
+
+        $this->cartera->limitarPorEntidad($query, (int) $empresaId);
 
         $perPage = $this->perPage($request, 50);
         $paginated = $query->paginate($perPage);
@@ -139,7 +148,8 @@ class ContactoController extends CrmBaseController
         // Los contactos viven en la empresa de la actividad. La empresa externa
         // no es «empresa» en este sentido (no exige contacto): se responde
         // `empresa: null`, pero si tiene contactos se listan.
-        $empresa = $contactos->empresaDe($entidad);
+        // Si esa empresa está fuera de la cartera se responde igual que sin empresa.
+        $empresa = $contactos->empresaVisibleDe($entidad);
 
         $lista = $empresa
             ? CrmContacto::where('empresa_id', $empresaId)
@@ -191,8 +201,9 @@ class ContactoController extends CrmBaseController
         $modelClass = self::TIPOS[$validated['entidad_tipo']];
         $this->exigirPermisoContactos($modelClass);
 
+        // Un cliente o prospecto fuera de la cartera responde igual que uno inexistente.
         $entidad = $modelClass::where('empresa_id', $empresaId)->find($validated['entidad_id']);
-        if (!$entidad) {
+        if (!$entidad || ! $this->cartera->esVisible($entidad)) {
             return $this->jsonError(IdiomaCrm::t('La entidad relacionada no existe o no pertenece a la empresa.'), 404);
         }
 
@@ -297,12 +308,13 @@ class ContactoController extends CrmBaseController
     }
 
     /**
-     * Aborta con 404 si el contacto no pertenece a la empresa del request.
+     * Aborta con 404 si el contacto no pertenece a la empresa del request o su
+     * dueño está fuera de la cartera del usuario.
      */
     protected function verificarEmpresa(Request $request, CrmContacto $contacto): void
     {
         $empresaId = $this->getEmpresaId($request);
-        if ((int) $contacto->empresa_id !== (int) $empresaId) {
+        if ((int) $contacto->empresa_id !== (int) $empresaId || ! $this->cartera->registroVisible($contacto)) {
             abort(404, IdiomaCrm::t('Contacto no encontrado'));
         }
     }

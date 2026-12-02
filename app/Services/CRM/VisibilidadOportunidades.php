@@ -21,8 +21,10 @@ use Illuminate\Support\Facades\Auth;
  *   exigirVisible abortan con 403.
  * - Alcance (datos incrustados en otras respuestas): alcance() no aborta y
  *   devuelve un AlcanceOportunidades para filtrar la consulta.
- * - entidadVisible(): para agenda, actividades y seguimientos que se cuelgan
- *   de una oportunidad; la no visible se trata como inexistente.
+ * - entidadVisible(): para lo que se cuelga de una entidad (agenda,
+ *   actividades, seguimientos, contactos, WhatsApp). La oportunidad no visible
+ *   y el cliente o prospecto fuera de la cartera (VisibilidadCartera) se tratan
+ *   como inexistentes.
  *
  * El Dashboard NO usa esta regla: su visibilidad depende de
  * dashboard.ejecutivo (ver DashboardController::resolverVendedor).
@@ -39,7 +41,10 @@ class VisibilidadOportunidades
 
     public const MENSAJE_MODIFICAR_AJENA = 'No puedes modificar las oportunidades de otro vendedor.';
 
-    public function __construct(private readonly VendedorActualService $vendedores) {}
+    public function __construct(
+        private readonly VendedorActualService $vendedores,
+        private readonly VisibilidadCartera $cartera,
+    ) {}
 
     public function puedeVer(int $empresaId): bool
     {
@@ -102,10 +107,11 @@ class VisibilidadOportunidades
     }
 
     /**
-     * Para las escrituras que cuelgan algo de una entidad (agenda, actividades,
-     * seguimientos): devuelve null si la entidad es una oportunidad que el
-     * usuario no puede ver, para que el endpoint responda exactamente igual
-     * que si no existiera y no sirva de oráculo de existencia.
+     * Para lo que cuelga de una entidad (agenda, actividades, seguimientos,
+     * contactos, WhatsApp): devuelve null si es una oportunidad que el usuario
+     * no puede ver o un cliente o prospecto fuera de su cartera, para que el
+     * endpoint responda exactamente igual que si no existiera y no sirva de
+     * oráculo de existencia.
      *
      * @template T of Model
      *
@@ -114,11 +120,15 @@ class VisibilidadOportunidades
      */
     public function entidadVisible(?Model $entidad): ?Model
     {
-        if ($entidad instanceof CrmOportunidad && ! $this->esVisible($entidad)) {
+        if ($entidad === null) {
             return null;
         }
 
-        return $entidad;
+        $visible = $entidad instanceof CrmOportunidad
+            ? $this->esVisible($entidad)
+            : $this->cartera->esVisible($entidad);
+
+        return $visible ? $entidad : null;
     }
 
     /** Sabor que no aborta, para oportunidades incrustadas en otras respuestas. */

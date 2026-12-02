@@ -19,7 +19,8 @@ use Illuminate\Validation\ValidationException;
  * fuente), resuelve la «empresa de la actividad» (donde viven los contactos) y
  * valida o crea el contacto. Lo usan todos los endpoints de alta. No revisa
  * permisos: el permiso es el de la actividad que se registra y lo exige quien
- * llama.
+ * llama. Sí aplica la cartera: los contactos siguen a su dueño, así que los de
+ * una empresa que el usuario no ve ni se ofrecen, ni se exigen, ni se aceptan.
  */
 class ContactoActividadService
 {
@@ -36,6 +37,8 @@ class ContactoActividadService
     public const MENSAJE_AMBOS = 'Elige un contacto o agrega uno nuevo, no ambos.';
 
     public const MENSAJE_SIN_ENTIDAD = 'Este registro no tiene empresa para ligar un contacto.';
+
+    public function __construct(private readonly VisibilidadCartera $cartera) {}
 
     /**
      * La empresa que guarda los contactos de la entidad: el prospecto, o su
@@ -59,13 +62,27 @@ class ContactoActividadService
         return null;
     }
 
+    /**
+     * empresaDe(), o null si es un cliente o prospecto fuera de la cartera del
+     * usuario (una oportunidad suya, o su prospecto ya convertido, pueden apuntar
+     * a un cliente que hoy es de otro). Es la que se usa para OFRECER contactos.
+     */
+    public function empresaVisibleDe(?Model $entidad): ?Model
+    {
+        $empresa = $this->empresaDe($entidad);
+
+        return $empresa && $this->cartera->esVisible($empresa) ? $empresa : null;
+    }
+
     /** ¿Esta actividad debe traer contacto? */
     public function exige(int $empresaId, ?Model $entidad, ?string $tipoActividad, string $fuente = 'manual'): bool
     {
         return ($entidad instanceof CrmProspecto || $entidad instanceof CrmCliente || $entidad instanceof CrmOportunidad)
             && in_array($tipoActividad, self::TIPOS_CON_CONTACTO, true)
             && in_array($fuente, self::FUENTES_CON_CONTACTO, true)
-            && CrmConfiguracionComercial::prospectoComoEmpresa($empresaId);
+            && CrmConfiguracionComercial::prospectoComoEmpresa($empresaId)
+            // No se puede exigir un contacto que el usuario no puede elegir ni crear.
+            && ($this->empresaDe($entidad) === null || $this->empresaVisibleDe($entidad) !== null);
     }
 
     /** Reglas de validación del payload del contacto (a nivel raíz del cuerpo). */
@@ -117,6 +134,8 @@ class ContactoActividadService
         if (! $empresa) {
             $this->fallar(IdiomaCrm::t(self::MENSAJE_SIN_ENTIDAD));
         }
+        // Escribir sobre un dueño fuera de la cartera: 404.
+        $this->cartera->exigirVisible($empresa);
 
         if ($contactoId !== null) {
             $pertenece = CrmContacto::where('id', $contactoId)

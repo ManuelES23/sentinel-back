@@ -7,6 +7,7 @@ use App\Events\CRM\AgendaUpdated;
 use App\Services\CRM\ContactoActividadService;
 use App\Services\CRM\SeguimientoService;
 use App\Services\CRM\VendedorActualService;
+use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
@@ -29,6 +30,7 @@ class SeguimientoController extends CrmBaseController
         private readonly VendedorActualService $vendedores,
         private readonly VisibilidadOportunidades $visibilidad,
         private readonly ContactoActividadService $contactos,
+        private readonly VisibilidadCartera $cartera,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -105,6 +107,8 @@ class SeguimientoController extends CrmBaseController
             $this->exigirPermisoSubmodulo($empresaId, 'agenda', 'agenda', 'crear', 'No tienes permiso para programar eventos de agenda.');
         }
 
+        // Antes que la regla de captura: un cliente o prospecto ajeno es 404.
+        $this->cartera->exigirEntidad($empresaId, $validated['entidad_tipo'], $validated['entidad_id']);
         // Todo seguimiento nuevo vive dentro de una oportunidad (cliente y prospecto directo, 422).
         $this->seguimientos->exigirCapturaConOportunidad($validated['entidad_tipo']);
 

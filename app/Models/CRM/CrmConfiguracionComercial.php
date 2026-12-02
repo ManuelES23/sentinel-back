@@ -46,7 +46,8 @@ class CrmConfiguracionComercial extends Model
     /** ¿Cada vendedor ve y trabaja solo su cartera de clientes y prospectos? Apagada por defecto. */
     public static function clientesPorVendedor(int $empresaId): bool
     {
-        return (bool) self::paraEmpresa($empresaId)->clientes_por_vendedor;
+        // Se consulta en casi toda lectura del CRM: no crea la fila (sin ella, apagado).
+        return (bool) self::where('empresa_id', $empresaId)->value('clientes_por_vendedor');
     }
 
     /** Moneda de la empresa ('MXN' | 'USD'). */

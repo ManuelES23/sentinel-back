@@ -29,7 +29,10 @@ class MiDiaDetalleService
         CrmProspecto::class => 'prospecto',
     ];
 
-    public function __construct(private readonly MiDiaService $miDia) {}
+    public function __construct(
+        private readonly MiDiaService $miDia,
+        private readonly VisibilidadCartera $cartera,
+    ) {}
 
     /**
      * La oportunidad es del vendedor, o él tiene un evento pendiente sobre ella, o uno completado
@@ -113,7 +116,11 @@ class MiDiaDetalleService
             CrmProspecto::class => $oportunidad->prospecto_id ?? $oportunidad->cliente?->prospecto_id,
         ]);
 
-        return CrmActividad::with(['etiqueta:id,nombre', 'contacto:id,nombre,cargo'])
+        // El historial del cliente o prospecto solo si está en la cartera del usuario.
+        return $this->cartera->limitarPorEntidad(
+            CrmActividad::with(['etiqueta:id,nombre', 'contacto:id,nombre,cargo']),
+            (int) $oportunidad->empresa_id,
+        )
             ->where('empresa_id', $oportunidad->empresa_id)
             ->where(function ($q) use ($fuentes) {
                 foreach ($fuentes as $clase => $id) {

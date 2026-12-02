@@ -55,16 +55,19 @@ class MiDiaService
         CrmEmpresaExterna::class => 'empresa_externa',
     ];
 
+    public function __construct(private readonly VisibilidadCartera $cartera) {}
+
     public function resumen(int $empresaId, CrmVendedor $vendedor, CarbonImmutable $ahora): array
     {
-        $vencidos = CrmAgenda::with(self::CARGA_EVENTO)
+        // Los eventos de un cliente o prospecto fuera de la cartera no salen (ni cuentan).
+        $vencidos = $this->cartera->limitarPorEntidad(CrmAgenda::with(self::CARGA_EVENTO), $empresaId)
             ->where('empresa_id', $empresaId)
             ->where('vendedor_id', $vendedor->id)
             ->where('completado', false)
             ->where('fecha_fin', '<', $ahora)
             ->orderBy('fecha_fin');
 
-        $hoy = CrmAgenda::with(self::CARGA_EVENTO)
+        $hoy = $this->cartera->limitarPorEntidad(CrmAgenda::with(self::CARGA_EVENTO), $empresaId)
             ->where('empresa_id', $empresaId)
             ->where('vendedor_id', $vendedor->id)
             ->whereBetween('fecha_inicio', [$ahora->startOfDay(), $ahora->endOfDay()])
@@ -187,11 +190,11 @@ class MiDiaService
      */
     private function agenda(int $empresaId, int $vendedorId, CarbonImmutable $ahora): array
     {
-        $pendientes = fn () => CrmAgenda::with([
+        $pendientes = fn () => $this->cartera->limitarPorEntidad(CrmAgenda::with([
             'etiqueta:id,nombre',
             'contacto:id,nombre,cargo',
             'entidad' => fn (MorphTo $morph) => $morph->morphWith([CrmOportunidad::class => self::CARGA_OPORTUNIDAD]),
-        ])
+        ]), $empresaId)
             ->where('empresa_id', $empresaId)
             ->where('vendedor_id', $vendedorId)
             ->where('completado', false)

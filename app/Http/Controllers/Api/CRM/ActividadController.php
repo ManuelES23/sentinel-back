@@ -11,6 +11,7 @@ use App\Models\CRM\CrmProspecto;
 use App\Services\CRM\ActividadesDeFicha;
 use App\Services\CRM\ContactoActividadService;
 use App\Services\CRM\SeguimientoService;
+use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
@@ -34,6 +35,10 @@ use Illuminate\Validation\Rule;
  * (VisibilidadOportunidades): el listado y el historial ocultan las de
  * oportunidades que el usuario no puede ver, y show/update/destroy y store
  * responden 404 como si no existieran.
+ *
+ * Con la cartera repartida (VisibilidadCartera) lo mismo vale para las de
+ * clientes y prospectos fuera de ella y para las de sus contactos; el historial
+ * y el alta sobre uno de ellos responden 404.
  */
 class ActividadController extends CrmBaseController
 {
@@ -62,6 +67,7 @@ class ActividadController extends CrmBaseController
         private readonly SeguimientoService $seguimientos,
         private readonly ActividadesDeFicha $fichas,
         private readonly ContactoActividadService $contactos,
+        private readonly VisibilidadCartera $cartera,
     ) {}
 
     /**
@@ -107,6 +113,8 @@ class ActividadController extends CrmBaseController
 
         $empresaId = $this->getEmpresaId($request);
 
+        $this->cartera->exigirEntidad((int) $empresaId, $entidad_type, $entidad_id);
+
         $deFicha = in_array($entidad_type, ['cliente', 'prospecto'], true);
 
         $query = $this->construirQuery($empresaId, $deFicha ? [] : [
@@ -136,6 +144,7 @@ class ActividadController extends CrmBaseController
             ->with(self::RELACIONES)
             ->where('empresa_id', $empresaId)
             ->when($empresaId, fn ($q) => $this->limitarAOportunidadesVisibles($q, (int) $empresaId))
+            ->when($empresaId, fn ($q) => $this->cartera->limitarPorEntidad($q, (int) $empresaId))
             ->when($filtros['entidad_tipo'] ?? null, function ($q, $tipo) {
                 $q->where('entidad_type', self::TIPOS[$tipo]);
             })
@@ -217,6 +226,8 @@ class ActividadController extends CrmBaseController
             ],
         ] + $this->contactos->reglas(), $this->seguimientos->mensajesEtiqueta('etiqueta_id'));
 
+        // Antes que la regla de captura: un cliente o prospecto ajeno es 404.
+        $this->cartera->exigirEntidad((int) $empresaId, $validated['entidad_tipo'], $validated['entidad_id']);
         // Una actividad nueva no se liga directo a un cliente o prospecto: se elige o se abre una oportunidad.
         $this->seguimientos->exigirCapturaConOportunidad($validated['entidad_tipo']);
 
@@ -323,7 +334,7 @@ class ActividadController extends CrmBaseController
     protected function verificarEmpresa(Request $request, CrmActividad $actividad): void
     {
         $empresaId = $this->getEmpresaId($request);
-        if ((int) $actividad->empresa_id !== (int) $empresaId) {
+        if ((int) $actividad->empresa_id !== (int) $empresaId || ! $this->cartera->registroVisible($actividad)) {
             abort(404, IdiomaCrm::t('Actividad no encontrada'));
         }
 

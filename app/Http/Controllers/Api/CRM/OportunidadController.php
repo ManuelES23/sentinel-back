@@ -17,6 +17,7 @@ use App\Services\CRM\CompraAntesService;
 use App\Services\CRM\DashboardResumenService;
 use App\Services\CRM\EmbudoService;
 use App\Services\CRM\OportunidadProductosService;
+use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
 use App\Support\CRM\RangoDashboard;
@@ -26,6 +27,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -43,6 +45,7 @@ class OportunidadController extends CrmBaseController
         private readonly VisibilidadOportunidades $visibilidad,
         private readonly OportunidadProductosService $productos,
         private readonly AperturaOportunidadService $apertura,
+        private readonly VisibilidadCartera $cartera,
     ) {}
 
     /** GET /crm/oportunidades */
@@ -142,6 +145,12 @@ class OportunidadController extends CrmBaseController
         $this->verificarEmpresa($oportunidad);
         $this->visibilidad->exigirVisible((int) $oportunidad->empresa_id, $oportunidad);
 
+        // Es historial de compras del cliente: fuera de la cartera no se enseña.
+        $cliente = $oportunidad->cliente;
+        if ($cliente && ! $this->cartera->esVisible($cliente)) {
+            return $this->jsonSuccess([]);
+        }
+
         return $this->jsonSuccess($servicio->para($oportunidad)->values());
     }
 
@@ -173,6 +182,8 @@ class OportunidadController extends CrmBaseController
             abort_unless($propio !== null, 403, IdiomaCrm::t(VisibilidadOportunidades::MENSAJE_SIN_VENDEDOR));
             abort_unless((int) $validated['vendedor_id'] === $propio, 403, IdiomaCrm::t('No puedes asignar la oportunidad a otro vendedor.'));
         }
+
+        $this->exigirEntidadEnCartera($empresaId, $validated);
 
         $error = $this->validarProspectoOCliente($validated);
         if ($error) {
@@ -318,6 +329,13 @@ class OportunidadController extends CrmBaseController
             IdiomaCrm::t('No puedes asignar la oportunidad a otro vendedor.'),
         );
 
+        // Solo lo que cambia: el cliente o prospecto que ya tiene no se revisa.
+        $this->exigirEntidadEnCartera($empresaId, array_filter(
+            Arr::only($validated, ['cliente_id', 'prospecto_id']),
+            fn ($id, $campo) => (int) $id !== (int) $oportunidad->{$campo},
+            ARRAY_FILTER_USE_BOTH,
+        ));
+
         if (array_key_exists('prospecto_id', $validated) || array_key_exists('cliente_id', $validated)) {
             $mezclado = [
                 'prospecto_id' => $validated['prospecto_id'] ?? $oportunidad->prospecto_id,
@@ -457,6 +475,16 @@ class OportunidadController extends CrmBaseController
             ->where('activo', false)
             ->orderBy('id')
             ->value('nombre');
+    }
+
+    /** No se abre ni se mueve una oportunidad a un cliente o prospecto fuera de la cartera (404). */
+    private function exigirEntidadEnCartera(int $empresaId, array $datos): void
+    {
+        foreach (['cliente' => 'cliente_id', 'prospecto' => 'prospecto_id'] as $tipo => $campo) {
+            if (! empty($datos[$campo])) {
+                $this->cartera->exigirEntidad($empresaId, $tipo, $datos[$campo]);
+            }
+        }
     }
 
     /** Exactamente uno de prospecto_id/cliente_id debe estar presente. */

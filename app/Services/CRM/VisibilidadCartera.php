@@ -4,10 +4,12 @@ namespace App\Services\CRM;
 
 use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmConfiguracionComercial;
+use App\Models\CRM\CrmContacto;
 use App\Models\CRM\CrmProspecto;
 use App\Support\CRM\AlcanceCartera;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 
@@ -20,12 +22,17 @@ use Illuminate\Support\Facades\Auth;
  * - Quien tiene `{clientes|prospectos}.asignar_vendedor` ve todo ese submódulo.
  * - Los demás, solo lo de su CrmVendedor ACTIVO; sin ficha, nada.
  * - Lo que queda fuera responde 404, como si no existiera.
+ * - Lo que cuelga de un cliente o prospecto (contactos, actividades, agenda,
+ *   llamadas de Dialpad) sigue a su dueño: limitarPorEntidad/registroVisible.
+ *   Las oportunidades NO: las gobierna VisibilidadOportunidades.
  *
  * `$tipo` es 'cliente' o 'prospecto'.
  */
 class VisibilidadCartera
 {
     use VerificaPermisoSubmodulo;
+
+    private const CLASES = ['cliente' => CrmCliente::class, 'prospecto' => CrmProspecto::class];
 
     public function __construct(private readonly VendedorActualService $vendedores) {}
 
@@ -71,6 +78,76 @@ class VisibilidadCartera
         return $tipo === null || $this->alcance((int) $entidad->empresa_id, $tipo)->incluye($entidad);
     }
 
+    /**
+     * Para las rutas que reciben `tipo` + `id`: 404 si es un cliente o
+     * prospecto que el usuario no puede ver, exista o no. Con otro tipo, con el
+     * interruptor apagado o para quien asigna no hace nada.
+     */
+    public function exigirEntidad(int $empresaId, ?string $tipo, mixed $id): void
+    {
+        $clase = self::CLASES[$tipo] ?? null;
+        if ($clase === null || $this->veTodos($empresaId, $tipo)) {
+            return;
+        }
+
+        $visible = $this->alcance($empresaId, $tipo)
+            ->aplicar($clase::withTrashed()->where('empresa_id', $empresaId)->whereKey((int) $id))
+            ->exists();
+
+        abort_unless($visible, 404, $this->mensajeNoEncontrado($clase));
+    }
+
+    /**
+     * Limita una consulta de registros con dueño polimórfico (`entidad_type` +
+     * `entidad_id`: contactos, actividades, agenda): quita los de clientes y
+     * prospectos fuera de la cartera y los ligados a un contacto de ellos
+     * (llamadas de Dialpad). Los de otros dueños y los que no tienen, igual.
+     */
+    public function limitarPorEntidad(Builder $query, int $empresaId): Builder
+    {
+        $restringidos = $this->alcancesRestringidos($empresaId);
+
+        return $restringidos === [] ? $query : $this->quitarFueraDeCartera($query, $empresaId, $restringidos);
+    }
+
+    /** @param  array<class-string, AlcanceCartera>  $restringidos */
+    private function quitarFueraDeCartera(Builder $query, int $empresaId, array $restringidos): Builder
+    {
+        $tipo = $query->getModel()->qualifyColumn('entidad_type');
+        $id = $query->getModel()->qualifyColumn('entidad_id');
+        $quitarFuera = fn (string $clase, Builder $visibles) => $query->where(fn ($w) => $w
+            ->whereNull($tipo)
+            ->orWhere($tipo, '!=', $clase)
+            ->orWhereIn($id, $visibles));
+
+        foreach ($restringidos as $clase => $alcance) {
+            $quitarFuera($clase, $alcance->aplicar($clase::withTrashed()->where('empresa_id', $empresaId)->select('id')));
+        }
+
+        if (! $query->getModel() instanceof CrmContacto) {
+            $quitarFuera(CrmContacto::class, $this->quitarFueraDeCartera(
+                CrmContacto::query()->where('empresa_id', $empresaId)->select('id'),
+                $empresaId,
+                $restringidos,
+            ));
+        }
+
+        return $query;
+    }
+
+    /** Si ESTE contacto, actividad o evento entra en la cartera (misma regla que limitarPorEntidad). */
+    public function registroVisible(Model $registro): bool
+    {
+        if (! in_array($registro->entidad_type, [CrmCliente::class, CrmProspecto::class, CrmContacto::class], true)) {
+            return true;
+        }
+
+        return $this->limitarPorEntidad(
+            $registro->newQuery()->whereKey($registro->getKey()),
+            (int) $registro->empresa_id,
+        )->exists();
+    }
+
     /** 404 si el cliente o prospecto no está en la cartera del usuario. */
     public function exigirVisible(Model $entidad): void
     {
@@ -78,8 +155,32 @@ class VisibilidadCartera
             return;
         }
 
-        abort(404, $entidad instanceof CrmCliente
+        abort(404, $this->mensajeNoEncontrado($entidad::class));
+    }
+
+    /** @return array<class-string, AlcanceCartera> Solo los tipos que el usuario no ve completos. */
+    private function alcancesRestringidos(int $empresaId): array
+    {
+        // Apagado (lo normal) cuesta una sola consulta.
+        if (! $this->activa($empresaId)) {
+            return [];
+        }
+
+        $restringidos = [];
+        foreach (self::CLASES as $tipo => $clase) {
+            $alcance = $this->alcance($empresaId, $tipo);
+            if (! $alcance->todos) {
+                $restringidos[$clase] = $alcance;
+            }
+        }
+
+        return $restringidos;
+    }
+
+    private function mensajeNoEncontrado(string $clase): string
+    {
+        return $clase === CrmCliente::class
             ? IdiomaCrm::t('Cliente no encontrado')
-            : IdiomaCrm::t('Prospecto no encontrado'));
+            : IdiomaCrm::t('Prospecto no encontrado');
     }
 }

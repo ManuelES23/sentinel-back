@@ -19,7 +19,9 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * CRM · WhatsApp Fase 0 (spec 2026-10-12 §5.2 y §5.3): a quién se le puede
  * escribir desde una entidad y qué mensaje sale de una plantilla. No decide
- * permisos, tenant ni visibilidad: eso lo hace WhatsAppController antes.
+ * permisos, tenant ni visibilidad de la entidad: eso lo hace WhatsAppController
+ * antes. Sí aplica la cartera a QUIÉN se ofrece: una oportunidad propia (o un
+ * prospecto convertido) puede apuntar a un cliente que hoy es de otro vendedor.
  */
 class WhatsAppMensajeService
 {
@@ -32,6 +34,7 @@ class WhatsAppMensajeService
     public function __construct(
         private readonly SeguimientoService $seguimientos,
         private readonly ContactoActividadService $contactosActividad,
+        private readonly VisibilidadCartera $cartera,
     ) {}
 
     public function buscarEntidad(int $empresaId, string $tipo, int $id): ?Model
@@ -77,7 +80,7 @@ class WhatsAppMensajeService
     public function destinatarios(Model $entidad): array
     {
         $titular = $this->titular($entidad);
-        if (! $titular) {
+        if (! $titular || ! $this->cartera->esVisible($titular)) {
             return [];
         }
 
@@ -96,7 +99,7 @@ class WhatsAppMensajeService
         // Los contactos viven en la «empresa de la actividad» (un prospecto ya
         // convertido los tiene en su cliente): la misma que valida
         // ContactoActividadService::resolver, para que lo que se ofrece sea lo que se acepta.
-        $empresa = $this->contactosActividad->empresaDe($titular);
+        $empresa = $this->contactosActividad->empresaVisibleDe($titular);
         if (! $empresa) {
             return $lista;
         }

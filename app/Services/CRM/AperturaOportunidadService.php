@@ -27,7 +27,10 @@ class AperturaOportunidadService
 
     public const MENSAJE_AJENA_PROSPECTO = 'Este prospecto es de {vendedor}; pide que te lo reasignen.';
 
-    public function __construct(private readonly VisibilidadOportunidades $visibilidad) {}
+    public function __construct(
+        private readonly VisibilidadOportunidades $visibilidad,
+        private readonly VisibilidadCartera $cartera,
+    ) {}
 
     /**
      * @param  array{tipo_producto?: ?string, monto_esperado?: int|float|string|null}  $datos
@@ -38,6 +41,8 @@ class AperturaOportunidadService
     public function abrir(int $empresaId, Model $entidad, array $datos, ?int $vendedorSolicitado): CrmOportunidad
     {
         abort_unless((int) $entidad->empresa_id === $empresaId, 404, IdiomaCrm::t('Registro no encontrado.'));
+        // Con la cartera repartida, lo no visible (ajeno o pendiente) se rechaza siempre.
+        $this->cartera->exigirVisible($entidad);
 
         if ($entidad instanceof CrmProspecto) {
             $this->exigirNoConvertido($empresaId, $entidad);
@@ -97,7 +102,8 @@ class AperturaOportunidadService
             throw ValidationException::withMessages([
                 'prospecto_id' => IdiomaCrm::t(
                     'Este prospecto ya es cliente (:nombre); registra la actividad con el cliente.',
-                    ['nombre' => $cliente->nombre],
+                    // El cliente puede haber pasado a otro vendedor: ahí no se dice su nombre.
+                    ['nombre' => $this->cartera->esVisible($cliente) ? $cliente->nombre : $prospecto->nombre],
                 ),
             ]);
         }
