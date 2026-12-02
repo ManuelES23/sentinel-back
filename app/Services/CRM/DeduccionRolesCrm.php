@@ -332,13 +332,13 @@ class DeduccionRolesCrm
             self::claves(CrmPerfilPermisosService::definicionRoles($roles, $empresaId)),
             fn (string $clave) => isset($existentes[$clave]),
         ));
-        $empresaId = (int) $app->enterprise_id;
 
+        // Solo la base cambia según la empresa.
         return [
-            'base' => $dejarExistentes(['vende'], $empresaId),
+            'base' => $dejarExistentes(['vende'], (int) $app->enterprise_id),
             'base_minima' => $dejarExistentes(['vende']),
-            'gerencia' => $dejarExistentes(['gerencia'], $empresaId),
-            'catalogos' => $dejarExistentes(['catalogos'], $empresaId),
+            'gerencia' => $dejarExistentes(['gerencia']),
+            'catalogos' => $dejarExistentes(['catalogos']),
         ];
     }
 

@@ -14,10 +14,22 @@ use Illuminate\Support\Facades\Schema;
  * El permiso solo cuenta con acceso a la aplicación, al módulo y al submódulo:
  * se crean los que falten. Uno que ya existe apagado no se vuelve a encender.
  *
+ * ORDEN: tres migraciones anteriores toman `oportunidades.cerrar` como señal
+ * de gerencia (PREVIAS). Si corrieran después de esta (despliegue por --path),
+ * darían a cada vendedor ver las oportunidades y la agenda de todos y el
+ * permiso de cobro. Con SBP presente, si falta alguna de ellas o la columna
+ * del interruptor (2026_12_02_100000), lanza y no escribe nada.
+ *
  * Idempotente y desplegable por --path. Sin SBP o sin su CRM no hace nada.
  */
 return new class extends Migration
 {
+    private const PREVIAS = [
+        '2026_10_09_100000_add_crm_oportunidades_equipo_permission',
+        '2026_10_11_100000_add_crm_agenda_equipo_permission',
+        '2026_10_30_100400_add_crm_etiquetas_y_cobro_permisos',
+    ];
+
     public function up(): void
     {
         if (! $this->hayEstructura()) {
@@ -28,6 +40,8 @@ return new class extends Migration
         if ($sbpId === null) {
             return;
         }
+
+        $this->exigirMigracionesPrevias();
 
         $submodulo = DB::table('submodules')
             ->join('modules', 'modules.id', '=', 'submodules.module_id')
@@ -81,6 +95,27 @@ return new class extends Migration
      */
     public function down(): void
     {
+    }
+
+    /** @throws RuntimeException antes de escribir nada si falta algo (ver ORDEN arriba). */
+    private function exigirMigracionesPrevias(): void
+    {
+        $corridas = DB::table(config('database.migrations.table', 'migrations'))
+            ->whereIn('migration', self::PREVIAS)
+            ->pluck('migration')
+            ->all();
+        $faltan = array_values(array_diff(self::PREVIAS, $corridas));
+
+        if (! Schema::hasColumn('crm_configuraciones_comerciales', 'clientes_por_vendedor')) {
+            $faltan[] = '2026_12_02_100000_add_clientes_por_vendedor_crm';
+        }
+
+        if ($faltan !== []) {
+            throw new RuntimeException(
+                'No se concedió «cerrar» a los vendedores de Splendid by Porvenir y no se cambió nada. '
+                .'Corre primero estas migraciones y después vuelve a correr esta: '.implode(', ', $faltan).'.'
+            );
+        }
     }
 
     private function tipoCerrar(int $submoduloId): int

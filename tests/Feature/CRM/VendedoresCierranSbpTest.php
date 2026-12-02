@@ -18,8 +18,12 @@ use App\Services\CRM\CrmPerfilPermisosService;
 use App\Services\CRM\DeduccionRolesCrm;
 use App\Support\PermisoSubmodulo;
 use Database\Seeders\CrmPermisosSeeder;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
+use RuntimeException;
 use Tests\Concerns\CreatesCrmFixtures;
 use Tests\TestCase;
 
@@ -264,6 +268,94 @@ class VendedoresCierranSbpTest extends TestCase
         $submodulo = $this->submoduloOportunidades($this->sbp);
         $this->assertFalse((bool) UserSubmoduleAccess::where('user_id', $usuario->id)
             ->where('submodule_id', $submodulo->id)->value('is_active'));
+    }
+
+    // ── Orden de las migraciones ──────────────────────────────────────────
+
+    /** Migraciones que toman `oportunidades.cerrar` como señal de gerencia. */
+    private const PREVIAS = [
+        '2026_10_09_100000_add_crm_oportunidades_equipo_permission',
+        '2026_10_11_100000_add_crm_agenda_equipo_permission',
+        '2026_10_30_100400_add_crm_etiquetas_y_cobro_permisos',
+    ];
+
+    private function vendedorSinAccesos(): User
+    {
+        $usuario = $this->usuario($this->sbp);
+        $this->ficha($this->sbp, $usuario);
+
+        return $usuario;
+    }
+
+    /** Corre la migración esperando que se niegue sin escribir nada; devuelve su mensaje. */
+    private function migracionRechazada(User $vendedor): string
+    {
+        try {
+            $this->migrar();
+        } catch (RuntimeException $e) {
+            $this->assertSame(0, UserSubmodulePermission::where('user_id', $vendedor->id)->count());
+            $this->assertSame(0, UserApplicationAccess::where('user_id', $vendedor->id)->count());
+            $this->assertSame(0, UserModuleAccess::where('user_id', $vendedor->id)->count());
+            $this->assertSame(0, UserSubmoduleAccess::where('user_id', $vendedor->id)->count());
+
+            return $e->getMessage();
+        }
+
+        $this->fail('La migración debió negarse a conceder.');
+    }
+
+    public function test_migracion_exige_cada_migracion_anterior(): void
+    {
+        $vendedor = $this->vendedorSinAccesos();
+
+        foreach (self::PREVIAS as $previa) {
+            $fila = (array) DB::table('migrations')->where('migration', $previa)->first();
+            $this->assertNotEmpty($fila, "Falta {$previa} en la tabla migrations de pruebas.");
+            DB::table('migrations')->where('migration', $previa)->delete();
+
+            $mensaje = $this->migracionRechazada($vendedor);
+
+            $this->assertStringContainsString($previa, $mensaje);
+            foreach (array_diff(self::PREVIAS, [$previa]) as $presente) {
+                $this->assertStringNotContainsString($presente, $mensaje);
+            }
+            DB::table('migrations')->insert($fila);
+        }
+
+        $this->migrar();
+        $this->assertTrue($this->puedeCerrar($vendedor, $this->sbp));
+    }
+
+    public function test_migracion_lista_todas_las_que_faltan(): void
+    {
+        $vendedor = $this->vendedorSinAccesos();
+        DB::table('migrations')->whereIn('migration', self::PREVIAS)->delete();
+
+        $mensaje = $this->migracionRechazada($vendedor);
+
+        foreach (self::PREVIAS as $previa) {
+            $this->assertStringContainsString($previa, $mensaje);
+        }
+    }
+
+    public function test_migracion_exige_la_columna_del_interruptor(): void
+    {
+        $vendedor = $this->vendedorSinAccesos();
+        Schema::table('crm_configuraciones_comerciales', fn (Blueprint $table) => $table->dropColumn('clientes_por_vendedor'));
+
+        $mensaje = $this->migracionRechazada($vendedor);
+
+        $this->assertStringContainsString('2026_12_02_100000_add_clientes_por_vendedor_crm', $mensaje);
+    }
+
+    public function test_migracion_sin_sbp_no_exige_nada(): void
+    {
+        $this->sbp->update(['slug' => 'otra-sin-sbp']);
+        DB::table('migrations')->whereIn('migration', self::PREVIAS)->delete();
+
+        $this->migrar();
+
+        $this->assertSame(0, UserSubmodulePermission::count());
     }
 
     // ── Punta a punta ─────────────────────────────────────────────────────

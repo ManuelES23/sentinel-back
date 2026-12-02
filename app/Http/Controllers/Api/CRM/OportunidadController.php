@@ -545,7 +545,8 @@ class OportunidadController extends CrmBaseController
         $nuevaEtapa = $validated['etapa'];
 
         // Mover entre etapas y perder es editar (el vendedor puede perder un
-        // trato); ganarlo a mano es decisión de gerencia y exige `cerrar`.
+        // trato); ganarlo a mano exige `cerrar`: lo tiene gerencia y, con la
+        // cartera por vendedor encendida, también quien vende.
         if ($nuevaEtapa === 'cerrado_ganado') {
             $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'oportunidades', 'oportunidades', 'cerrar', 'No tienes permiso para cerrar oportunidades.');
         } else {
