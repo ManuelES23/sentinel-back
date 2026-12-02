@@ -6,6 +6,7 @@ use App\Events\CRM\ClienteUpdated;
 use App\Events\CRM\VendedorAsignado;
 use App\Models\CRM\CrmActividad;
 use App\Models\CRM\CrmCliente;
+use App\Models\CRM\CrmProspecto;
 use App\Models\CRM\CrmVendedor;
 use App\Services\CRM\ActividadesDeFicha;
 use App\Services\CRM\VisibilidadCartera;
@@ -13,6 +14,7 @@ use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -162,7 +164,7 @@ class ClienteController extends CrmBaseController
         $this->exigirPermisoSubmodulo($empresaId, 'clientes', 'clientes', 'crear', 'No tienes permiso para crear clientes.');
 
         $validated = $request->validate([
-            'prospecto_id' => 'nullable|exists:crm_prospectos,id',
+            'prospecto_id' => $this->reglasProspectoOrigen((int) $empresaId, null),
             'nombre'       => 'required|string|max:255',
             'rfc'          => 'nullable|string|max:20',
             'email' => [
@@ -204,7 +206,10 @@ class ClienteController extends CrmBaseController
         $empresaId = $this->getEmpresaId($request);
 
         $validated = $request->validate([
-            'prospecto_id' => 'sometimes|nullable|exists:crm_prospectos,id',
+            'prospecto_id' => ['sometimes', ...$this->reglasProspectoOrigen(
+                (int) $empresaId,
+                $cliente->prospecto_id === null ? null : (int) $cliente->prospecto_id,
+            )],
             'nombre'       => 'sometimes|required|string|max:255',
             'rfc'          => 'sometimes|nullable|string|max:20',
             'email' => [
@@ -385,6 +390,32 @@ class ClienteController extends CrmBaseController
         ], $asignados === 1
             ? IdiomaCrm::t('Vendedor asignado a 1 cliente')
             : IdiomaCrm::t('Vendedor asignado a :total clientes', ['total' => $asignados]));
+    }
+
+    /**
+     * Reglas de `prospecto_id` (prospecto de origen): siempre de la empresa; con
+     * la cartera repartida, un valor que cambia debe además ser visible. El
+     * rechazo es el mismo que para un id inexistente: la respuesta trae el
+     * nombre del prospecto y no debe servir para recorrer ids.
+     */
+    private function reglasProspectoOrigen(int $empresaId, ?int $actual): array
+    {
+        return [
+            'bail',
+            'nullable',
+            'integer',
+            $this->existeEnEmpresa('crm_prospectos', $empresaId),
+            function (string $atributo, mixed $valor, Closure $fail) use ($empresaId, $actual) {
+                if ((int) $valor === $actual || $this->cartera->veTodos($empresaId, 'prospecto')) {
+                    return;
+                }
+
+                $prospecto = CrmProspecto::find((int) $valor);
+                if (! $prospecto || ! $this->cartera->esVisible($prospecto)) {
+                    $fail('validation.exists')->translate();
+                }
+            },
+        ];
     }
 
     /**

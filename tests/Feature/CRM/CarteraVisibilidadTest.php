@@ -235,6 +235,108 @@ class CarteraVisibilidadTest extends TestCase
             ->assertJsonCount(0, 'data');
     }
 
+    // ── Prospecto de origen del cliente (`prospecto_id`) ──────────────────
+
+    /** Alta de un cliente y edición de C1 con ese `prospecto_id`. */
+    private function enviosDeProspectoOrigen(mixed $prospectoId): array
+    {
+        return [
+            $this->api('POST', 'clientes', ['nombre' => 'Nuevo con origen', 'prospecto_id' => $prospectoId]),
+            $this->api('PUT', "clientes/{$this->c1->id}", ['prospecto_id' => $prospectoId]),
+        ];
+    }
+
+    private function assertProspectoOrigenRechazado(int $prospectoId): void
+    {
+        $clientes = CrmCliente::count();
+        $antes = $this->c1->fresh()->prospecto_id;
+        // Lo mismo que responde un id que no existe: no revela si el prospecto está.
+        $inexistente = $this->enviosDeProspectoOrigen(999999);
+
+        foreach ($this->enviosDeProspectoOrigen($prospectoId) as $i => $respuesta) {
+            $respuesta->assertStatus(422)->assertJsonValidationErrors(['prospecto_id']);
+            $this->assertSame($inexistente[$i]->json(), $respuesta->json());
+        }
+
+        $this->assertSame($clientes, CrmCliente::count());
+        $this->assertSame($antes, $this->c1->fresh()->prospecto_id);
+    }
+
+    public function test_prospecto_origen_propio_se_acepta(): void
+    {
+        foreach ($this->enviosDeProspectoOrigen($this->p1->id) as $respuesta) {
+            $respuesta->assertSuccessful()->assertJsonPath('data.prospecto.nombre', 'Prospecto Propio');
+        }
+
+        $this->api('PUT', "clientes/{$this->c1->id}", ['prospecto_id' => null])
+            ->assertOk()->assertJsonPath('data.prospecto_id', null);
+    }
+
+    public function test_prospecto_origen_ajeno_o_pendiente_se_rechaza(): void
+    {
+        $this->assertProspectoOrigenRechazado($this->p2->id);
+        $this->assertProspectoOrigenRechazado($this->p3->id);
+    }
+
+    public function test_prospecto_origen_manda_la_cartera_de_prospectos(): void
+    {
+        // Ver todos los clientes no abre los prospectos.
+        $this->otorgarPermisosCrm('clientes', 'clientes', ['asignar_vendedor']);
+        $this->assertProspectoOrigenRechazado($this->p2->id);
+
+        $this->propio->update(['activo' => false]);
+        $this->assertProspectoOrigenRechazado($this->p1->id);
+        $this->assertProspectoOrigenRechazado($this->p3->id);
+    }
+
+    public function test_prospecto_origen_de_otra_empresa_se_rechaza(): void
+    {
+        $externo = CrmProspecto::create([
+            'empresa_id' => $this->crearOtraEmpresa()->id, 'nombre' => 'Prospecto Externo', 'estatus' => 'nuevo',
+        ]);
+
+        foreach ([false, true] as $encendido) {
+            $this->interruptor($encendido);
+            $this->assertProspectoOrigenRechazado($externo->id);
+        }
+
+        $this->otorgarPermisosCrm('prospectos', 'prospectos', ['asignar_vendedor']);
+        $this->assertProspectoOrigenRechazado($externo->id);
+    }
+
+    public function test_prospecto_origen_que_no_cambia_se_acepta(): void
+    {
+        // El prospecto de origen hoy es de otro vendedor: editar el cliente sigue funcionando.
+        $this->c1->update(['prospecto_id' => $this->p2->id]);
+
+        $this->api('PUT', "clientes/{$this->c1->id}", ['prospecto_id' => $this->p2->id, 'notas' => 'x'])
+            ->assertOk()->assertJsonPath('data.prospecto_id', $this->p2->id);
+        $this->api('PUT', "clientes/{$this->c1->id}", ['prospecto_id' => (string) $this->p2->id])->assertOk();
+    }
+
+    public function test_prospecto_origen_apagado_o_gerencia_como_hoy(): void
+    {
+        $this->interruptor(false);
+        foreach ($this->enviosDeProspectoOrigen($this->p2->id) as $respuesta) {
+            $respuesta->assertSuccessful();
+        }
+
+        $this->interruptor(true);
+        $this->otorgarPermisosCrm('prospectos', 'prospectos', ['asignar_vendedor']);
+        foreach ($this->enviosDeProspectoOrigen($this->p3->id) as $respuesta) {
+            $respuesta->assertSuccessful();
+        }
+    }
+
+    public function test_prospecto_origen_que_no_es_un_id_da_422(): void
+    {
+        foreach ([[$this->p1->id, $this->p2->id], "{$this->p1->id}x"] as $valor) {
+            foreach ($this->enviosDeProspectoOrigen($valor) as $respuesta) {
+                $respuesta->assertStatus(422)->assertJsonValidationErrors(['prospecto_id']);
+            }
+        }
+    }
+
     // ── Interfaz del servicio que usan las demás tareas ───────────────────
 
     public function test_interfaz_del_servicio(): void
