@@ -383,4 +383,28 @@ class CarteraVisibilidadTest extends TestCase
         $this->assertFalse((new AlcanceCartera($otra->id, true, null))->incluye($this->c1));
         $this->assertTrue((new AlcanceCartera($this->enterprise->id, true, null))->incluye($this->c1));
     }
+
+    public function test_un_modelo_a_medio_cargar_no_se_cuela(): void
+    {
+        $cartera = app(VisibilidadCartera::class);
+        $casos = [
+            [CrmCliente::class, $this->c1, $this->c2, $this->c3],
+            [CrmProspecto::class, $this->p1, $this->p2, $this->p3],
+        ];
+
+        foreach ($casos as [$clase, $propio, $ajeno, $pendiente]) {
+            foreach (['id,nombre', 'id,nombre,empresa_id', 'id,nombre,vendedor_id'] as $columnas) {
+                $cargar = fn ($modelo) => $clase::select(explode(',', $columnas))->findOrFail($modelo->id);
+
+                $this->assertTrue($cartera->esVisible($cargar($propio)), "{$clase} propio con {$columnas}");
+                $this->assertFalse($cartera->esVisible($cargar($ajeno)), "{$clase} ajeno con {$columnas}");
+                $this->assertFalse($cartera->esVisible($cargar($pendiente)), "{$clase} pendiente con {$columnas}");
+            }
+        }
+
+        // Borrado lógico: se sigue resolviendo por su dueño.
+        $parcial = CrmCliente::select('id', 'nombre')->findOrFail($this->c1->id);
+        $this->c1->delete();
+        $this->assertTrue($cartera->esVisible($parcial));
+    }
 }

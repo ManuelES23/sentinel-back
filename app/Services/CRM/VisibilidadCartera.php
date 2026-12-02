@@ -122,7 +122,30 @@ class VisibilidadCartera
             default => null,
         };
 
-        return $tipo === null || $this->alcance((int) $entidad->empresa_id, $tipo)->incluye($entidad);
+        if ($tipo === null) {
+            return true;
+        }
+
+        $entidad = $this->conSusDuenos($entidad);
+
+        return $entidad !== null && $this->alcance((int) $entidad->empresa_id, $tipo)->incluye($entidad);
+    }
+
+    /**
+     * Sin `empresa_id` o `vendedor_id` cargados (p. ej. `:id,nombre`) no se
+     * puede decidir, y suponerlos dejaría pasar lo ajeno: se releen. Null si
+     * el registro no se encuentra.
+     */
+    private function conSusDuenos(Model $entidad): ?Model
+    {
+        $cargados = $entidad->getAttributes();
+        if (array_key_exists('empresa_id', $cargados) && array_key_exists('vendedor_id', $cargados)) {
+            return $entidad;
+        }
+
+        return $entidad->newQueryWithoutScopes()
+            ->select(['id', 'empresa_id', 'vendedor_id'])
+            ->find($entidad->getKey());
     }
 
     /**
