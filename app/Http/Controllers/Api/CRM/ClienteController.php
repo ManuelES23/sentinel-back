@@ -9,12 +9,14 @@ use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmProspecto;
 use App\Models\CRM\CrmVendedor;
 use App\Services\CRM\ActividadesDeFicha;
+use App\Services\CRM\TraspasoCartera;
 use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
 use Closure;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +43,7 @@ class ClienteController extends CrmBaseController
         private readonly VisibilidadOportunidades $visibilidad,
         private readonly ActividadesDeFicha $fichas,
         private readonly VisibilidadCartera $cartera,
+        private readonly TraspasoCartera $traspaso,
     ) {}
 
     /**
@@ -235,10 +238,21 @@ class ClienteController extends CrmBaseController
 
         $this->cartera->exigirMismoVendedor($cliente, $validated);
 
-        $cliente->update($validated);
+        $movidas = new Collection;
+        $eventos = new Collection;
+        DB::transaction(function () use ($request, $cliente, $validated, $eventos, &$movidas) {
+            $cliente->update($validated);
+            // Solo si de verdad cambia a otro vendedor; quitarlo no mueve nada.
+            if ($cliente->wasChanged('vendedor_id') && $cliente->vendedor_id !== null
+                && $this->cartera->activa((int) $cliente->empresa_id)) {
+                $nuevo = CrmVendedor::findOrFail($cliente->vendedor_id);
+                $movidas = $this->traspaso->moverAbiertas($cliente, $nuevo, (int) $request->user()->id, $eventos);
+            }
+        });
         $cliente->load(self::RELACIONES);
 
         $this->difundir(new ClienteUpdated('updated', $cliente->toArray()));
+        $this->difundirTraspaso($movidas, $eventos);
 
         return $this->jsonSuccess($cliente, IdiomaCrm::t('Cliente actualizado'));
     }
@@ -275,22 +289,31 @@ class ClienteController extends CrmBaseController
             ],
         ]);
 
-        $cliente->update(['vendedor_id' => $validated['vendedor_id']]);
-        $cliente->load(self::RELACIONES);
+        $movidas = new Collection;
+        $eventos = new Collection;
+        DB::transaction(function () use ($request, $cliente, $validated, $eventos, &$movidas) {
+            $cliente->update(['vendedor_id' => $validated['vendedor_id']]);
+            $cliente->load(self::RELACIONES);
 
-        // Registrar actividad automática
-        CrmActividad::create([
-            'empresa_id'      => $cliente->empresa_id,
-            'tipo'            => 'nota',
-            'entidad_type'    => CrmCliente::class,
-            'entidad_id'      => $cliente->id,
-            'vendedor_id'     => $cliente->vendedor_id,
-            'descripcion'     => "Vendedor asignado: {$cliente->vendedor?->nombre}",
-            'fecha_actividad' => now(),
-            'fuente'          => 'sistema',
-        ]);
+            // Registrar actividad automática
+            CrmActividad::create([
+                'empresa_id'      => $cliente->empresa_id,
+                'tipo'            => 'nota',
+                'entidad_type'    => CrmCliente::class,
+                'entidad_id'      => $cliente->id,
+                'vendedor_id'     => $cliente->vendedor_id,
+                'descripcion'     => "Vendedor asignado: {$cliente->vendedor?->nombre}",
+                'fecha_actividad' => now(),
+                'fuente'          => 'sistema',
+            ]);
+
+            if ($this->cartera->activa((int) $cliente->empresa_id)) {
+                $movidas = $this->traspaso->moverAbiertas($cliente, $cliente->vendedor, (int) $request->user()->id, $eventos);
+            }
+        });
 
         $this->difundir(new ClienteUpdated('updated', $cliente->toArray()));
+        $this->difundirTraspaso($movidas, $eventos);
 
         $this->difundir(new VendedorAsignado(
             (int) $cliente->empresa_id,
@@ -352,15 +375,19 @@ class ClienteController extends CrmBaseController
 
         $vendedor = CrmVendedor::findOrFail($validated['vendedor_id']);
 
-        $asignados = DB::transaction(function () use ($empresaId, $validated, $vendedor) {
-            $ids = CrmCliente::query()
+        $movidas = new Collection;
+        $eventos = new Collection;
+        $userId = (int) $request->user()->id;
+        $asignados = DB::transaction(function () use ($empresaId, $validated, $vendedor, $userId, $eventos, &$movidas) {
+            $clientes = CrmCliente::query()
                 ->where('empresa_id', $empresaId)
                 ->whereNull('vendedor_id')
                 ->whereIn('id', $validated['cliente_ids'])
                 ->lockForUpdate()
-                ->pluck('id');
+                ->get(['id', 'empresa_id']);
+            $ids = $clientes->modelKeys();
 
-            if ($ids->isEmpty()) {
+            if ($ids === []) {
                 return 0;
             }
 
@@ -379,7 +406,13 @@ class ClienteController extends CrmBaseController
                 ]);
             }
 
-            return $ids->count();
+            if ($this->cartera->activa($empresaId)) {
+                foreach ($clientes as $cliente) {
+                    $movidas = $movidas->concat($this->traspaso->moverAbiertas($cliente, $vendedor, $userId, $eventos));
+                }
+            }
+
+            return count($ids);
         });
 
         // Un solo aviso para todo el lote: las vistas abiertas recargan una vez
@@ -393,6 +426,7 @@ class ClienteController extends CrmBaseController
                 $request->user()?->name,
             ));
         }
+        $this->difundirTraspaso($movidas, $eventos);
 
         return $this->jsonSuccess([
             'asignados' => $asignados,

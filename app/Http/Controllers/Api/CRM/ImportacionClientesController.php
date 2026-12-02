@@ -2,16 +2,20 @@
 
 namespace App\Http\Controllers\Api\CRM;
 
+use App\Models\CRM\CrmVendedor;
 use App\Services\CRM\ImportacionClientes\LectorClientes;
 use App\Services\CRM\ImportacionClientes\PlanImportacionClientes;
+use App\Services\CRM\TraspasoCartera;
 use App\Services\CRM\VisibilidadCartera;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
 use App\Traits\CRM\VerificaPermisoSubmodulo;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -37,6 +41,7 @@ class ImportacionClientesController extends CrmBaseController
         private readonly LectorClientes $lector,
         private readonly PlanImportacionClientes $plan,
         private readonly VisibilidadCartera $cartera,
+        private readonly TraspasoCartera $traspaso,
     ) {}
 
     /** POST /crm/clientes/importar/revisar (multipart `archivo`). */
@@ -146,14 +151,52 @@ class ImportacionClientesController extends CrmBaseController
                 return $this->jsonError(IdiomaCrm::t(self::VENCIDA), 422);
             }
 
-            $aplicado = $this->plan->aplicar($plan);
+            $movidas = new Collection;
+            $eventos = new Collection;
+            $aplicado = DB::transaction(function () use ($empresaId, $plan, $eventos, &$movidas) {
+                $aplicado = $this->plan->aplicar($plan);
+                $movidas = $this->traspasarAsignados((int) $empresaId, $plan, $eventos);
+
+                return $aplicado;
+            });
         } finally {
             $candado->release();
         }
 
         Storage::disk('local')->delete($guardado['ruta']);
+        $this->difundirTraspaso($movidas, $eventos);
 
         return $this->jsonSuccess($aplicado, IdiomaCrm::t('Clientes importados'));
+    }
+
+    /**
+     * Los clientes que ya existían y a los que la importación puso vendedor se
+     * llevan su trabajo abierto, como al asignarlos a mano (solo con la
+     * cartera repartida). Devuelve las oportunidades movidas.
+     *
+     * @param  Collection  $eventos  recibe los eventos de agenda movidos
+     */
+    private function traspasarAsignados(int $empresaId, array $plan, Collection $eventos): Collection
+    {
+        $movidas = new Collection;
+        if (! $this->cartera->activa($empresaId)) {
+            return $movidas;
+        }
+
+        $asignados = collect($plan['operaciones'])
+            ->filter(fn ($op) => $op['accion'] === 'actualizar' && isset($op['datos']['vendedor_id']));
+        $vendedores = CrmVendedor::findMany($asignados->pluck('datos.vendedor_id')->unique())->keyBy('id');
+
+        foreach ($asignados as $op) {
+            $movidas = $movidas->concat($this->traspaso->moverAbiertas(
+                $op['cliente'],
+                $vendedores[$op['datos']['vendedor_id']],
+                (int) Auth::id(),
+                $eventos,
+            ));
+        }
+
+        return $movidas;
     }
 
     /**

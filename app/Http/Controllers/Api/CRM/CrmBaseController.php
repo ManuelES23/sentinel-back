@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Api\CRM;
 
 use App\Events\CRM\AgendaUpdated;
 use App\Events\CRM\ContactoUpdated;
+use App\Events\CRM\OportunidadUpdated;
 use App\Http\Controllers\Controller;
 use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmContacto;
 use App\Models\CRM\CrmEmpresaExterna;
+use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmProspecto;
 use App\Support\CRM\IdiomaCrm;
 use Illuminate\Database\Eloquent\Collection;
@@ -102,6 +104,19 @@ abstract class CrmBaseController extends Controller
         foreach ($eventos as $evento) {
             $this->difundir(new AgendaUpdated($accion, $evento->toArray()));
         }
+    }
+
+    /**
+     * Anuncia lo que TraspasoCartera movió. Llamar DESPUÉS de que la
+     * transacción de la reasignación confirme.
+     */
+    protected function difundirTraspaso(Collection $oportunidades, Collection $eventos): void
+    {
+        $oportunidades->load(CrmOportunidad::RELACIONES_API)->each->conMontoOrigen();
+        foreach ($oportunidades as $oportunidad) {
+            $this->difundir(new OportunidadUpdated('updated', $oportunidad->toArray()));
+        }
+        $this->difundirEventos('updated', $eventos);
     }
 
     /**
