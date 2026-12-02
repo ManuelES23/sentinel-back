@@ -6,6 +6,7 @@ use App\Models\CRM\CrmActividad;
 use App\Models\CRM\CrmAgenda;
 use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmOportunidad;
+use App\Models\CRM\CrmOutlookEventoMapeado;
 use App\Models\CRM\CrmProspecto;
 use App\Models\CRM\CrmVendedor;
 use Illuminate\Database\Eloquent\Collection;
@@ -17,6 +18,10 @@ use Illuminate\Database\Eloquent\Model;
  * de agenda futuros y pendientes, tanto los de esas oportunidades como los
  * ligados directo al cliente o prospecto (el anterior ya no lo ve). Lo
  * cerrado, pasado o completado se queda con quien lo trabajó.
+ *
+ * La copia en Outlook de cada evento movido se desliga (`crm_agenda_id` nulo,
+ * como si se hubiera borrado): `agenda:sincronizar-outlook` la borra del
+ * calendario del anterior y crea otra en el del nuevo.
  *
  * Quien llama decide si aplica (VisibilidadCartera::activa), abre la
  * transacción y difunde después del commit.
@@ -76,6 +81,7 @@ class TraspasoCartera
             ->lockForUpdate()
             ->get();
         $agenda->each->update(['vendedor_id' => $nuevo->id]);
+        CrmOutlookEventoMapeado::whereIn('crm_agenda_id', $agenda->modelKeys())->update(['crm_agenda_id' => null]);
         $eventos?->push(...$agenda);
 
         return $movidas;

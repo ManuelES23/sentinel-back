@@ -9,12 +9,15 @@ use App\Models\CRM\CrmAgenda;
 use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmConfiguracionComercial;
 use App\Models\CRM\CrmOportunidad;
+use App\Models\CRM\CrmOutlookConexion;
+use App\Models\CRM\CrmOutlookEventoMapeado;
 use App\Models\CRM\CrmProspecto;
 use App\Models\CRM\CrmVendedor;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
@@ -281,6 +284,60 @@ class CarteraTraspasoTest extends TestCase
                 && $e->data['vendedor']['nombre'] === 'B');
         }
         $this->assertSame([], $this->notasDe($yaDeB));
+    }
+
+    // ── Outlook ───────────────────────────────────────────────────────────
+
+    private function conexionOutlook(CrmVendedor $vendedor): CrmOutlookConexion
+    {
+        return CrmOutlookConexion::create([
+            'empresa_id' => $this->enterprise->id,
+            'crm_vendedor_id' => $vendedor->id,
+            'email_outlook' => "{$vendedor->nombre}@example.com",
+            'access_token' => "token-{$vendedor->nombre}",
+            'refresh_token' => 'refresh',
+            'token_expires_at' => now()->addHour(),
+        ]);
+    }
+
+    private function mapeo(CrmAgenda $evento, CrmOutlookConexion $conexion, string $idOutlook): CrmOutlookEventoMapeado
+    {
+        return CrmOutlookEventoMapeado::create([
+            'crm_agenda_id' => $evento->id,
+            'crm_outlook_conexion_id' => $conexion->id,
+            'outlook_event_id' => $idOutlook,
+            'ultima_actualizacion_enviada_at' => now(),
+        ]);
+    }
+
+    public function test_la_copia_de_outlook_pasa_al_calendario_del_nuevo(): void
+    {
+        $deA = $this->conexionOutlook($this->a);
+        $deB = $this->conexionOutlook($this->b);
+        $agenda = $this->agendaDe($this->cliente);
+        $movido = $this->mapeo($agenda['futuro'], $deA, 'evt-futuro');
+        $quieto = $this->mapeo($agenda['pasado'], $deA, 'evt-pasado');
+        Http::fake(['graph.microsoft.com/*' => Http::response(['id' => 'evt-de-b'], 201)]);
+
+        $this->asignarCliente();
+
+        $this->assertNull($movido->fresh()->crm_agenda_id);
+        $this->assertSame($agenda['pasado']->id, $quieto->fresh()->crm_agenda_id);
+
+        $this->artisan('agenda:sincronizar-outlook')->assertExitCode(0);
+
+        // La copia del anterior se borra y la del nuevo se crea en su cuenta.
+        Http::assertSent(fn ($r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/me/events/evt-futuro')
+            && $r->hasHeader('Authorization', 'Bearer token-A'));
+        Http::assertSent(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/me/events')
+            && $r->hasHeader('Authorization', 'Bearer token-B'));
+        Http::assertNotSent(fn ($r) => $r->method() === 'PATCH');
+        $this->assertNull($movido->fresh());
+        $this->assertDatabaseHas('crm_outlook_eventos_mapeados', [
+            'crm_agenda_id' => $agenda['futuro']->id,
+            'crm_outlook_conexion_id' => $deB->id,
+            'outlook_event_id' => 'evt-de-b',
+        ]);
     }
 
     // ── Otras rutas que cambian el vendedor ───────────────────────────────
