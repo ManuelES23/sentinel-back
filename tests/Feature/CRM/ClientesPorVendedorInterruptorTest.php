@@ -4,7 +4,10 @@ namespace Tests\Feature\CRM;
 
 use App\Models\CRM\CrmConfiguracionComercial;
 use App\Models\Enterprise;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\CreatesCrmFixtures;
 use Tests\TestCase;
@@ -75,5 +78,47 @@ class ClientesPorVendedorInterruptorTest extends TestCase
         $this->assertTrue(CrmConfiguracionComercial::clientesPorVendedor($sbp->id));
         $this->assertFalse(CrmConfiguracionComercial::clientesPorVendedor($this->enterprise->id));
         $this->assertSame(1, CrmConfiguracionComercial::where('empresa_id', $sbp->id)->count());
+    }
+
+    /**
+     * Ventana de despliegue: código nuevo y columna todavía sin crear. MySQL
+     * rechaza toda consulta que la nombre; SQLite no siempre (un identificador
+     * desconocido entre comillas lo toma como texto), así que se imita aquí.
+     */
+    private function sinLaColumna(): void
+    {
+        Schema::table('crm_configuraciones_comerciales', fn (Blueprint $table) => $table->dropColumn('clientes_por_vendedor'));
+
+        DB::connection()->beforeExecuting(function (string $sql) {
+            if (str_contains($sql, 'clientes_por_vendedor')) {
+                throw new \RuntimeException("Unknown column 'clientes_por_vendedor': {$sql}");
+            }
+        });
+    }
+
+    public function test_sin_la_columna_esta_apagado_y_el_crm_responde(): void
+    {
+        CrmConfiguracionComercial::paraEmpresa($this->enterprise->id);
+        $sinFila = $this->crearOtraEmpresa();
+        $this->sinLaColumna();
+
+        $this->assertFalse(CrmConfiguracionComercial::clientesPorVendedor($this->enterprise->id));
+        $this->assertFalse(CrmConfiguracionComercial::clientesPorVendedor($sinFila->id));
+        $this->assertFalse(CrmConfiguracionComercial::paraEmpresa($sinFila->id)->clientes_por_vendedor);
+        $this->assertSame(1, CrmConfiguracionComercial::where('empresa_id', $sinFila->id)->count());
+
+        $this->withHeaders($this->crmHeaders())->getJson('/api/crm/clientes')->assertOk();
+        $this->withHeaders($this->crmHeaders())->getJson(self::CONFIG_URL)
+            ->assertOk()
+            ->assertJsonPath('data.clientes_por_vendedor', false);
+    }
+
+    public function test_la_fila_recien_creada_se_lee_apagada(): void
+    {
+        $config = CrmConfiguracionComercial::paraEmpresa($this->enterprise->id);
+
+        $this->assertTrue($config->wasRecentlyCreated);
+        $this->assertFalse($config->clientes_por_vendedor);
+        $this->assertFalse($config->fresh()->clientes_por_vendedor);
     }
 }

@@ -28,12 +28,25 @@ class CrmConfiguracionComercial extends Model
         return $this->belongsTo(Enterprise::class, 'empresa_id');
     }
 
-    /** Obtiene (o crea con el default) la configuración de una empresa. */
+    /**
+     * Una fila recién creada no trae la columna (ver paraEmpresa): se lee
+     * apagada, igual que el default de la BD.
+     */
+    public function getClientesPorVendedorAttribute(mixed $valor): bool
+    {
+        return (bool) $valor;
+    }
+
+    /**
+     * Obtiene (o crea con el default) la configuración de una empresa.
+     * `clientes_por_vendedor` se deja al default de la BD: nombrarla aquí
+     * rompería el alta de la fila antes de correr su migración.
+     */
     public static function paraEmpresa(int $empresaId): self
     {
         return self::firstOrCreate(
             ['empresa_id' => $empresaId],
-            ['descuento_global_habilitado' => true, 'moneda' => 'MXN', 'productos_en_oportunidad' => false, 'cotizacion_por_caja' => false, 'catalogo_por_lineas' => false, 'prospecto_como_empresa' => false, 'clientes_por_vendedor' => false]
+            ['descuento_global_habilitado' => true, 'moneda' => 'MXN', 'productos_en_oportunidad' => false, 'cotizacion_por_caja' => false, 'catalogo_por_lineas' => false, 'prospecto_como_empresa' => false]
         );
     }
 
@@ -47,7 +60,9 @@ class CrmConfiguracionComercial extends Model
     public static function clientesPorVendedor(int $empresaId): bool
     {
         // Se consulta en casi toda lectura del CRM: no crea la fila (sin ella, apagado).
-        return (bool) self::where('empresa_id', $empresaId)->value('clientes_por_vendedor');
+        // Fila completa y no value(): así la consulta no nombra la columna y, entre
+        // el `git pull` y la migración, responde false en vez de fallar.
+        return (bool) self::where('empresa_id', $empresaId)->first()?->clientes_por_vendedor;
     }
 
     /** Moneda de la empresa ('MXN' | 'USD'). */
