@@ -8,6 +8,7 @@ use App\Models\CRM\CrmActividad;
 use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmVendedor;
 use App\Services\CRM\ActividadesDeFicha;
+use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
@@ -37,6 +38,7 @@ class ClienteController extends CrmBaseController
     public function __construct(
         private readonly VisibilidadOportunidades $visibilidad,
         private readonly ActividadesDeFicha $fichas,
+        private readonly VisibilidadCartera $cartera,
     ) {}
 
     /**
@@ -68,6 +70,9 @@ class ClienteController extends CrmBaseController
             ->orderByDesc('created_at')
             ->orderByDesc('id');
 
+        // Cartera por vendedor: los filtros de arriba solo acotan dentro de lo visible.
+        $this->cartera->alcance((int) $empresaId, 'cliente')->aplicar($query);
+
         $perPage = $this->perPage($request, 15);
         $paginated = $query->paginate($perPage);
 
@@ -80,6 +85,7 @@ class ClienteController extends CrmBaseController
     public function show(Request $request, CrmCliente $cliente): JsonResponse
     {
         $this->verificarEmpresa($request, $cliente);
+        $this->cartera->exigirVisible($cliente);
         $alcance = $this->visibilidad->alcance((int) $cliente->empresa_id);
 
         // Solo las oportunidades que el usuario puede ver (sin
@@ -99,6 +105,7 @@ class ClienteController extends CrmBaseController
     public function resumen(Request $request, CrmCliente $cliente): JsonResponse
     {
         $this->verificarEmpresa($request, $cliente);
+        $this->cartera->exigirVisible($cliente);
         // Conteo, valor del pipeline y últimas oportunidades: solo lo visible.
         $alcance = $this->visibilidad->alcance((int) $cliente->empresa_id);
 
@@ -192,6 +199,7 @@ class ClienteController extends CrmBaseController
     public function update(Request $request, CrmCliente $cliente): JsonResponse
     {
         $this->verificarEmpresa($request, $cliente);
+        $this->cartera->exigirVisible($cliente);
         $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'clientes', 'clientes', 'editar', 'No tienes permiso para editar clientes.');
         $empresaId = $this->getEmpresaId($request);
 
@@ -231,6 +239,7 @@ class ClienteController extends CrmBaseController
     public function destroy(Request $request, CrmCliente $cliente): JsonResponse
     {
         $this->verificarEmpresa($request, $cliente);
+        $this->cartera->exigirVisible($cliente);
         $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'clientes', 'clientes', 'eliminar', 'No tienes permiso para eliminar clientes.');
 
         $id = $cliente->id;

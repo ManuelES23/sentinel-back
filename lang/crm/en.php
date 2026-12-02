@@ -185,6 +185,7 @@ return [
     'Prospecto creado exitosamente' => 'Lead created successfully',
     'Prospecto actualizado exitosamente' => 'Lead updated successfully',
     'Prospecto eliminado exitosamente' => 'Lead deleted successfully',
+    'Prospecto no encontrado' => 'Lead not found',
     'Prospecto convertido a cliente exitosamente' => 'Lead converted to customer successfully',
     'Vendedor asignado exitosamente' => 'Sales rep assigned successfully',
 

@@ -14,6 +14,7 @@ use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmProspecto;
 use App\Services\CRM\SeguimientoService;
 use App\Services\CRM\VendedorActualService;
+use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
 use App\Traits\CRM\FiltraPorEmpresa;
@@ -40,6 +41,7 @@ class ProspectoController extends CrmBaseController
         private readonly SeguimientoService $seguimientos,
         private readonly VendedorActualService $vendedores,
         private readonly VisibilidadOportunidades $visibilidad,
+        private readonly VisibilidadCartera $cartera,
     ) {}
 
     /**
@@ -54,6 +56,9 @@ class ProspectoController extends CrmBaseController
         $query = CrmProspecto::query()
             ->where('empresa_id', $empresaId)
             ->with(self::RELACIONES);
+
+        // Cartera por vendedor: los filtros de abajo solo acotan dentro de lo visible.
+        $this->cartera->alcance((int) $empresaId, 'prospecto')->aplicar($query);
 
         // Búsqueda por nombre / email / rfc
         $query->when($request->filled('search'), function ($q) use ($request) {
@@ -84,6 +89,7 @@ class ProspectoController extends CrmBaseController
     public function show(CrmProspecto $prospecto): JsonResponse
     {
         $this->verificarEmpresa($prospecto);
+        $this->cartera->exigirVisible($prospecto);
         // Solo las oportunidades que el usuario puede ver (sin
         // oportunidades.ver, ninguna; sin equipo, las de su vendedor).
         $alcance = $this->visibilidad->alcance((int) $prospecto->empresa_id);
@@ -242,6 +248,7 @@ class ProspectoController extends CrmBaseController
     public function update(Request $request, CrmProspecto $prospecto): JsonResponse
     {
         $this->verificarEmpresa($prospecto);
+        $this->cartera->exigirVisible($prospecto);
         $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'prospectos', 'prospectos', 'editar', 'No tienes permiso para editar prospectos.');
 
         $validated = $request->validate([
@@ -281,6 +288,7 @@ class ProspectoController extends CrmBaseController
     public function destroy(CrmProspecto $prospecto): JsonResponse
     {
         $this->verificarEmpresa($prospecto);
+        $this->cartera->exigirVisible($prospecto);
         $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'prospectos', 'prospectos', 'eliminar', 'No tienes permiso para eliminar prospectos.');
 
         // Soft-delete impide perder trazabilidad; la validación de dependencias
@@ -300,6 +308,7 @@ class ProspectoController extends CrmBaseController
     public function convertirCliente(CrmProspecto $prospecto): JsonResponse
     {
         $this->verificarEmpresa($prospecto);
+        $this->cartera->exigirVisible($prospecto);
         // Convertir crea un cliente: se exige el permiso de crear clientes.
         $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'clientes', 'clientes', 'crear', 'No tienes permiso para convertir prospectos en clientes.');
 
@@ -385,6 +394,7 @@ class ProspectoController extends CrmBaseController
     public function asignarVendedor(Request $request, CrmProspecto $prospecto): JsonResponse
     {
         $this->verificarEmpresa($prospecto);
+        $this->cartera->exigirVisible($prospecto);
         $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'prospectos', 'prospectos', 'asignar_vendedor', 'No tienes permiso para asignar vendedor a prospectos.');
 
         $validated = $request->validate([
