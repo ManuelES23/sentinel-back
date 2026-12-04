@@ -7,11 +7,13 @@ use App\Models\Entity;
 use App\Models\Enterprise;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderDetail;
+use App\Models\PurchaseReceipt;
 use App\Models\Supplier;
 use App\Services\Compras\AlcanceCompras;
 use App\Services\Compras\AprobadorOrdenCompra;
 use App\Services\Compras\AvisosCompras;
 use App\Services\Compras\PermisosCompras;
+use App\Services\Compras\SincronizadorRequisicion;
 use App\Services\Inventory\AlmacenAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,6 +33,7 @@ class PurchaseOrderController extends Controller
         private AprobadorOrdenCompra $aprobador,
         private AvisosCompras $avisos,
         private PermisosCompras $permisos,
+        private SincronizadorRequisicion $requisicion,
     ) {
     }
 
@@ -609,17 +612,36 @@ class PurchaseOrderController extends Controller
             'reason' => 'required|string|max:500',
         ]);
 
-        if (! $order->cancel(auth('sanctum')->id(), $validated['reason'])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'La orden no puede ser cancelada en su estado actual',
-            ], 422);
+        $resultado = DB::transaction(function () use ($order, $validated, $request) {
+            $oc = PurchaseOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+
+            // Una entrada en captura o por confirmar quedaría colgada de una OC cancelada.
+            $abiertas = $oc->receipts()
+                ->whereIn('status', [PurchaseReceipt::STATUS_DRAFT, PurchaseReceipt::STATUS_PENDING])
+                ->pluck('receipt_number');
+            if ($abiertas->isNotEmpty()) {
+                return 'La orden tiene entradas en captura o por confirmar (' . $abiertas->implode(', ')
+                    . '); cancélalas o regrésalas al almacén primero.';
+            }
+
+            if (! $oc->cancel($request->user()->id, $validated['reason'])) {
+                return 'La orden no puede ser cancelada en su estado actual';
+            }
+
+            // La requisición vuelve a «cotizada» (o queda completada con lo recibido) y su costeo se ajusta.
+            $this->requisicion->sincronizar($oc, $request->user());
+
+            return $oc;
+        });
+
+        if (is_string($resultado)) {
+            return response()->json(['success' => false, 'message' => $resultado], 422);
         }
 
         return response()->json([
             'success' => true,
             'message' => 'Orden cancelada exitosamente',
-            'data' => $order,
+            'data' => $resultado,
         ]);
     }
 

@@ -13,7 +13,6 @@ use App\Models\InventoryStock;
 use App\Models\InventoryKardex;
 use App\Models\MovementType;
 use App\Models\Product;
-use App\Services\ActivosFijos\UnidadesVigentes;
 use App\Services\Inventory\AlmacenAccessService;
 use App\Services\Inventory\AplicadorStock;
 use App\Services\Inventory\LoteCaducidadValidator;
@@ -1425,14 +1424,12 @@ class InventoryMovementController extends Controller
             ], 422);
         }
 
-        // La entrada de una compra no se anula mientras respalde activos fijos vigentes.
-        if (
-            $movement->reference_type === 'purchase_receipt'
-            && app(UnidadesVigentes::class)->hayVigentesEnRecepcion((int) $movement->reference_id)
-        ) {
+        // La entrada de una compra se deshace desde Compras → Recepciones, que además
+        // resta lo recibido de la OC, regresa la requisición y cancela la cuenta por pagar.
+        if ($movement->reference_type === 'purchase_receipt') {
             throw ValidationException::withMessages([
-                'movement' => 'Esta entrada respalda activos fijos vigentes o por dar de alta, así que no se puede cancelar. '
-                    . 'Descarta las unidades pendientes o da de baja los activos primero.',
+                'movement' => 'Esta entrada es de la recepción ' . ($movement->reference_number ?: '#' . $movement->reference_id)
+                    . '. Deshazla desde Compras → Recepciones para que también se ajusten la orden de compra y la cuenta por pagar.',
             ]);
         }
 
