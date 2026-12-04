@@ -19,11 +19,21 @@ class AltaCompraBloqueoAnulacionTest extends TestCase
 
     private const URL_MOVIMIENTOS = '/api/splendidfarms/inventario/operaciones/movimientos';
     private const URL_ACTIVOS = '/api/splendidfarms/administration/activos-fijos/activos';
+    private const URL_DESHACER = '/api/splendidfarms/administration/compras/recepciones';
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->setUpAltaCompraFixtures();
+    }
+
+    private function compras(): User
+    {
+        $user = $this->crearUsuarioDeCampo();
+        $this->otorgarConfirmar($user);
+        $this->otorgarVerTodos($user);
+
+        return $user;
     }
 
     private function activoDeCompra(string $status = 'disponible'): array
@@ -41,25 +51,39 @@ class AltaCompraBloqueoAnulacionTest extends TestCase
         return [$rec, $unidad, $activo];
     }
 
-    public function test_cancelar_el_movimiento_de_una_entrada_con_unidades_vigentes_da_422(): void
+    public function test_deshacer_una_entrada_con_unidades_vigentes_da_422(): void
     {
         $rec = $this->recepcionConfirmada(3, 'L-100');
-        Sanctum::actingAs($this->crearUsuarioDeCampo([$this->almacenA]));
+        Sanctum::actingAs($this->compras());
 
-        $this->postJson(self::URL_MOVIMIENTOS . "/{$rec->inventory_movement_id}/cancel", ['reason' => 'Prueba'], $this->headersEmpresa())
-            ->assertStatus(422)->assertJsonValidationErrors('movement');
+        $this->postJson(self::URL_DESHACER . "/{$rec->id}/deshacer", ['motivo' => 'Prueba'], $this->headersEmpresa())
+            ->assertStatus(422)->assertJsonValidationErrors('recepcion');
 
         $this->assertSame('approved', InventoryMovement::find($rec->inventory_movement_id)->status);
+        $this->assertSame('completed', $rec->fresh()->status);
     }
 
-    public function test_cancelar_la_entrada_procede_si_ya_no_hay_unidades_vigentes(): void
+    public function test_deshacer_la_entrada_procede_si_ya_no_hay_unidades_vigentes(): void
+    {
+        $rec = $this->recepcionConfirmada(3, 'L-100');
+        FixedAssetReceiptUnit::where('purchase_receipt_id', $rec->id)->update(['status' => 'discarded', 'discarded_reason' => 'x']);
+        Sanctum::actingAs($this->compras());
+
+        $this->postJson(self::URL_DESHACER . "/{$rec->id}/deshacer", ['motivo' => 'Prueba'], $this->headersEmpresa())
+            ->assertOk();
+        $this->assertSame('cancelled', InventoryMovement::find($rec->inventory_movement_id)->status);
+    }
+
+    public function test_el_movimiento_de_una_compra_no_se_cancela_desde_inventario(): void
     {
         $rec = $this->recepcionConfirmada(3, 'L-100');
         FixedAssetReceiptUnit::where('purchase_receipt_id', $rec->id)->update(['status' => 'discarded', 'discarded_reason' => 'x']);
         Sanctum::actingAs($this->crearUsuarioDeCampo([$this->almacenA]));
 
         $this->postJson(self::URL_MOVIMIENTOS . "/{$rec->inventory_movement_id}/cancel", ['reason' => 'Prueba'], $this->headersEmpresa())
-            ->assertOk();
+            ->assertStatus(422)->assertJsonValidationErrors('movement');
+
+        $this->assertSame('approved', InventoryMovement::find($rec->inventory_movement_id)->status);
     }
 
     public function test_cancelar_un_movimiento_que_no_viene_de_una_recepcion_no_cambia(): void
@@ -119,21 +143,21 @@ class AltaCompraBloqueoAnulacionTest extends TestCase
             ->assertJsonPath('data.purchase_receipt.receipt_number', $rec->receipt_number);
     }
 
-    public function test_registrar_la_salida_del_activo_permite_anular_la_entrada(): void
+    public function test_registrar_la_salida_del_activo_permite_deshacer_la_entrada(): void
     {
         [$rec, , $activo] = $this->activoDeCompra('en_uso');
-        Sanctum::actingAs($this->crearUsuarioDeCampo([$this->almacenA]));
-        $url = self::URL_MOVIMIENTOS . "/{$rec->inventory_movement_id}/cancel";
+        Sanctum::actingAs($this->compras());
+        $url = self::URL_DESHACER . "/{$rec->id}/deshacer";
 
-        $this->postJson($url, ['reason' => 'Prueba'], $this->headersEmpresa())
-            ->assertStatus(422)->assertJsonValidationErrors('movement');
+        $this->postJson($url, ['motivo' => 'Prueba'], $this->headersEmpresa())
+            ->assertStatus(422)->assertJsonValidationErrors('recepcion');
 
         app(RegistradorSalidaActivo::class)->registrar($activo, [
             'type' => 'desecho', 'disposal_date' => now()->toDateString(),
             'reason' => 'Obsoleto', 'authorized_by_name' => 'Dirección General',
         ], User::factory()->create(['role' => 'user']));
 
-        $this->postJson($url, ['reason' => 'Prueba'], $this->headersEmpresa())->assertOk();
+        $this->postJson($url, ['motivo' => 'Prueba'], $this->headersEmpresa())->assertOk();
         $this->assertSame('cancelled', InventoryMovement::find($rec->inventory_movement_id)->status);
     }
 }

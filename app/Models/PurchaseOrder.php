@@ -245,13 +245,27 @@ class PurchaseOrder extends Model
      */
     public function updateStatusFromReceipts(): void
     {
+        // Una OC cancelada se queda cancelada aunque se deshaga una de sus recepciones.
+        if ($this->status === self::STATUS_CANCELLED) {
+            return;
+        }
+
         $totalOrdered = (float) $this->details()->sum('quantity_ordered');
         $totalReceived = (float) $this->details()->sum('quantity_received');
+        $recibiendo = in_array($this->status, [self::STATUS_PARTIAL, self::STATUS_COMPLETED], true);
+
+        if ($totalReceived > 0 && ! $recibiendo) {
+            // Para regresar a él si se deshacen todas las recepciones.
+            $this->metadata = array_merge($this->metadata ?? [], ['estado_antes_de_recibir' => $this->status]);
+        }
 
         if ($totalOrdered > 0 && $totalReceived >= $totalOrdered) {
             $this->status = self::STATUS_COMPLETED;
         } elseif ($totalReceived > 0) {
             $this->status = self::STATUS_PARTIAL;
+        } elseif ($recibiendo) {
+            $this->status = data_get($this->metadata, 'estado_antes_de_recibir')
+                ?? ($this->sent_at ? self::STATUS_SENT : self::STATUS_APPROVED);
         }
 
         $this->save();

@@ -38,6 +38,8 @@ class ConfirmadorRecepcion
             $rec = PurchaseReceipt::whereKey($recepcion->id)->lockForUpdate()->firstOrFail();
             abort_if($rec->status !== PurchaseReceipt::STATUS_PENDING, 409, 'La recepción ya no está por confirmar');
 
+            // Se turna con cancelar la OC (que la bloquea antes de revisar sus recepciones).
+            PurchaseOrder::whereKey($rec->purchase_order_id)->lockForUpdate()->first();
             $rec->load(['details', 'purchaseOrder.details', 'supplier']);
             $oc = $rec->purchaseOrder;
             if (! $oc || ! in_array($oc->status, PurchaseOrder::STATUSES_RECIBIBLES, true)) {

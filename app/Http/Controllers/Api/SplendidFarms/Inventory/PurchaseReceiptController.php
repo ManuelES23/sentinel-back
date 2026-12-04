@@ -14,6 +14,7 @@ use App\Services\Compras\AlcanceCompras;
 use App\Services\Compras\AvisosCompras;
 use App\Services\Compras\ConfirmadorRecepcion;
 use App\Services\Compras\PermisosCompras;
+use App\Services\Compras\ReversorRecepcion;
 use App\Services\Inventory\AlmacenAccessService;
 use App\Services\Inventory\LoteCaducidadValidator;
 use Illuminate\Http\JsonResponse;
@@ -39,6 +40,7 @@ class PurchaseReceiptController extends Controller
         private AvisosCompras $avisos,
         private LoteCaducidadValidator $lotes,
         private ConfirmadorRecepcion $confirmador,
+        private ReversorRecepcion $reversor,
     ) {
     }
 
@@ -382,6 +384,25 @@ class PurchaseReceiptController extends Controller
             'success' => true,
             'message' => 'Entrada confirmada: se sumó el stock y se generó la cuenta por pagar.',
             'data' => $confirmada,
+        ]);
+    }
+
+    /**
+     * Deshace una entrada ya confirmada: saca el stock, resta lo recibido de la
+     * OC, regresa la requisición y cancela la cuenta por pagar (todo o nada).
+     */
+    public function deshacer(Request $request, PurchaseReceipt $receipt): JsonResponse
+    {
+        $empresa = $this->acceso($request, $receipt);
+        abort_unless($this->permisos->puedeConfirmar($request->user(), $empresa), 403, 'No tienes permiso para confirmar entradas');
+        $validated = $request->validate(['motivo' => 'required|string|max:500']);
+
+        $deshecha = $this->reversor->deshacer($receipt, $request->user(), $validated['motivo']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Entrada deshecha: se quitó el stock, se ajustó la orden de compra y se canceló la cuenta por pagar.',
+            'data' => $deshecha,
         ]);
     }
 
