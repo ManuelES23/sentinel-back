@@ -124,7 +124,13 @@ class ReporteChecadorTest extends TestCase
 
     public function test_antes_del_ingreso_y_despues_de_la_baja_en_blanco(): void
     {
-        $empleado = $this->empleado(['hire_date' => '2026-12-01', 'termination_date' => '2026-12-02']);
+        $empleado = $this->empleado([
+            'hire_date' => '2026-12-01',
+            'termination_date' => '2026-12-02',
+            'status' => Employee::STATUS_TERMINATED,
+        ]);
+        // Dado de baja: solo sale porque tiene una checada en el rango.
+        $this->registro($empleado, '2026-12-02', '08:00', '17:00');
 
         $celdas = $this->celdas($empleado);
         $this->assertCelda($celdas, '2026-11-30', ['', '', '']);
@@ -151,6 +157,21 @@ class ReporteChecadorTest extends TestCase
         $this->assertSame('157', $empleados[0]['clave']);
         $this->assertSame('N/A', $empleados[1]['clave']);
         $this->assertNotSame('', $empleados[0]['empresa']);
+    }
+
+    public function test_las_horas_cuadran_con_lo_que_se_ve_aunque_haya_segundos(): void
+    {
+        $empleado = $this->empleado();
+        $this->registro($empleado, '2026-12-01', '08:00:40', '2026-12-01 17:00:10');
+
+        $this->assertCelda($this->celdas($empleado), '2026-12-01', ['08:00', '17:00', '9:00']);
+    }
+
+    public function test_un_recontratado_con_fecha_de_baja_vieja_no_queda_en_blanco(): void
+    {
+        $empleado = $this->empleado(['termination_date' => '2026-01-15', 'status' => Employee::STATUS_ACTIVE]);
+
+        $this->assertCelda($this->celdas($empleado), '2026-12-01', ['NO CHECÓ', 'NO CHECÓ', '0:00']);
     }
 
     public function test_rechaza_rango_invalido(): void

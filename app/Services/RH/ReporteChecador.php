@@ -126,7 +126,11 @@ class ReporteChecador
         $filas = $lista->map(function ($empleado) use ($fechas, $porEmpleado, $motivos, $ficha) {
             $suyos = ($porEmpleado[$empleado->id] ?? collect())->keyBy(fn ($r) => $r->date->toDateString());
             $ingreso = $empleado->hire_date ? Carbon::parse($empleado->hire_date)->toDateString() : null;
-            $baja = $empleado->termination_date ? Carbon::parse($empleado->termination_date)->toDateString() : null;
+            // Un recontratado puede conservar la fecha de baja anterior: solo cuenta si sigue de baja.
+            $deBaja = $empleado->trashed() || ! in_array($empleado->status, ['active', 'on_leave'], true);
+            $baja = $deBaja && $empleado->termination_date
+                ? Carbon::parse($empleado->termination_date)->toDateString()
+                : null;
 
             return [
                 'id' => $empleado->id,
@@ -172,7 +176,8 @@ class ReporteChecador
         $falta = $motivo ?? ($fecha < $hoy ? self::NO_CHECO : '');
 
         if ($entrada && $salida) {
-            $minutos = max(0, (int) $entrada->diffInMinutes($salida, false));
+            // Sin segundos, para que las horas cuadren con la entrada y la salida que se ven.
+            $minutos = max(0, (int) $entrada->copy()->startOfMinute()->diffInMinutes($salida->copy()->startOfMinute(), false));
             $horas = sprintf('%d:%02d', intdiv($minutos, 60), $minutos % 60);
         } else {
             $horas = $fecha < $hoy || $sinChecadas ? '0:00' : '';
