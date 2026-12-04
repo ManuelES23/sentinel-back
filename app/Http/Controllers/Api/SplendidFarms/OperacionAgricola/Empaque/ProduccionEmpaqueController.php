@@ -211,6 +211,7 @@ class ProduccionEmpaqueController extends Controller
             'calibre' => 'nullable|string|max:50',
             'categoria' => 'nullable|string|max:50',
             'clasificacion' => 'nullable|in:convencional,organico',
+            'tipo_venta' => 'nullable|in:exportacion,nacional',
             'status' => 'nullable|in:empacado,en_almacen,embarcado',
             'is_cola' => 'nullable|boolean',
             'observaciones' => 'nullable|string',
@@ -294,6 +295,7 @@ class ProduccionEmpaqueController extends Controller
                 'calibre' => $validated['calibre'] ?? null,
                 'categoria' => $validated['categoria'] ?? null,
                 'clasificacion' => $validated['clasificacion'] ?? null,
+                'tipo_venta' => $validated['tipo_venta'] ?? 'exportacion',
                 'status' => $validated['status'],
                 'is_cola' => $validated['is_cola'],
                 'is_mixto' => false,
@@ -342,6 +344,7 @@ class ProduccionEmpaqueController extends Controller
             'calibre' => 'nullable|string|max:50',
             'categoria' => 'nullable|string|max:50',
             'clasificacion' => 'nullable|in:convencional,organico',
+            'tipo_venta' => 'nullable|in:exportacion,nacional',
             'status' => 'nullable|in:empacado,en_almacen,embarcado',
             'is_cola' => 'nullable|boolean',
             'observaciones' => 'nullable|string',
@@ -1068,6 +1071,29 @@ class ProduccionEmpaqueController extends Controller
     }
 
     /**
+     * Asignar el destino de venta a varios pallets. Es informativo: aplica también a embarcados.
+     */
+    public function tipoVentaMasivo(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer|exists:produccion_empaque,id',
+            'tipo_venta' => 'required|in:exportacion,nacional',
+        ]);
+
+        $actualizados = ProduccionEmpaque::whereIn('id', $validated['ids'])
+            ->update(['tipo_venta' => $validated['tipo_venta']]);
+
+        $label = $validated['tipo_venta'] === 'exportacion' ? 'Exportación' : 'Nacional';
+
+        return response()->json([
+            'success' => true,
+            'actualizados' => $actualizados,
+            'message' => "{$actualizados} pallet(s) marcados como {$label}",
+        ]);
+    }
+
+    /**
      * Si todos los pallets son de temporadas que operan en bins (una consulta
      * por los temporada_id distintos), el ingreso masivo a cuarto frío no
      * necesita peso de báscula por pallet.
@@ -1156,6 +1182,7 @@ class ProduccionEmpaqueController extends Controller
                 'en_cuarto_frio' => $produccion->en_cuarto_frio,
                 'is_cola' => $produccion->is_cola,
                 'is_mixto' => $produccion->is_mixto,
+                'tipo_venta' => $produccion->tipo_venta,
                 'observaciones' => $produccion->observaciones,
                 'fecha_produccion' => $produccion->fecha_produccion,
                 'turno' => $produccion->turno,
@@ -1217,6 +1244,7 @@ class ProduccionEmpaqueController extends Controller
             'lote_producto_terminado' => 'nullable|string|max:100',
             'categoria' => 'nullable|string|max:50',
             'clasificacion' => 'nullable|in:convencional,organico',
+            'tipo_venta' => 'nullable|in:exportacion,nacional',
             'turno' => 'nullable|string|max:50',
             'marcar_completo' => 'nullable|boolean',
             'observaciones' => 'nullable|string',
@@ -1345,6 +1373,11 @@ class ProduccionEmpaqueController extends Controller
                 $updateData['clasificacion'] = $validated['clasificacion'] ?? 'convencional';
             }
 
+            // Sin el campo, la cola conserva su destino de venta.
+            if (array_key_exists('tipo_venta', $validated)) {
+                $updateData['tipo_venta'] = $validated['tipo_venta'];
+            }
+
             // Marcar completo si lo indica el usuario, o si alcanzó el objetivo
             $marcarCompleto = $validated['marcar_completo'] ?? false;
             $cajasObjetivoActual = max((int) ($produccion->cajas_objetivo ?? 0), $this->resolveCajasObjetivo($produccion));
@@ -1417,6 +1450,15 @@ class ProduccionEmpaqueController extends Controller
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Debes seleccionar al menos 2 colas para mixtear',
+                ], 422);
+            }
+
+            // El mixto hereda el destino de sus colas; las que no lo tienen definido no opinan.
+            $destinos = $colas->pluck('tipo_venta')->filter()->unique();
+            if ($destinos->count() > 1) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'No se pueden juntar colas de exportación y nacional; cambia el destino de una primero',
                 ], 422);
             }
 
@@ -1664,6 +1706,7 @@ class ProduccionEmpaqueController extends Controller
                     'presentacion' => $cola->presentacion,
                     'lote_producto_terminado' => $cola->lote_producto_terminado,
                     'clasificacion' => $cola->clasificacion,
+                    'tipo_venta' => $cola->tipo_venta,
                 ];
 
                 if ($cajasRestantesCola <= 0) {
@@ -1749,6 +1792,7 @@ class ProduccionEmpaqueController extends Controller
                 'lote_producto_terminado' => $lotesPtUnicos->count() === 1 ? $lotesPtUnicos->first() : null,
                 'categoria' => $base->categoria,
                 'clasificacion' => $clasificacionMixto,
+                'tipo_venta' => $destinos->first(),
                 'status' => 'en_almacen',
                 'en_cuarto_frio' => $allEnCuartoFrio,
                 'is_cola' => false,
