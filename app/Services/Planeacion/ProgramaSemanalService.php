@@ -182,6 +182,9 @@ class ProgramaSemanalService
                 'etapa_id' => $c->etapa_id,
                 'etapa_nombre' => $c->etapa?->nombre,
                 'lote_nombre' => $c->etapa?->lote?->nombre,
+                // Productor del lote (solo informativo): en la hoja, el Tablero y la imagen del correo.
+                'productor' => $productor = InicialesProductor::nombre($c->etapa?->lote?->productor),
+                'productor_iniciales' => InicialesProductor::de($productor),
                 'variedad_id' => $c->variedad_id,
                 'dia' => $c->dia,
                 'hectareas' => (float) $c->hectareas,

@@ -67,7 +67,7 @@ class EtapasPlaneacion
      * fecha de cosecha (proyectada, o estimada si no hay; sin fecha al final).
      *
      * @param  Collection<int, Temporada>  $temporadas
-     * @return list<array{etapa_id: int, temporada_id: int, lote_id: int, lote_nombre: ?string, productor: ?string, zona: ?string, etapa_nombre: string, codigo: ?string, variedad_id: ?int, superficie: float, ha_disponibles: float, fecha_cosecha: ?string, proxima: bool}>
+     * @return list<array{etapa_id: int, temporada_id: int, lote_id: int, lote_nombre: ?string, productor: ?string, productor_iniciales: ?string, zona: ?string, etapa_nombre: string, codigo: ?string, variedad_id: ?int, superficie: float, ha_disponibles: float, fecha_cosecha: ?string, proxima: bool}>
      */
     public function paraSemana(Collection $temporadas, string $lunes): array
     {
@@ -114,7 +114,8 @@ class EtapasPlaneacion
                 'lote_id' => (int) $etapa->lote_id,
                 'lote_nombre' => $etapa->lote->nombre,
                 // Solo informativo para elegir la etapa (como en el Plan de siembra).
-                'productor' => $etapa->lote->productor ? (trim("{$etapa->lote->productor->nombre} {$etapa->lote->productor->apellido}") ?: null) : null,
+                'productor' => $productor = InicialesProductor::nombre($etapa->lote->productor),
+                'productor_iniciales' => InicialesProductor::de($productor),
                 'zona' => $etapa->lote->zonaCultivo?->nombre,
                 'etapa_nombre' => $etapa->nombre,
                 'codigo' => $etapa->codigo,

@@ -31,7 +31,8 @@ final class ResumenProgramaSemanal
      * @return array{
      *     semana: int, lunes: string, rango: string, cultivo: ?string, notas: ?string, cajas_por_carga: int,
      *     columnas: list<array{letra: string, dia: string, fecha: string, previa: bool}>,
-     *     con_previas: bool, secciones: list<array>, kpis: array, por_color: list<array>, faltantes: list<array>
+     *     con_previas: bool, secciones: list<array>, kpis: array, por_color: list<array>, faltantes: list<array>,
+     *     productores: list<array{iniciales: string, nombre: string}>
      * }
      */
     public function armar(array $semana, ?array $anterior, ?int $cultivoId, ?string $cultivoNombre = null): array
@@ -100,6 +101,7 @@ final class ResumenProgramaSemanal
             ],
             'por_color' => $porColor,
             'faltantes' => $faltantes,
+            'productores' => $this->productores($columnas, $cultivoId),
         ];
     }
 
@@ -114,10 +116,66 @@ final class ResumenProgramaSemanal
             if (! $this->tieneDatos($valores)) {
                 continue;
             }
-            $filas[] = $this->fila($v['nombre'], $valores, $columnas, 'ha', $this->rendimiento($semana, $v['id']));
+            $fila = $this->fila($v['nombre'], $valores, $columnas, 'ha', $this->rendimiento($semana, $v['id']));
+            // Bajo las hectáreas de cada día, las iniciales de quién se corta (el de más hectáreas primero).
+            $debajo = array_map(function (array $c) use ($v) {
+                if ($c[0] === null) {
+                    return null;
+                }
+                $iniciales = array_column($this->productoresDelDia($c[0], $v['id'], $c[1]), 'iniciales');
+
+                return $iniciales === [] ? null : implode(' · ', array_unique($iniciales));
+            }, $columnas);
+            $fila['debajo'] = array_filter($debajo) === [] ? null : $debajo;
+            $filas[] = $fila;
         }
 
         return $filas === [] ? [] : ['titulo' => 'Campo · hectáreas', 'filas' => $filas];
+    }
+
+    /**
+     * Productores con cortes de una variedad en un día (los cortes sin etapa no tienen),
+     * el de más hectáreas primero.
+     *
+     * @return list<array{iniciales: string, nombre: string, hectareas: float}>
+     */
+    private function productoresDelDia(array $semana, int $variedadId, int $dia): array
+    {
+        $porNombre = [];
+        foreach ($semana['cortes'] as $c) {
+            if ((int) $c['variedad_id'] !== $variedadId || (int) $c['dia'] !== $dia || empty($c['productor_iniciales']) || $c['hectareas'] <= 0) {
+                continue;
+            }
+            $porNombre[$c['productor']] ??= ['iniciales' => $c['productor_iniciales'], 'nombre' => $c['productor'], 'hectareas' => 0.0];
+            $porNombre[$c['productor']]['hectareas'] += $c['hectareas'];
+        }
+        $lista = array_values($porNombre);
+        usort($lista, fn ($a, $b) => [$b['hectareas'], $a['iniciales']] <=> [$a['hectareas'], $b['iniciales']]);
+
+        return $lista;
+    }
+
+    /**
+     * Leyenda de las iniciales de Campo: cada productor que sale en alguna columna, por iniciales.
+     *
+     * @return list<array{iniciales: string, nombre: string}>
+     */
+    private function productores(array $columnas, ?int $cultivoId): array
+    {
+        $vistos = [];
+        foreach ($columnas as [$payload, $dia]) {
+            if ($payload === null) {
+                continue;
+            }
+            foreach ($this->variedades($payload, $cultivoId) as $v) {
+                foreach ($this->productoresDelDia($payload, $v['id'], $dia) as $p) {
+                    $vistos[$p['iniciales']."\0".$p['nombre']] = ['iniciales' => $p['iniciales'], 'nombre' => $p['nombre']];
+                }
+            }
+        }
+        ksort($vistos);
+
+        return array_values($vistos);
     }
 
     /** Cajas producidas: una fila por variedad con cajas y el total (siempre). */
@@ -304,7 +362,7 @@ final class ResumenProgramaSemanal
             }
         }
 
-        return ['etiqueta' => $etiqueta, 'nota' => $nota, 'tipo' => $tipo, 'valores' => $valores, 'total' => $tipo === 'ha' ? round($total, 2) : $total];
+        return ['etiqueta' => $etiqueta, 'nota' => $nota, 'tipo' => $tipo, 'valores' => $valores, 'total' => $tipo === 'ha' ? round($total, 2) : $total, 'debajo' => null];
     }
 
     private function sumaCortes(array $semana, int $variedadId, int $dia, string $campo): int|float

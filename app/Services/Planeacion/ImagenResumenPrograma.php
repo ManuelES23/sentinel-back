@@ -37,6 +37,9 @@ final class ImagenResumenPrograma
 
     private const ALTO_FILA = 22;
 
+    /** Lo que crece una fila con iniciales de productores bajo sus cifras. */
+    private const ALTO_DEBAJO = 11;
+
     /** Ancho de la tabla «Balance por color» del pie. */
     private const ANCHO_COLOR = 436;
 
@@ -267,9 +270,36 @@ final class ImagenResumenPrograma
         [$texto, $color] = $this->celda($fila['total'], $fila['tipo']);
         $this->texto($xTotal + self::ANCHO_TOTAL - 8, $base, $texto, 10.5, $color === 'cero' ? 'tenue' : $color, true, 'der');
 
-        $this->linea(self::MARGEN, $y + self::ALTO_FILA, $xTotal + self::ANCHO_TOTAL, $y + self::ALTO_FILA, 'linea_suave');
+        // Iniciales de los productores bajo las hectáreas de cada día.
+        foreach ($fila['debajo'] ?? [] as $i => $iniciales) {
+            if ($iniciales !== null && $iniciales !== '') {
+                $this->texto($xDia($i) + self::ANCHO_DIA - 7, $base + 11, $this->caber($iniciales, 8, self::ANCHO_DIA - 10), 8, $columnas[$i]['previa'] ? 'previa_tinta' : 'tenue', false, 'der');
+            }
+        }
 
-        return $y + self::ALTO_FILA;
+        $alto = $this->altoFila($fila);
+        $this->linea(self::MARGEN, $y + $alto, $xTotal + self::ANCHO_TOTAL, $y + $alto, 'linea_suave');
+
+        return $y + $alto;
+    }
+
+    private function altoFila(array $fila): int
+    {
+        return self::ALTO_FILA + (empty($fila['debajo']) ? 0 : self::ALTO_DEBAJO);
+    }
+
+    /** «AM · JP · SF» que no cabe en $ancho queda «AM · JP +1». */
+    private function caber(string $iniciales, float $px, int $ancho): string
+    {
+        $partes = explode(' · ', $iniciales);
+        for ($n = count($partes); $n > 1; $n--) {
+            $texto = implode(' · ', array_slice($partes, 0, $n)).($n < count($partes) ? ' +'.(count($partes) - $n) : '');
+            if ($this->anchoTexto($texto, $px) <= $ancho) {
+                return $texto;
+            }
+        }
+
+        return $partes[0].(count($partes) > 1 ? ' +'.(count($partes) - 1) : '');
     }
 
     /** @return array{0: int, 1: list<string>} alto del pie y líneas de la leyenda */
@@ -279,7 +309,8 @@ final class ImagenResumenPrograma
         $anchoLeyenda = max(160, $anchoTabla - $anchoColor - 24);
         $leyenda = [];
         foreach ($this->textosLeyenda($r) as $parrafo) {
-            array_push($leyenda, ...$this->partir($parrafo, 9.5, false, $anchoLeyenda, 4));
+            // Hasta 8 líneas por párrafo: la lista de productores puede ser larga.
+            array_push($leyenda, ...$this->partir($parrafo, 9.5, false, $anchoLeyenda, 8));
         }
         $altoColor = 22 + 20 + count($r['por_color']) * 20;
         $altoLeyenda = 22 + count($leyenda) * 14;
@@ -367,6 +398,10 @@ final class ImagenResumenPrograma
             'Necesidad de empaque = pedidos de venta. Disponible para venta = cajas producidas − necesidad; incluye lo ya empacado sin pedido en el Programa de empaque (por presentación y empaque) y lo que queda sin programar.',
             'F = carga full · S = carga sencilla. Cargas eq. = disponible ÷ '.number_format($r['cajas_por_carga']).' cajas.',
             'Las filas en cero no se muestran.',
+            ...(($r['productores'] ?? []) === [] ? [] : [
+                'Bajo las hectáreas, el productor del lote: '
+                .implode(' · ', array_map(fn ($p) => $p['iniciales'].' = '.$p['nombre'], $r['productores'])).'.',
+            ]),
         ];
     }
 
@@ -424,7 +459,10 @@ final class ImagenResumenPrograma
     {
         $alto = 0;
         foreach ($secciones as $s) {
-            $alto += ($s['titulo'] !== null ? self::ALTO_SECCION : 0) + count($s['filas']) * self::ALTO_FILA;
+            $alto += $s['titulo'] !== null ? self::ALTO_SECCION : 0;
+            foreach ($s['filas'] as $fila) {
+                $alto += $this->altoFila($fila);
+            }
         }
 
         return $alto;
