@@ -5,6 +5,8 @@ namespace Tests\Feature\GrupoEsplendido\RH;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Models\EmployeeIncident;
+use App\Models\Enterprise;
+use App\Models\Holiday;
 use App\Models\IncidentType;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\CreatesRhFixtures;
@@ -172,6 +174,75 @@ class ReporteChecadorTest extends TestCase
         $empleado = $this->empleado(['termination_date' => '2026-01-15', 'status' => Employee::STATUS_ACTIVE]);
 
         $this->assertCelda($this->celdas($empleado), '2026-12-01', ['NO CHECÓ', 'NO CHECÓ', '0:00']);
+    }
+
+    private function festivo(string $fecha, ?int $empresaId): void
+    {
+        Holiday::create(['date' => $fecha, 'name' => "Festivo $fecha", 'enterprise_id' => $empresaId]);
+    }
+
+    private function otraEmpresa(string $slug): Enterprise
+    {
+        return Enterprise::create(['name' => $slug, 'slug' => $slug, 'description' => 'x', 'is_active' => true]);
+    }
+
+    public function test_el_festivo_del_catalogo_sustituye_a_no_checo(): void
+    {
+        $empleado = $this->empleado();
+        $this->festivo('2026-11-30', $this->empresaId);
+        $this->festivo('2026-12-01', null); // general: aplica a todas
+        $this->festivo('2026-12-02', $this->otraEmpresa('ajena')->id);
+        $this->festivo('2026-12-04', $this->empresaId); // hoy
+        $this->festivo('2026-12-05', $this->empresaId); // futuro
+
+        $celdas = $this->celdas($empleado);
+        $this->assertCelda($celdas, '2026-11-30', ['FESTIVO', 'FESTIVO', '0:00']);
+        $this->assertCelda($celdas, '2026-12-01', ['FESTIVO', 'FESTIVO', '0:00']);
+        $this->assertCelda($celdas, '2026-12-02', ['NO CHECÓ', 'NO CHECÓ', '0:00']);
+        $this->assertCelda($celdas, '2026-12-04', ['FESTIVO', 'FESTIVO', '0:00']);
+        $this->assertCelda($celdas, '2026-12-05', ['', '', '']);
+    }
+
+    public function test_el_festivo_no_tapa_checadas_ni_otros_motivos(): void
+    {
+        $empleado = $this->empleado(['hire_date' => '2026-12-01']);
+        foreach (['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03'] as $fecha) {
+            $this->festivo($fecha, $this->empresaId);
+        }
+        $this->registro($empleado, '2026-12-01', '08:00', '14:00');
+        $this->registro($empleado, '2026-12-02', '08:00', null);
+        $this->incidencia($empleado, 'illness', '2026-12-03', '2026-12-03');
+
+        $celdas = $this->celdas($empleado);
+        $this->assertCelda($celdas, '2026-11-30', ['', '', '']); // aún no ingresaba
+        $this->assertCelda($celdas, '2026-12-01', ['08:00', '14:00', '6:00']);
+        // Trabajó el festivo y le faltó una checada: se sigue viendo que faltó.
+        $this->assertCelda($celdas, '2026-12-02', ['08:00', 'NO CHECÓ', '0:00']);
+        $this->assertCelda($celdas, '2026-12-03', ['INCAPACIDAD', 'INCAPACIDAD', '0:00']);
+    }
+
+    public function test_los_festivos_salen_de_la_empresa_que_sigue_cada_quien(): void
+    {
+        $seguida = $this->otraEmpresa('seguida');
+        $excepcion = $this->otraEmpresa('excepcion');
+        Enterprise::whereKey($this->empresaId)->update(['holiday_source_enterprise_id' => $seguida->id]);
+
+        $normal = $this->empleado();
+        $conExcepcion = $this->empleado();
+        $conExcepcion->forceFill(['holiday_source_enterprise_id' => $excepcion->id])->save();
+
+        $this->festivo('2026-11-30', $seguida->id);
+        $this->festivo('2026-12-01', $excepcion->id);
+        $this->festivo('2026-12-02', $this->empresaId); // su empresa sigue a otra: no cuenta
+
+        $celdas = $this->celdas($normal);
+        $this->assertSame('FESTIVO', $celdas['2026-11-30']['entrada']);
+        $this->assertSame('NO CHECÓ', $celdas['2026-12-01']['entrada']);
+        $this->assertSame('NO CHECÓ', $celdas['2026-12-02']['entrada']);
+
+        $celdas = $this->celdas($conExcepcion);
+        $this->assertSame('NO CHECÓ', $celdas['2026-11-30']['entrada']);
+        $this->assertSame('FESTIVO', $celdas['2026-12-01']['entrada']);
     }
 
     public function test_rechaza_rango_invalido(): void

@@ -5,6 +5,7 @@ namespace App\Services\RH;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Models\EmployeeIncident;
+use App\Models\Holiday;
 use App\Models\IncidentType;
 use App\Models\SfAttendanceRecord;
 use App\Models\SfEmployee;
@@ -21,6 +22,7 @@ use Illuminate\Validation\ValidationException;
  * Reporte de checador: una fila por empleado y, por día, entrada, salida y horas.
  * Las celdas salen ya formateadas (el front solo las dibuja e imprime).
  * Horas = salida − entrada, sin descontar comida.
+ * Un día sin checadas que es festivo en el catálogo (EmpresaDeFestivos) dice FESTIVO.
  */
 class ReporteChecador
 {
@@ -34,6 +36,8 @@ class ReporteChecador
         'holiday' => 'FESTIVO',
         'personal_leave' => 'PERMISO',
     ];
+
+    public function __construct(private EmpresaDeFestivos $empresaDeFestivos) {}
 
     /** @return array{desde: string, hasta: string} más lo que pidan $reglas */
     public static function validar(Request $request, array $reglas = []): array
@@ -65,6 +69,7 @@ class ReporteChecador
                 'empresa' => $e->enterprise?->name ?? '',
                 'tipo' => '',
             ],
+            fn (Employee $e) => $this->empresaDeFestivos->origen($e),
             fn (array $ids) => $this->motivosDeIncidencias($ids, $desde, $hasta),
         );
     }
@@ -84,6 +89,7 @@ class ReporteChecador
                 'empresa' => '',
                 'tipo' => $e->employee_type ?? '',
             ],
+            fn () => $enterpriseId,
         );
     }
 
@@ -94,6 +100,7 @@ class ReporteChecador
         Builder $registros,
         string $llave,
         Closure $ficha,
+        Closure $origenFestivos,
         ?Closure $motivosPorDia = null,
     ): array {
         $fechas = array_map(
@@ -123,7 +130,10 @@ class ReporteChecador
 
         $motivos = $motivosPorDia ? $motivosPorDia($lista->modelKeys()) : [];
 
-        $filas = $lista->map(function ($empleado) use ($fechas, $porEmpleado, $motivos, $ficha) {
+        $festivos = $this->festivosPorOrigen($lista->map($origenFestivos)->unique()->all(), $desde, $hasta);
+
+        $filas = $lista->map(function ($empleado) use ($fechas, $porEmpleado, $motivos, $ficha, $festivos, $origenFestivos) {
+            $susFestivos = $festivos[$origenFestivos($empleado)];
             $suyos = ($porEmpleado[$empleado->id] ?? collect())->keyBy(fn ($r) => $r->date->toDateString());
             $ingreso = $empleado->hire_date ? Carbon::parse($empleado->hire_date)->toDateString() : null;
             // Un recontratado puede conservar la fecha de baja anterior: solo cuenta si sigue de baja.
@@ -137,11 +147,13 @@ class ReporteChecador
                 'nombre' => $empleado->full_name,
                 'clave' => trim((string) $empleado->checker_key) ?: 'N/A',
                 ...$ficha($empleado),
-                'dias' => array_map(function (string $fecha) use ($suyos, $motivos, $empleado, $ingreso, $baja) {
+                'dias' => array_map(function (string $fecha) use ($suyos, $motivos, $empleado, $ingreso, $baja, $susFestivos) {
                     $registro = $suyos[$fecha] ?? null;
                     $motivo = self::MOTIVOS_DE_ESTADO[$registro?->status] ?? $motivos[$empleado->id][$fecha] ?? null;
 
-                    return ['fecha' => $fecha, ...$this->celda($fecha, $registro, $motivo, $ingreso, $baja)];
+                    $festivo = isset($susFestivos[$fecha]);
+
+                    return ['fecha' => $fecha, ...$this->celda($fecha, $registro, $motivo, $festivo, $ingreso, $baja)];
                 }, $fechas),
             ];
         });
@@ -160,13 +172,17 @@ class ReporteChecador
      *
      * @return array{entrada: string, salida: string, horas: string}
      */
-    private function celda(string $fecha, ?object $registro, ?string $motivo, ?string $ingreso, ?string $baja): array
+    private function celda(string $fecha, ?object $registro, ?string $motivo, bool $festivo, ?string $ingreso, ?string $baja): array
     {
         $hoy = today()->toDateString();
         $entrada = $registro?->check_in;
         $salida = $registro?->check_out;
         $sinChecadas = ! $entrada && ! $salida;
         $fueraDeContrato = ($ingreso && $fecha < $ingreso) || ($baja && $fecha > $baja);
+        // El festivo no tapa otro motivo, ni la checada que le falte a quien sí trabajó.
+        if ($festivo && $sinChecadas) {
+            $motivo ??= 'FESTIVO';
+        }
 
         if ($sinChecadas && ($fueraDeContrato || $fecha > $hoy || ($fecha === $hoy && ! $motivo))) {
             return ['entrada' => '', 'salida' => '', 'horas' => ''];
@@ -188,6 +204,22 @@ class ReporteChecador
             'salida' => $salida ? $salida->format('H:i') : $falta,
             'horas' => $horas,
         ];
+    }
+
+    /** @return array<int, array<string, int>> [empresa de origen][fecha] */
+    private function festivosPorOrigen(array $origenes, string $desde, string $hasta): array
+    {
+        $porOrigen = [];
+        foreach ($origenes as $origen) {
+            $porOrigen[$origen] = Holiday::paraEmpresa($this->empresaDeFestivos->deEmpresa($origen))
+                ->whereBetween('date', [$desde, $hasta])
+                ->get(['date'])
+                ->pluck('date')
+                ->flip()
+                ->all();
+        }
+
+        return $porOrigen;
     }
 
     /** @return array<int, array<string, string>> [empleado][fecha] => motivo */
