@@ -18,7 +18,7 @@ class PreEmbarqueEmpaqueController extends Controller
         $query = PreEmbarqueEmpaque::with([
             'entity:id,name',
             'creator:id,name',
-            'detalles.produccion:id,numero_pallet,total_cajas,peso_neto_kg',
+            'detalles.produccion:id,numero_pallet,total_cajas,peso_neto_kg,tipo_venta',
         ])->withCount('detalles');
 
         if ($request->filled('temporada_id')) {
