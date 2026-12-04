@@ -2283,9 +2283,10 @@ class ProduccionEmpaqueController extends Controller
     }
 
     /**
-     * `etiqueta_grupo` del pallet y de cada entrada: el producto elegido en el grupo intercambiable
-     * «Etiqueta» de la receta (lo registrado en el consumo). Si no hay registro (pallet anterior al
-     * grupo o sin consumo aún), la alternativa predeterminada del grupo en la receta, o la única.
+     * `etiqueta_grupo` del pallet y de cada entrada: la MARCA del producto elegido en el grupo
+     * intercambiable «Etiqueta» de la receta (lo registrado en el consumo); si el producto no tiene
+     * marca, su nombre. Si no hay registro (pallet anterior al grupo o sin consumo aún), la de la
+     * alternativa predeterminada del grupo en la receta, o la única.
      * Sin grupo «Etiqueta» queda null y el front usa la marca del PLU como antes.
      * Requiere `alternativas` ya expuesto en el pallet y sus entradas. Dos consultas por llamada.
      */
@@ -2310,18 +2311,26 @@ class ProduccionEmpaqueController extends Controller
             }
         }
 
-        $nombres = DB::table('products')
-            ->whereIn('id', $productoIds->filter()->unique()->values()->all())
-            ->pluck('name', 'id');
+        // Lo que se muestra de cada producto de etiqueta: su marca o, sin marca, su nombre.
+        $marcaONombre = 'COALESCE(brands.name, products.name)';
+        $conMarca = fn ($q) => $q->leftJoin('brands', function ($j) {
+            $j->on('brands.id', '=', 'products.brand_id')->whereNull('brands.deleted_at');
+        });
 
-        $porReceta = RecipeItem::query()
+        $nombres = $conMarca(DB::table('products'))
+            ->whereIn('products.id', $productoIds->filter()->unique()->values()->all())
+            ->selectRaw("products.id, {$marcaONombre} as etiqueta")
+            ->pluck('etiqueta', 'id');
+
+        $porReceta = $conMarca(RecipeItem::query()
             ->whereIn('recipe_id', $recetaIds->filter()->unique()->values()->all())
             ->whereRaw('LOWER(TRIM(group_key)) = ?', [$grupo])
-            ->join('products', 'products.id', '=', 'recipe_items.product_id')
+            ->join('products', 'products.id', '=', 'recipe_items.product_id'))
             ->orderByDesc('recipe_items.is_default')
             ->orderBy('recipe_items.sort_order')
             ->orderBy('recipe_items.id')
-            ->get(['recipe_items.recipe_id', 'recipe_items.is_default', 'products.name as producto'])
+            ->selectRaw("recipe_items.recipe_id, recipe_items.is_default, {$marcaONombre} as producto")
+            ->get()
             ->groupBy('recipe_id')
             ->map(function (Collection $items) {
                 $primero = $items->first();

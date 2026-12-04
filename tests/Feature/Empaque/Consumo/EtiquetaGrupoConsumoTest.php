@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Empaque\Consumo;
 
+use App\Models\Brand;
 use App\Models\ProduccionEmpaque;
 use App\Models\Product;
 use App\Models\RecipeItem;
@@ -13,7 +14,8 @@ use Tests\TestCase;
 
 /**
  * Grupo intercambiable «Etiqueta» en la receta de empaque: la etiqueta elegida en el pallet
- * (o la predeterminada) es la que sale del inventario y la que muestra `etiqueta_grupo`.
+ * (o la predeterminada) es la que sale del inventario, y `etiqueta_grupo` muestra su MARCA
+ * (o su nombre, si el producto no tiene marca).
  */
 class EtiquetaGrupoConsumoTest extends TestCase
 {
@@ -36,7 +38,9 @@ class EtiquetaGrupoConsumoTest extends TestCase
 
         // La etiqueta fija de la receta pasa a ser la predeterminada del grupo «Etiqueta».
         $this->itemEtiqueta->update(['group_key' => 'Etiqueta', 'is_default' => true]);
+        // La alterna tiene marca (se muestra la marca); la predeterminada no (se muestra su nombre).
         $this->etiquetaAlterna = $this->insumoEmpaque('INS-ETI2', 'Etiqueta Splendid Farms');
+        $this->etiquetaAlterna->update(['brand_id' => Brand::create(['code' => 'MRC-SF', 'name' => 'Splendid Farms'])->id]);
         $this->itemEtiquetaAlterna = $this->renglonReceta($this->etiquetaAlterna, 242, RecipeItem::CONSUMO_POR_CAJA, ['group_key' => 'Etiqueta', 'is_default' => false]);
 
         foreach ([$this->tarima, $this->esquineros, $this->fleje, $this->grapa, $this->etiqueta, $this->etiquetaAlterna, $this->cajaB15, $this->cajaAlterna] as $insumo) {
@@ -81,7 +85,7 @@ class EtiquetaGrupoConsumoTest extends TestCase
     {
         $response = $this->crear(['alternativas' => $this->eligeEtiqueta($this->itemEtiquetaAlterna)]);
 
-        $response->assertCreated()->assertJsonPath('data.etiqueta_grupo', 'Etiqueta Splendid Farms');
+        $response->assertCreated()->assertJsonPath('data.etiqueta_grupo', 'Splendid Farms');
         $this->assertEqualsWithDelta(-242, $this->neto($this->etiquetaAlterna), 0.0001);
         $this->assertEqualsWithDelta(0, $this->neto($this->etiqueta), 0.0001);
         // La caja sigue con su predeterminada: elegir la etiqueta no toca otros grupos.
@@ -103,7 +107,7 @@ class EtiquetaGrupoConsumoTest extends TestCase
 
         $this->putJson(self::URL."/{$id}", ['alternativas' => $this->eligeEtiqueta($this->itemEtiquetaAlterna)])
             ->assertOk()
-            ->assertJsonPath('data.etiqueta_grupo', 'Etiqueta Splendid Farms');
+            ->assertJsonPath('data.etiqueta_grupo', 'Splendid Farms');
 
         $this->assertEqualsWithDelta(0, $this->neto($this->etiqueta), 0.0001);
         $this->assertEqualsWithDelta(-242, $this->neto($this->etiquetaAlterna), 0.0001);
@@ -127,7 +131,7 @@ class EtiquetaGrupoConsumoTest extends TestCase
 
         $listado = collect($this->getJson(self::URL)->assertOk()->json('data'))->firstWhere('id', $cola->id);
         $this->assertEqualsCanonicalizing(
-            ['Etiqueta térmica 4x2', 'Etiqueta Splendid Farms'],
+            ['Etiqueta térmica 4x2', 'Splendid Farms'],
             collect($listado['detalles'])->pluck('etiqueta_grupo')->all(),
         );
     }
