@@ -7,6 +7,7 @@ use App\Models\SfAttendanceRecord;
 use App\Models\SfEmployee;
 use App\Models\SfPositionAssignment;
 use App\Services\AttendanceSpreadsheetService;
+use App\Services\RH\ReporteChecador;
 use App\Services\SplendidFarms\SfAttendanceImportService;
 use App\Services\SplendidFarms\SfDailyPositionService;
 use App\Services\SplendidFarms\SfPayrollCalculator;
@@ -23,6 +24,19 @@ class SfAttendanceController extends Controller
         private readonly SfPayrollCalculator $payrollCalculator,
     )
     {
+    }
+
+    /**
+     * Reporte de checador: empleados × días con entrada, salida y horas.
+     */
+    public function checkerReport(Request $request, ReporteChecador $reporte): JsonResponse
+    {
+        $datos = ReporteChecador::validar($request, ['enterprise_id' => 'required|integer|exists:enterprises,id']);
+
+        return response()->json([
+            'success' => true,
+            'data' => $reporte->splendidFarms($datos['desde'], $datos['hasta'], (int) $datos['enterprise_id']),
+        ]);
     }
 
     public function index(Request $request): JsonResponse

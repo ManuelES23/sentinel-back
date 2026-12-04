@@ -460,6 +460,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 // Asistencia SF (importación por llave de checador y prenómina)
                 Route::prefix('asistencia')->group(function () {
                     Route::get('/', [App\Http\Controllers\Api\SplendidFarms\Administration\SfAttendanceController::class, 'index']);
+                    Route::get('reporte-checador', [App\Http\Controllers\Api\SplendidFarms\Administration\SfAttendanceController::class, 'checkerReport']);
                     Route::post('importar-excel', [App\Http\Controllers\Api\SplendidFarms\Administration\SfAttendanceController::class, 'importExcel']);
                     Route::get('nomina-resumen', [App\Http\Controllers\Api\SplendidFarms\Administration\SfAttendanceController::class, 'payrollSummary']);
                     Route::get('puestos-del-dia', [App\Http\Controllers\Api\SplendidFarms\Administration\SfAttendanceController::class, 'dailyPositions']);
@@ -1094,6 +1095,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::prefix('asistencia')->group(function () {
                 Route::get('dashboard', [App\Http\Controllers\Api\GrupoEsplendido\RH\AttendanceController::class, 'todayDashboard']);
                 Route::get('reporte', [App\Http\Controllers\Api\GrupoEsplendido\RH\AttendanceController::class, 'report']);
+                Route::get('reporte-checador', [App\Http\Controllers\Api\GrupoEsplendido\RH\AttendanceController::class, 'checkerReport']);
                 Route::post('importar-excel', [App\Http\Controllers\Api\GrupoEsplendido\RH\AttendanceController::class, 'importExcel']);
                 Route::get('nomina-resumen', [App\Http\Controllers\Api\GrupoEsplendido\RH\AttendanceController::class, 'payrollSummary']);
             });

@@ -1,0 +1,183 @@
+<?php
+
+namespace Tests\Feature\GrupoEsplendido\RH;
+
+use App\Models\AttendanceRecord;
+use App\Models\Employee;
+use App\Models\EmployeeIncident;
+use App\Models\IncidentType;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CreatesRhFixtures;
+use Tests\TestCase;
+
+/** Reporte de checador (formato del Excel) en RH Grupo Espléndido. */
+class ReporteChecadorTest extends TestCase
+{
+    use RefreshDatabase, CreatesRhFixtures;
+
+    private const URL = '/api/grupoesplendido/rh/asistencia/reporte-checador';
+
+    // Lunes a domingo; «hoy» es viernes 4.
+    private const RANGO = '?desde=2026-11-30&hasta=2026-12-06';
+
+    private int $empresaId;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo('2026-12-04 12:00:00');
+        [, $empresa] = $this->createAuthenticatedRhUser();
+        $this->empresaId = $empresa->id;
+    }
+
+    private function empleado(array $overrides = []): Employee
+    {
+        return $this->createEmployee($this->empresaId, array_merge(['hire_date' => '2025-01-01'], $overrides));
+    }
+
+    private function registro(Employee $empleado, string $fecha, ?string $entrada, ?string $salida, string $status = 'present'): void
+    {
+        AttendanceRecord::create([
+            'employee_id' => $empleado->id,
+            'date' => $fecha,
+            'check_in' => $entrada ? "$fecha $entrada" : null,
+            'check_out' => $salida ? (strlen($salida) > 5 ? $salida : "$fecha $salida") : null,
+            'status' => $status,
+        ]);
+    }
+
+    private function incidencia(Employee $empleado, string $categoria, string $desde, string $hasta, string $status = 'approved', ?string $nombre = null): void
+    {
+        $tipo = IncidentType::create([
+            'enterprise_id' => $this->empresaId,
+            'name' => $nombre ?? "Tipo $categoria",
+            'code' => substr(md5($categoria . $status . $desde . $nombre), 0, 10),
+            'category' => $categoria,
+            'affects_attendance' => true,
+        ]);
+
+        EmployeeIncident::create([
+            'employee_id' => $empleado->id,
+            'enterprise_id' => $this->empresaId,
+            'incident_type_id' => $tipo->id,
+            'start_date' => $desde,
+            'end_date' => $hasta,
+            'days' => 1,
+            'status' => $status,
+            'reason' => 'Prueba',
+        ]);
+    }
+
+    /** @return array<string, array<string, string>> celdas por fecha */
+    private function celdas(Employee $empleado, string $rango = self::RANGO): array
+    {
+        $data = $this->getJson(self::URL . $rango)->assertOk()->json('data');
+        $fila = collect($data['empleados'])->firstWhere('id', $empleado->id);
+        $this->assertNotNull($fila, 'El empleado no salió en el reporte');
+
+        return collect($fila['dias'])->keyBy('fecha')->all();
+    }
+
+    private function assertCelda(array $celdas, string $fecha, array $esperado): void
+    {
+        $celda = $celdas[$fecha];
+        $this->assertSame($esperado, [$celda['entrada'], $celda['salida'], $celda['horas']], "Fecha $fecha");
+    }
+
+    public function test_arma_las_celdas_como_el_excel(): void
+    {
+        $empleado = $this->empleado();
+        $this->registro($empleado, '2026-11-30', '08:00', '17:00');
+        $this->registro($empleado, '2026-12-01', null, '17:00');
+        $this->registro($empleado, '2026-12-03', '22:00', '2026-12-04 06:00');
+        $this->registro($empleado, '2026-12-04', '08:00', null);
+
+        $data = $this->getJson(self::URL . self::RANGO)->assertOk()->json('data');
+        $this->assertSame('2026-11-30', $data['dias'][0]);
+        $this->assertCount(7, $data['dias']);
+
+        $celdas = $this->celdas($empleado);
+        $this->assertCelda($celdas, '2026-11-30', ['08:00', '17:00', '9:00']);
+        $this->assertCelda($celdas, '2026-12-01', ['NO CHECÓ', '17:00', '0:00']);
+        $this->assertCelda($celdas, '2026-12-02', ['NO CHECÓ', 'NO CHECÓ', '0:00']);
+        $this->assertCelda($celdas, '2026-12-03', ['22:00', '06:00', '8:00']);
+        $this->assertCelda($celdas, '2026-12-04', ['08:00', '', '']);
+        $this->assertCelda($celdas, '2026-12-05', ['', '', '']);
+    }
+
+    public function test_motivos_en_lugar_de_no_checo(): void
+    {
+        $empleado = $this->empleado();
+        $this->registro($empleado, '2026-11-30', null, null, 'vacation');
+        $this->incidencia($empleado, 'illness', '2026-12-01', '2026-12-01');
+        $this->incidencia($empleado, 'permission', '2026-12-02', '2026-12-02', 'pending');
+        $this->incidencia($empleado, 'other', '2026-12-03', '2026-12-04', 'approved', 'Vacaciones adelantadas');
+
+        $celdas = $this->celdas($empleado);
+        $this->assertCelda($celdas, '2026-11-30', ['VACACIONES', 'VACACIONES', '0:00']);
+        $this->assertCelda($celdas, '2026-12-01', ['INCAPACIDAD', 'INCAPACIDAD', '0:00']);
+        $this->assertCelda($celdas, '2026-12-02', ['NO CHECÓ', 'NO CHECÓ', '0:00']);
+        $this->assertCelda($celdas, '2026-12-03', ['VACACIONES', 'VACACIONES', '0:00']);
+        // Hoy sin checadas pero con motivo: se muestra.
+        $this->assertCelda($celdas, '2026-12-04', ['VACACIONES', 'VACACIONES', '0:00']);
+    }
+
+    public function test_antes_del_ingreso_y_despues_de_la_baja_en_blanco(): void
+    {
+        $empleado = $this->empleado([
+            'hire_date' => '2026-12-01',
+            'termination_date' => '2026-12-02',
+            'status' => Employee::STATUS_TERMINATED,
+        ]);
+        // Dado de baja: solo sale porque tiene una checada en el rango.
+        $this->registro($empleado, '2026-12-02', '08:00', '17:00');
+
+        $celdas = $this->celdas($empleado);
+        $this->assertCelda($celdas, '2026-11-30', ['', '', '']);
+        $this->assertCelda($celdas, '2026-12-01', ['NO CHECÓ', 'NO CHECÓ', '0:00']);
+        $this->assertCelda($celdas, '2026-12-03', ['', '', '']);
+    }
+
+    public function test_quien_sale_y_con_que_datos(): void
+    {
+        $activo = $this->empleado(['first_name' => 'Álvaro', 'last_name' => 'Zeta', 'checker_key' => '157']);
+        $baja = $this->empleado(['status' => Employee::STATUS_TERMINATED]);
+        $bajaConChecada = $this->empleado(['status' => Employee::STATUS_TERMINATED, 'first_name' => 'Beto']);
+        $eliminado = $this->empleado(['first_name' => 'Carla']);
+        $this->registro($bajaConChecada, '2026-12-01', '08:00', null);
+        $this->registro($eliminado, '2026-12-01', '08:00', null);
+        $eliminado->delete();
+
+        $empleados = $this->getJson(self::URL . self::RANGO)->assertOk()->json('data.empleados');
+        $ids = array_column($empleados, 'id');
+
+        $this->assertNotContains($baja->id, $ids);
+        // Orden por nombre sin acentos: Álvaro va con la A.
+        $this->assertSame([$activo->id, $bajaConChecada->id, $eliminado->id], $ids);
+        $this->assertSame('157', $empleados[0]['clave']);
+        $this->assertSame('N/A', $empleados[1]['clave']);
+        $this->assertNotSame('', $empleados[0]['empresa']);
+    }
+
+    public function test_las_horas_cuadran_con_lo_que_se_ve_aunque_haya_segundos(): void
+    {
+        $empleado = $this->empleado();
+        $this->registro($empleado, '2026-12-01', '08:00:40', '2026-12-01 17:00:10');
+
+        $this->assertCelda($this->celdas($empleado), '2026-12-01', ['08:00', '17:00', '9:00']);
+    }
+
+    public function test_un_recontratado_con_fecha_de_baja_vieja_no_queda_en_blanco(): void
+    {
+        $empleado = $this->empleado(['termination_date' => '2026-01-15', 'status' => Employee::STATUS_ACTIVE]);
+
+        $this->assertCelda($this->celdas($empleado), '2026-12-01', ['NO CHECÓ', 'NO CHECÓ', '0:00']);
+    }
+
+    public function test_rechaza_rango_invalido(): void
+    {
+        $this->getJson(self::URL . '?desde=2026-11-01&hasta=2026-12-02')->assertStatus(422)->assertJsonValidationErrors('hasta');
+        $this->getJson(self::URL . '?desde=2026-12-02&hasta=2026-12-01')->assertStatus(422)->assertJsonValidationErrors('hasta');
+        $this->getJson(self::URL . '?desde=2026-11-01&hasta=2026-12-01')->assertOk();
+    }
+}

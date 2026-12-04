@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Services\AttendanceSpreadsheetService;
+use App\Services\RH\ReporteChecador;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -338,6 +339,19 @@ class AttendanceController extends Controller
                 ],
                 'report' => $report,
             ],
+        ]);
+    }
+
+    /**
+     * Reporte de checador: empleados × días con entrada, salida y horas.
+     */
+    public function checkerReport(Request $request, ReporteChecador $reporte): JsonResponse
+    {
+        $datos = ReporteChecador::validar($request);
+
+        return response()->json([
+            'success' => true,
+            'data' => $reporte->grupoEsplendido($datos['desde'], $datos['hasta']),
         ]);
     }
 
