@@ -330,6 +330,7 @@ class DestinoPalletTest extends TestCase
 
         $this->assertSame('nacional', $pallet->fresh()->tipo_venta);
     }
+
     // ---- pre-embarque y embarque ----
 
     private const EMPAQUE = '/api/splendidfarms/operacion-agricola/empaque';
