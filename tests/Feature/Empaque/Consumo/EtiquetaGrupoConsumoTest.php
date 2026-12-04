@@ -3,6 +3,8 @@
 namespace Tests\Feature\Empaque\Consumo;
 
 use App\Models\Brand;
+use App\Models\EmbarqueEmpaque;
+use App\Models\EmbarqueEmpaqueDetalle;
 use App\Models\ProduccionEmpaque;
 use App\Models\Product;
 use App\Models\RecipeItem;
@@ -134,5 +136,29 @@ class EtiquetaGrupoConsumoTest extends TestCase
             ['Etiqueta térmica 4x2', 'Splendid Farms'],
             collect($listado['detalles'])->pluck('etiqueta_grupo')->all(),
         );
+    }
+    public function test_los_pallets_de_un_embarque_traen_la_etiqueta_del_grupo(): void
+    {
+        $elegida = $this->crear(['alternativas' => $this->eligeEtiqueta($this->itemEtiquetaAlterna)])->assertCreated()->json('data.id');
+        $predeterminada = $this->crear()->assertCreated()->json('data.id');
+
+        $embarque = EmbarqueEmpaque::create([
+            'temporada_id' => $this->temporada->id,
+            'entity_id' => $this->entity->id,
+            'folio_embarque' => 'EMB-ETQ-1',
+            'tipo_venta' => 'exportacion',
+            'fecha_embarque' => '2026-02-05',
+            'status' => 'programado',
+        ]);
+        foreach ([$elegida, $predeterminada] as $produccionId) {
+            EmbarqueEmpaqueDetalle::create(['embarque_id' => $embarque->id, 'produccion_id' => $produccionId, 'cajas' => 240, 'peso_kg' => 1000]);
+        }
+
+        $esperado = [$elegida => 'Splendid Farms', $predeterminada => 'Etiqueta térmica 4x2'];
+        $porPallet = fn (array $e) => collect($e['detalles'])->mapWithKeys(fn ($d) => [$d['produccion']['id'] => $d['produccion']['etiqueta_grupo']])->all();
+
+        $listado = collect($this->getJson('/api/splendidfarms/operacion-agricola/empaque/embarques')->assertOk()->json('data'))->firstWhere('id', $embarque->id);
+        $this->assertEquals($esperado, $porPallet($listado));
+        $this->assertEquals($esperado, $porPallet($this->getJson("/api/splendidfarms/operacion-agricola/empaque/embarques/{$embarque->id}")->assertOk()->json('data')));
     }
 }

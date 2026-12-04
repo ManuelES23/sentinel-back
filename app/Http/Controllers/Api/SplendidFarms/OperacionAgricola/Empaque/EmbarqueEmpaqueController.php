@@ -12,6 +12,7 @@ use App\Models\ProduccionEmpaqueDetalle;
 use App\Models\RecipeItem;
 use App\Models\Temporada;
 use App\Services\Empaque\ConsumoProduccion;
+use App\Services\Empaque\EtiquetaGrupoEmpaque;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -86,6 +87,7 @@ class EmbarqueEmpaqueController extends Controller
 
         $embarques = $query->orderByDesc('fecha_embarque')->orderByDesc('id')->get();
         $embarques->each(fn (EmbarqueEmpaque $embarque) => $this->hydrateEmbarqueLots($embarque));
+        $this->exponerEtiquetaDeGrupo($embarques);
 
         return response()->json(['success' => true, 'data' => $embarques]);
     }
@@ -282,6 +284,7 @@ class EmbarqueEmpaqueController extends Controller
 
         $embarque->load($this->eagerLoad);
         $this->hydrateEmbarqueLots($embarque);
+        $this->exponerEtiquetaDeGrupo(collect([$embarque]));
 
         return response()->json([
             'success' => true,
@@ -295,6 +298,7 @@ class EmbarqueEmpaqueController extends Controller
     {
         $embarque->load($this->eagerLoad);
         $this->hydrateEmbarqueLots($embarque);
+        $this->exponerEtiquetaDeGrupo(collect([$embarque]));
 
         return response()->json(['success' => true, 'data' => $embarque]);
     }
@@ -349,6 +353,7 @@ class EmbarqueEmpaqueController extends Controller
         $embarque->update($validated);
         $embarque->load($this->eagerLoad);
         $this->hydrateEmbarqueLots($embarque);
+        $this->exponerEtiquetaDeGrupo(collect([$embarque]));
 
         return response()->json([
             'success' => true,
@@ -391,6 +396,17 @@ class EmbarqueEmpaqueController extends Controller
         $embarque->update(['status' => $validated['status']]);
 
         return $this->respuestaCorta($embarque, 'Estado actualizado');
+    }
+
+    /**
+     * `etiqueta_grupo` en el pallet de cada renglón y en sus entradas (la marca de la etiqueta del
+     * grupo «Etiqueta»), igual que en Producción. Una sola pasada para todos los embarques.
+     */
+    private function exponerEtiquetaDeGrupo(\Illuminate\Support\Collection $embarques): void
+    {
+        app(EtiquetaGrupoEmpaque::class)->exponer(
+            $embarques->flatMap(fn (EmbarqueEmpaque $e) => $e->detalles->pluck('produccion'))->filter()->values()
+        );
     }
 
     private function respuestaCorta(EmbarqueEmpaque $embarque, string $mensaje): JsonResponse
