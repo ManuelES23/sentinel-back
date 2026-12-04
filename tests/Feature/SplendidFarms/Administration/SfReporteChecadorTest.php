@@ -3,6 +3,7 @@
 namespace Tests\Feature\SplendidFarms\Administration;
 
 use App\Models\Enterprise;
+use App\Models\Holiday;
 use App\Models\SfAttendanceRecord;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\CreatesSfPersonalFixtures;
@@ -48,6 +49,23 @@ class SfReporteChecadorTest extends TestCase
             ['fecha' => '2026-12-01', 'entrada' => '06:30', 'salida' => '15:45', 'horas' => '9:15'],
             $empleados[0]['dias'][1],
         );
+    }
+
+    public function test_festivos_de_la_empresa_o_de_la_que_sigue(): void
+    {
+        $this->travelTo('2026-12-04 12:00:00');
+        [, $empresa] = $this->createAuthenticatedUserWithEnterprise();
+        $otra = Enterprise::create(['name' => 'Otra', 'slug' => 'otra', 'description' => 'x', 'is_active' => true]);
+        $this->createSfEmployee($empresa->id, ['hire_date' => '2025-01-01']);
+
+        Holiday::create(['date' => '2026-11-30', 'name' => 'Propio', 'enterprise_id' => $empresa->id]);
+        Holiday::create(['date' => '2026-12-01', 'name' => 'Ajeno', 'enterprise_id' => $otra->id]);
+
+        $url = self::URL . "?desde=2026-11-30&hasta=2026-12-01&enterprise_id={$empresa->id}";
+        $this->assertSame(['FESTIVO', 'NO CHECÓ'], array_column($this->getJson($url)->json('data.empleados.0.dias'), 'entrada'));
+
+        Enterprise::whereKey($empresa->id)->update(['holiday_source_enterprise_id' => $otra->id]);
+        $this->assertSame(['NO CHECÓ', 'FESTIVO'], array_column($this->getJson($url)->json('data.empleados.0.dias'), 'entrada'));
     }
 
     public function test_exige_la_empresa(): void
