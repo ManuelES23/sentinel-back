@@ -13,8 +13,17 @@ class EmbarqueEmpaque extends Model
 
     protected $table = 'embarques_empaque';
 
-    /** Estados que se eligen desde la acción «Estado» de la lista (cancelar = eliminar el embarque). */
-    public const ESTADOS_EDITABLES = ['programado', 'cargando', 'en_transito', 'entregado'];
+    /**
+     * El estado lo pone el sistema: «Programado» y «Cargando» son del pre-embarque (sin tarimas /
+     * con tarimas escaneadas) y un embarque registrado, con o sin manifiesto, nace «En tránsito».
+     */
+    public const ESTADO_AL_REGISTRAR = 'en_transito';
+
+    /** Lo único que se elige a mano desde la acción «Estado» (cancelar = eliminar el embarque). */
+    public const ESTADOS_EDITABLES = ['en_transito', 'entregado'];
+
+    /** Estados que solo pone el sistema (el pre-embarque); un embarque ya no los toma. */
+    public const ESTADOS_DEL_SISTEMA = ['programado', 'cargando'];
 
     protected $fillable = [
         'temporada_id', 'entity_id', 'folio_embarque', 'manifiesto', 'genera_manifiesto',

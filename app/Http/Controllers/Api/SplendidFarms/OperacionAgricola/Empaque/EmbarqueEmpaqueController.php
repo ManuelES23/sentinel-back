@@ -130,6 +130,7 @@ class EmbarqueEmpaqueController extends Controller
             'genera_manifiesto' => 'nullable|boolean',
             'tipo_venta' => 'required|in:exportacion,nacional',
             'fecha_embarque' => 'required|date',
+            // Un front viejo aún manda `status`: se acepta y se ignora (ver ESTADO_AL_REGISTRAR).
             'status' => 'nullable|in:programado,cargando,en_transito,entregado,cancelado',
             'observaciones' => 'nullable|string',
 
@@ -187,7 +188,8 @@ class EmbarqueEmpaqueController extends Controller
         ]);
 
         $validated['destino'] = $this->destinoActivo((int) $validated['destino_embarque_id'])->nombre;
-        $validated['status'] = $validated['status'] ?? 'programado';
+        // Registrado (con o sin manifiesto) = ya salió: «En tránsito». «Entregado» se marca a mano.
+        $validated['status'] = EmbarqueEmpaque::ESTADO_AL_REGISTRAR;
         $validated['created_by'] = $request->user()->id;
 
         $palletsInput = $validated['pallets'];
@@ -309,7 +311,6 @@ class EmbarqueEmpaqueController extends Controller
             'manifiesto' => 'nullable|string|max:200',
             'tipo_venta' => 'sometimes|in:exportacion,nacional',
             'fecha_embarque' => 'sometimes|date',
-            'status' => 'nullable|in:programado,cargando,en_transito,entregado,cancelado',
             'observaciones' => 'nullable|string',
             'factura' => 'nullable|string|max:100',
             // Empresa snapshot
@@ -350,6 +351,8 @@ class EmbarqueEmpaqueController extends Controller
             'espacios_caja' => 'nullable|integer|min:1|max:50',
         ]);
 
+        // El estado no se edita aquí (lo pone el sistema o la acción «Estado»): `status` ya no está
+        // en la validación, así que un front viejo que lo reenvía no regresa el embarque a «Programado».
         $embarque->update($validated);
         $embarque->load($this->eagerLoad);
         $this->hydrateEmbarqueLots($embarque);
@@ -381,16 +384,21 @@ class EmbarqueEmpaqueController extends Controller
     }
 
     /**
-     * Avanza (o regresa) el estado del embarque. «Cancelado» no se elige aquí: para
-     * cancelar se elimina el embarque, que regresa sus tarimas a un pre-embarque.
+     * Marca el embarque «Entregado» o lo regresa a «En tránsito»; lo demás lo pone el sistema.
+     * «Cancelado» no se elige aquí: para cancelar se elimina el embarque, que regresa sus
+     * tarimas a un pre-embarque.
      */
     public function cambiarEstado(Request $request, EmbarqueEmpaque $embarque): JsonResponse
     {
+        $delSistema = in_array($request->input('status'), EmbarqueEmpaque::ESTADOS_DEL_SISTEMA, true);
+
         $validated = $request->validate([
             'status' => 'required|in:'.implode(',', EmbarqueEmpaque::ESTADOS_EDITABLES),
         ], [
             'status.required' => 'Elige el estado del embarque.',
-            'status.in' => 'Ese estado no se puede elegir. Para cancelar un embarque, elimínalo.',
+            'status.in' => $delSistema
+                ? 'Ese estado lo pone el sistema: un embarque registrado va «En tránsito» y solo se marca «Entregado».'
+                : 'Ese estado no se puede elegir. Para cancelar un embarque, elimínalo.',
         ]);
 
         $embarque->update(['status' => $validated['status']]);

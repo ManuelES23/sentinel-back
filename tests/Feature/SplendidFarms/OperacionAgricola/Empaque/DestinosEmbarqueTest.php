@@ -192,8 +192,8 @@ class DestinosEmbarqueTest extends TestCase
 
         $this->patchJson(self::EMBARQUES.'/'.$embarque->id.'/estado', ['status' => 'en_transito'])
             ->assertOk()->assertJsonPath('data.status', 'en_transito');
-        $this->patchJson(self::EMBARQUES.'/'.$embarque->id.'/estado', ['status' => 'programado'])
-            ->assertOk()->assertJsonPath('data.status', 'programado');
+        $this->patchJson(self::EMBARQUES.'/'.$embarque->id.'/estado', ['status' => 'entregado'])
+            ->assertOk()->assertJsonPath('data.status', 'entregado');
 
         $this->patchJson(self::EMBARQUES.'/'.$embarque->id.'/estado', ['status' => 'cancelado'])
             ->assertStatus(422)
@@ -201,6 +201,6 @@ class DestinosEmbarqueTest extends TestCase
         $this->patchJson(self::EMBARQUES.'/'.$embarque->id.'/estado', [])
             ->assertStatus(422)->assertJsonValidationErrors('status');
 
-        $this->assertSame('programado', $embarque->fresh()->status);
+        $this->assertSame('entregado', $embarque->fresh()->status);
     }
 }
