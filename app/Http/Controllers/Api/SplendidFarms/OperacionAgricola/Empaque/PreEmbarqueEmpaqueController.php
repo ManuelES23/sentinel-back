@@ -212,6 +212,58 @@ class PreEmbarqueEmpaqueController extends Controller
     }
 
     /**
+     * Cambiar el número de posiciones (espacios en caja) mientras se escanea.
+     * Se puede subir o bajar, pero nunca por debajo de una posición ocupada.
+     */
+    public function updateEspacios(Request $request, PreEmbarqueEmpaque $preEmbarque)
+    {
+        $validated = $request->validate([
+            'espacios_caja' => 'required|integer|min:1|max:50',
+        ]);
+
+        $nuevo = (int) $validated['espacios_caja'];
+
+        $resultado = DB::transaction(function () use ($preEmbarque, $nuevo) {
+            // Bloquear el pre-embarque para que no se cruce con un escaneo simultáneo.
+            $pre = PreEmbarqueEmpaque::whereKey($preEmbarque->id)->lockForUpdate()->first();
+
+            if ($pre->status !== 'abierto') {
+                return ['error' => 'Este pre-embarque ya no está abierto'];
+            }
+
+            $ultimaOcupada = (int) $pre->detalles()->max('posicion_carga');
+            if ($nuevo < $ultimaOcupada) {
+                return ['error' => "No se puede bajar a {$nuevo} posiciones: la posición {$ultimaOcupada} tiene un pallet. Quítalo o cámbialo de lugar primero."];
+            }
+
+            $pre->update(['espacios_caja' => $nuevo]);
+
+            return ['pre' => $pre];
+        });
+
+        if (isset($resultado['error'])) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $resultado['error'],
+            ], 422);
+        }
+
+        $pre = $resultado['pre'];
+        $escaneados = $pre->detalles()->count();
+
+        return response()->json([
+            'success' => true,
+            'message' => "Pre-embarque ajustado a {$pre->espacios_caja} posiciones",
+            'data' => [
+                'id' => $pre->id,
+                'espacios_caja' => $pre->espacios_caja,
+                'total_escaneados' => $escaneados,
+                'espacios_restantes' => $pre->espacios_caja - $escaneados,
+            ],
+        ]);
+    }
+
+    /**
      * Quitar un pallet del pre-embarque sin compactar posiciones.
      */
     public function removePallet(PreEmbarqueEmpaque $preEmbarque, $produccionId)

@@ -804,6 +804,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::apiResource('pre-embarques', App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class)
                     ->parameters(['pre-embarques' => 'preEmbarque'])
                     ->except(['update']);
+                Route::patch('pre-embarques/{preEmbarque}/espacios', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class, 'updateEspacios']);
                 Route::post('pre-embarques/{preEmbarque}/scan', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class, 'scanPallet']);
                 Route::delete('pre-embarques/{preEmbarque}/pallets/{produccion}', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class, 'removePallet']);
                 Route::post('pre-embarques/{preEmbarque}/swap-pallets', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class, 'swapPallets']);
