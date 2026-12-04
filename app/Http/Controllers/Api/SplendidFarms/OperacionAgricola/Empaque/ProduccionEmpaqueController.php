@@ -2066,20 +2066,43 @@ class ProduccionEmpaqueController extends Controller
             return false;
         }
 
-        $productos = RecipeItem::whereIn('id', array_values($pedidas))->pluck('product_id', 'id');
+        $pedidos = RecipeItem::whereIn('id', array_values($pedidas))->get(['id', 'recipe_id', 'group_key', 'product_id', 'is_default'])->keyBy('id');
 
         foreach ($pedidas as $grupo => $itemId) {
             $registrados = $registradas[$this->claveGrupo($grupo)] ?? null;
             if ($registrados === null) {
+                // Grupo sin registro en el pallet (se creó en la receta después de empacarlo): elegir
+                // otra alternativa SÍ es un cambio; la predeterminada (o la única) es lo que ya se ve.
+                if (! $this->esLaPredeterminada($pedidos->get($itemId))) {
+                    return true;
+                }
                 continue;
             }
-            $producto = $productos->get($itemId);
+            $producto = $pedidos->get($itemId)?->product_id;
             if ($producto === null || ! in_array((int) $producto, $registrados, true)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** El renglón es la alternativa predeterminada de su grupo, o la única del grupo en su receta. */
+    private function esLaPredeterminada(?RecipeItem $item): bool
+    {
+        if ($item === null) {
+            return false;
+        }
+        if ($item->is_default) {
+            return true;
+        }
+        $grupo = $this->claveGrupo($item->group_key);
+
+        return RecipeItem::where('recipe_id', $item->recipe_id)
+            ->whereNotNull('group_key')
+            ->get(['group_key'])
+            ->filter(fn (RecipeItem $i) => $this->claveGrupo($i->group_key) === $grupo)
+            ->count() === 1;
     }
 
     /** Pallet sin entradas: por caja + al armar; si está cerrado, también al cerrar. */

@@ -6,6 +6,7 @@ use App\Models\Brand;
 use App\Models\EmbarqueEmpaque;
 use App\Models\EmbarqueEmpaqueDetalle;
 use App\Models\ProduccionEmpaque;
+use App\Models\ProduccionEmpaqueConsumo;
 use App\Models\Product;
 use App\Models\RecipeItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -76,6 +77,29 @@ class EtiquetaGrupoConsumoTest extends TestCase
             'clasificacion' => 'convencional',
             'is_cola' => false,
         ], $datos));
+    }
+
+    /** La receta como estaba antes de crear el grupo: la etiqueta era un ingrediente fijo y no había alterna. */
+    private function recetaSinGrupoEtiqueta(): void
+    {
+        $this->itemEtiqueta->update(['group_key' => null, 'is_default' => false]);
+        $this->itemEtiquetaAlterna->delete();
+    }
+
+    /** Se crea el grupo «Etiqueta» en la receta, con los pallets ya hechos. */
+    private function crearGrupoEtiqueta(): void
+    {
+        $this->itemEtiqueta->update(['group_key' => 'Etiqueta', 'is_default' => true]);
+        $this->itemEtiquetaAlterna = $this->renglonReceta($this->etiquetaAlterna, 242, RecipeItem::CONSUMO_POR_CAJA, ['group_key' => 'Etiqueta', 'is_default' => false]);
+    }
+
+    /** Lo que manda el formulario al editar: la elección de CADA grupo de la receta. */
+    private function formulario(RecipeItem $etiqueta): array
+    {
+        return [
+            ['grupo' => 'Etiqueta', 'recipe_item_id' => $etiqueta->id],
+            ['grupo' => 'Caja', 'recipe_item_id' => $this->itemCaja->id],
+        ];
     }
 
     private function eligeEtiqueta(RecipeItem $item): array
@@ -160,5 +184,59 @@ class EtiquetaGrupoConsumoTest extends TestCase
         $listado = collect($this->getJson('/api/splendidfarms/operacion-agricola/empaque/embarques')->assertOk()->json('data'))->firstWhere('id', $embarque->id);
         $this->assertEquals($esperado, $porPallet($listado));
         $this->assertEquals($esperado, $porPallet($this->getJson("/api/splendidfarms/operacion-agricola/empaque/embarques/{$embarque->id}")->assertOk()->json('data')));
+    }
+    public function test_un_pallet_hecho_antes_del_grupo_guarda_la_etiqueta_elegida(): void
+    {
+        $this->recetaSinGrupoEtiqueta();
+        $id = $this->crear()->assertCreated()->json('data.id');
+        $this->crearGrupoEtiqueta();
+
+        $this->putJson(self::URL."/{$id}", ['alternativas' => $this->formulario($this->itemEtiquetaAlterna)])
+            ->assertOk()
+            ->assertJsonPath('data.etiqueta_grupo', 'Splendid Farms');
+
+        $this->assertEqualsWithDelta(0, $this->neto($this->etiqueta), 0.0001);
+        $this->assertEqualsWithDelta(-242, $this->neto($this->etiquetaAlterna), 0.0001);
+        $this->assertEqualsWithDelta(-240, $this->neto($this->cajaB15), 0.0001);
+        $listado = collect($this->getJson(self::URL)->assertOk()->json('data'))->firstWhere('id', $id);
+        $this->assertSame('Splendid Farms', $listado['etiqueta_grupo']);
+    }
+
+    public function test_editar_otro_dato_de_un_pallet_previo_al_grupo_no_mueve_el_inventario(): void
+    {
+        $this->recetaSinGrupoEtiqueta();
+        $id = $this->crear()->assertCreated()->json('data.id');
+        $this->crearGrupoEtiqueta();
+        $renglones = ProduccionEmpaqueConsumo::where('produccion_id', $id)->orderBy('id')->get(['id', 'product_id', 'cantidad', 'cantidad_devuelta'])->toArray();
+
+        // El formulario manda la predeterminada del grupo nuevo aunque nadie la tocó.
+        $this->putJson(self::URL."/{$id}", ['peso_neto_kg' => 980, 'alternativas' => $this->formulario($this->itemEtiqueta)])
+            ->assertOk()
+            ->assertJsonPath('data.etiqueta_grupo', 'Etiqueta térmica 4x2');
+
+        $this->assertSame($renglones, ProduccionEmpaqueConsumo::where('produccion_id', $id)->orderBy('id')->get(['id', 'product_id', 'cantidad', 'cantidad_devuelta'])->toArray());
+        $this->assertEqualsWithDelta(-242, $this->neto($this->etiqueta), 0.0001);
+    }
+
+    public function test_una_entrada_hecha_antes_del_grupo_guarda_la_etiqueta_elegida(): void
+    {
+        $this->recetaSinGrupoEtiqueta();
+        $cola = ProduccionEmpaque::findOrFail($this->crear(['total_cajas' => 60, 'is_cola' => true])->assertCreated()->json('data.id'));
+        $this->postJson(self::URL."/{$cola->id}/completar-cola", [
+            'proceso_id' => $this->procesoId,
+            'fecha_produccion' => '2026-02-04',
+            'total_cajas' => 180,
+            'peso_neto_kg' => 720,
+        ])->assertOk();
+        $this->crearGrupoEtiqueta();
+        $entrada = $cola->detalles()->where('total_cajas', 180)->firstOrFail();
+
+        $this->patchJson(self::URL."/{$cola->id}/detalle/{$entrada->id}", ['alternativas' => $this->formulario($this->itemEtiquetaAlterna)])
+            ->assertOk();
+
+        $this->assertEqualsWithDelta(-60.5, $this->neto($this->etiqueta), 0.0001);
+        $this->assertEqualsWithDelta(-181.5, $this->neto($this->etiquetaAlterna), 0.0001);
+        $listado = collect($this->getJson(self::URL)->assertOk()->json('data'))->firstWhere('id', $cola->id);
+        $this->assertSame('Splendid Farms', collect($listado['detalles'])->firstWhere('id', $entrada->id)['etiqueta_grupo']);
     }
 }
