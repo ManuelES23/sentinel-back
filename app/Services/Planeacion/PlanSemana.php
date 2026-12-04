@@ -63,7 +63,8 @@ class PlanSemana
         $programas->load([
             'cortes' => fn ($q) => $q->orderBy('dia')->orderBy('id'),
             'cortes.etapa:id,lote_id,nombre,codigo',
-            'cortes.etapa.lote:id,nombre',
+            'cortes.etapa.lote:id,nombre,productor_id',
+            'cortes.etapa.lote.productor:id,nombre,apellido',
             'sobrantes' => fn ($q) => $q->orderBy('id'),
             'sobrantes.variedades:id',
             'rendimientos',

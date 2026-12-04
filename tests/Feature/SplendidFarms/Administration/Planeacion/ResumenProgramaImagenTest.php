@@ -4,7 +4,10 @@ namespace Tests\Feature\SplendidFarms\Administration\Planeacion;
 
 use App\Mail\Planeacion\ProgramaSemanalMail;
 use App\Models\ActivityLog;
+use App\Models\Etapa;
+use App\Models\Lote;
 use App\Models\Planeacion\ProgramaEmbarque;
+use App\Models\Productor;
 use App\Models\Planeacion\ProgramaSemanal;
 use App\Services\Planeacion\DestinatariosPrograma;
 use App\Services\Planeacion\ExportadorProgramaExcel;
@@ -200,6 +203,46 @@ class ResumenProgramaImagenTest extends TestCase
         $this->assertCount(8, $r['columnas']);
         $this->assertSame('S', end($r['columnas'])['letra']);
         $this->assertSame('23 – 28 nov 2026', $r['rango']);
+    }
+
+    public function test_campo_lleva_las_iniciales_de_los_productores_de_cada_dia_y_su_leyenda(): void
+    {
+        // Sin cortes con etapa no hay iniciales ni leyenda.
+        $antes = $this->resumen(null);
+        $this->assertNull($this->fila($antes, 'Campo · hectáreas', 'Amarillo')['debajo']);
+        $this->assertSame([], $antes['productores']);
+        $altoSin = getimagesizefromstring((new ImagenResumenPrograma)->png($antes, 'x'))[1];
+
+        $otro = Productor::create(['nombre' => 'Agrícola', 'apellido' => 'Monichal', 'tipo' => Productor::TIPO_EXTERNO, 'is_active' => true]);
+        $loteOtro = Lote::create(['productor_id' => $otro->id, 'nombre' => 'La Loma', 'superficie' => 100, 'is_active' => true]);
+        $this->temporada->lotes()->attach($loteOtro->id, ['cultivo_id' => $this->cultivo->id, 'is_active' => true]);
+        $deJuan = $this->crearEtapa('Amarillo', 40);
+        $deMonichal = Etapa::create(['lote_id' => $loteOtro->id, 'nombre' => 'E1', 'codigo' => 'LL-E1', 'superficie' => 40,
+            'variedad_id' => $this->variedades['Amarillo']->id, 'orden' => 1, 'is_active' => true, 'fecha_siembra_estimada' => '2026-08-20']);
+
+        // Martes: más hectáreas de Monichal (va primero); miércoles solo Juan; el viernes anterior, Monichal.
+        $this->corte($this->wk48, 'Amarillo', 1, 2, $deJuan);
+        $this->corte($this->wk48, 'Amarillo', 1, 6, $deMonichal);
+        $this->corte($this->wk48, 'Amarillo', 2, 4, $deJuan);
+        $wk47 = ProgramaSemanal::create(['lunes' => '2026-11-16']);
+        $this->corte($wk47, 'Amarillo', 4, 3, $deMonichal);
+
+        $r = $this->resumen($wk47);
+
+        $amarillo = $this->fila($r, 'Campo · hectáreas', 'Amarillo');
+        // V y S de WK47, luego L–D de WK48. Los cortes sin etapa no tienen productor.
+        $this->assertSame(['AM', null, null, 'AM · JP', 'JP', null, null, null, null], $amarillo['debajo']);
+        $this->assertNull($this->fila($r, 'Campo · hectáreas', 'Bicolor')['debajo']);
+        $this->assertNull($this->fila($r, 'Cajas producidas', 'Amarillo')['debajo']);
+
+        $this->assertSame([
+            ['iniciales' => 'AM', 'nombre' => 'Agrícola Monichal'],
+            ['iniciales' => 'JP', 'nombre' => 'Juan Pérez'],
+        ], $r['productores']);
+
+        // La fila con iniciales es más alta: la imagen crece.
+        $altoCon = getimagesizefromstring((new ImagenResumenPrograma)->png($r, 'x'))[1];
+        $this->assertGreaterThan($altoSin, $altoCon);
     }
 
     public function test_la_imagen_es_un_png_del_ancho_de_sus_columnas(): void

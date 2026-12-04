@@ -206,6 +206,24 @@ class ProgramaSemanalTest extends TestCase
         $this->assertSame(0, ProgramaSemanal::count());
     }
 
+    public function test_cada_corte_trae_el_productor_de_su_lote_y_sus_iniciales(): void
+    {
+        $etapa = $this->crearEtapa('Blanco', 8);
+        $p = ProgramaSemanal::create(['lunes' => '2026-11-23']);
+        $conEtapa = $this->corte($p, 'Blanco', 0, 2, $etapa);
+        $sinEtapa = $this->corte($p, 'Amarillo', 1, 3);
+
+        $cortes = collect($this->semana('2026-11-23')->assertOk()->json('data.cortes'));
+
+        $c = $cortes->firstWhere('id', $conEtapa->id);
+        $this->assertSame('Juan Pérez', $c['productor']);
+        $this->assertSame('JP', $c['productor_iniciales']);
+
+        $s = $cortes->firstWhere('id', $sinEtapa->id);
+        $this->assertNull($s['productor']);
+        $this->assertNull($s['productor_iniciales']);
+    }
+
     public function test_etapas_de_la_semana_con_ha_disponibles_y_proxima(): void
     {
         $proxima = $this->crearEtapa('Blanco', 8, ['fecha_cosecha_estimada' => '2026-11-30']);
@@ -226,6 +244,7 @@ class ProgramaSemanalTest extends TestCase
         $this->assertSame($this->lote->id, $e['lote_id']);
         $this->assertSame('El Carrizo', $e['lote_nombre']);
         $this->assertSame('Juan Pérez', $e['productor']);
+        $this->assertSame('JP', $e['productor_iniciales']);
         $this->assertSame('Zona Norte', $e['zona']);
         $this->assertSame($proxima->nombre, $e['etapa_nombre']);
         $this->assertSame($proxima->codigo, $e['codigo']);
