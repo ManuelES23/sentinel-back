@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\SplendidFarms\OperacionAgricola\Empaque;
 
+use App\Models\DestinoEmbarque;
 use App\Models\ProduccionEmpaque;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -328,5 +329,76 @@ class DestinoPalletTest extends TestCase
             ->assertStatus(422)->assertJsonValidationErrors('ids.1');
 
         $this->assertSame('nacional', $pallet->fresh()->tipo_venta);
+    }
+    // ---- pre-embarque y embarque ----
+
+    private const EMPAQUE = '/api/splendidfarms/operacion-agricola/empaque';
+
+    /** Pallet nacional en cuarto frío, listo para escanear o embarcar. */
+    private function palletEnCuartoFrio(): ProduccionEmpaque
+    {
+        $pallet = $this->crearOk(['tipo_venta' => 'nacional']);
+        DB::table('produccion_empaque')->where('id', $pallet->id)->update(['en_cuarto_frio' => true]);
+
+        return $pallet->fresh();
+    }
+
+    public function test_pre_embarque_incluye_tipo_venta_en_todas_sus_respuestas(): void
+    {
+        $pallet = $this->palletEnCuartoFrio();
+        $consulta = "?temporada_id={$this->temporada->id}&entity_id={$this->entity->id}";
+
+        $disponibles = collect($this->getJson(self::EMPAQUE."/embarques/pallets-disponibles{$consulta}")
+            ->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame('nacional', $disponibles[$pallet->id]['tipo_venta'] ?? null, 'pallets-disponibles');
+
+        $id = $this->postJson(self::EMPAQUE.'/pre-embarques', [
+            'temporada_id' => $this->temporada->id,
+            'entity_id' => $this->entity->id,
+            'espacios_caja' => 4,
+        ])->assertCreated()->json('data.id');
+        $url = self::EMPAQUE."/pre-embarques/{$id}";
+
+        $this->postJson("{$url}/scan", ['qr_code' => $pallet->pallet_qr_id])
+            ->assertOk()
+            ->assertJsonPath('data.pallet.tipo_venta', 'nacional');
+
+        $this->getJson(self::EMPAQUE."/pre-embarques{$consulta}")
+            ->assertOk()
+            ->assertJsonPath('data.0.detalles.0.produccion.tipo_venta', 'nacional');
+
+        $this->getJson($url)
+            ->assertOk()
+            ->assertJsonPath('data.detalles.0.produccion.tipo_venta', 'nacional');
+
+        $this->getJson("{$url}/convertir-datos")
+            ->assertOk()
+            ->assertJsonPath('data.pallets.0.pallet.tipo_venta', 'nacional');
+    }
+
+    public function test_embarque_incluye_tipo_venta_del_pallet(): void
+    {
+        $pallet = $this->palletEnCuartoFrio();
+        $destino = DestinoEmbarque::create(['enterprise_id' => $this->enterprise->id, 'nombre' => 'McAllen', 'is_active' => true]);
+        $ruta = 'detalles.0.produccion.tipo_venta';
+
+        // El embarque es de exportación: el destino del pallet se informa tal cual, sin bloquear.
+        $id = $this->postJson(self::EMPAQUE.'/embarques', [
+            'temporada_id' => $this->temporada->id,
+            'entity_id' => $this->entity->id,
+            'tipo_venta' => 'exportacion',
+            'fecha_embarque' => '2026-02-10',
+            'destino_embarque_id' => $destino->id,
+            'pallets' => [['id' => $pallet->id, 'posicion_carga' => 1]],
+        ])->assertCreated()->assertJsonPath("data.{$ruta}", 'nacional')->json('data.id');
+        $url = self::EMPAQUE."/embarques/{$id}";
+
+        $this->getJson($url)->assertOk()->assertJsonPath("data.{$ruta}", 'nacional');
+
+        $this->getJson(self::EMPAQUE."/embarques?temporada_id={$this->temporada->id}")
+            ->assertOk()
+            ->assertJsonPath("data.0.{$ruta}", 'nacional');
+
+        $this->putJson($url, ['observaciones' => 'x'])->assertOk()->assertJsonPath("data.{$ruta}", 'nacional');
     }
 }
