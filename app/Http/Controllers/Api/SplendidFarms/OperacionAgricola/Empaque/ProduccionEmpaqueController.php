@@ -211,6 +211,7 @@ class ProduccionEmpaqueController extends Controller
             'calibre' => 'nullable|string|max:50',
             'categoria' => 'nullable|string|max:50',
             'clasificacion' => 'nullable|in:convencional,organico',
+            'tipo_venta' => 'nullable|in:exportacion,nacional',
             'status' => 'nullable|in:empacado,en_almacen,embarcado',
             'is_cola' => 'nullable|boolean',
             'observaciones' => 'nullable|string',
@@ -294,6 +295,7 @@ class ProduccionEmpaqueController extends Controller
                 'calibre' => $validated['calibre'] ?? null,
                 'categoria' => $validated['categoria'] ?? null,
                 'clasificacion' => $validated['clasificacion'] ?? null,
+                'tipo_venta' => $validated['tipo_venta'] ?? 'exportacion',
                 'status' => $validated['status'],
                 'is_cola' => $validated['is_cola'],
                 'is_mixto' => false,
@@ -342,6 +344,7 @@ class ProduccionEmpaqueController extends Controller
             'calibre' => 'nullable|string|max:50',
             'categoria' => 'nullable|string|max:50',
             'clasificacion' => 'nullable|in:convencional,organico',
+            'tipo_venta' => 'nullable|in:exportacion,nacional',
             'status' => 'nullable|in:empacado,en_almacen,embarcado',
             'is_cola' => 'nullable|boolean',
             'observaciones' => 'nullable|string',
@@ -1217,6 +1220,7 @@ class ProduccionEmpaqueController extends Controller
             'lote_producto_terminado' => 'nullable|string|max:100',
             'categoria' => 'nullable|string|max:50',
             'clasificacion' => 'nullable|in:convencional,organico',
+            'tipo_venta' => 'nullable|in:exportacion,nacional',
             'turno' => 'nullable|string|max:50',
             'marcar_completo' => 'nullable|boolean',
             'observaciones' => 'nullable|string',
@@ -1343,6 +1347,11 @@ class ProduccionEmpaqueController extends Controller
 
             if (array_key_exists('clasificacion', $validated)) {
                 $updateData['clasificacion'] = $validated['clasificacion'] ?? 'convencional';
+            }
+
+            // Sin el campo, la cola conserva su destino de venta.
+            if (array_key_exists('tipo_venta', $validated)) {
+                $updateData['tipo_venta'] = $validated['tipo_venta'];
             }
 
             // Marcar completo si lo indica el usuario, o si alcanzó el objetivo
