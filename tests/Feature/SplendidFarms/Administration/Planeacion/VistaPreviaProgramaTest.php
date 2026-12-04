@@ -93,6 +93,19 @@ class VistaPreviaProgramaTest extends TestCase
         $this->assertStringNotContainsString('Excel adjunto', $respuesta->json('data.html'));
     }
 
+    public function test_el_correo_lleva_la_simbologia_de_los_productores_de_cada_semana(): void
+    {
+        // WK48 sin cortes con etapa: sin simbología.
+        $sin = $this->postJson(self::URL, ['lunes' => ['2026-11-23'], 'destinatarios' => ['productor@campo.test']])->assertOk();
+        $this->assertStringNotContainsString('Productores:', $sin->json('data.html'));
+
+        $etapa = $this->crearEtapa('Amarillo', 40);
+        $this->corte(ProgramaSemanal::where('lunes', '2026-11-23')->first(), 'Amarillo', 1, 2, $etapa);
+
+        $html = $this->postJson(self::URL, ['lunes' => ['2026-11-23'], 'destinatarios' => ['productor@campo.test']])->assertOk()->json('data.html');
+        $this->assertStringContainsString('Productores: <b>JP</b> = Juan Pérez', $html);
+    }
+
     public function test_valida_igual_que_enviar(): void
     {
         $this->postJson(self::URL, ['lunes' => ['2026-12-07'], 'destinatarios' => ['productor@campo.test']])

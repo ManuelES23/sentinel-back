@@ -106,8 +106,10 @@ final class ImagenResumenPrograma
 
         $lineasNotas = $resumen['notas'] !== null ? $this->partir($resumen['notas'], 11.5, false, $anchoTabla - 20, 8) : [];
         [$altoPie, $leyenda] = $this->medirPie($resumen, $anchoTabla);
+        $productores = $resumen['productores'] ?? [];
         $alto = self::ALTO_BANDA + self::ALTO_CIFRAS + 8 + self::ALTO_GRUPO + self::ALTO_DIAS
             + $this->altoSecciones($resumen['secciones'])
+            + $this->altoSimbologia($productores, $anchoTabla)
             + $altoPie
             + ($lineasNotas !== [] ? 30 + count($lineasNotas) * 16 : 0)
             + 12;
@@ -123,6 +125,7 @@ final class ImagenResumenPrograma
         $y = $this->cifras($resumen, $ancho, $y);
         $y += 8;
         $y = $this->tabla($resumen, $y);
+        $y = $this->simbologia($productores, $y, $anchoTabla);
         $y = $this->pie($resumen, $y, $anchoTabla, $leyenda);
         if ($lineasNotas !== []) {
             $this->notas($lineasNotas, $y, $anchoTabla);
@@ -302,6 +305,66 @@ final class ImagenResumenPrograma
         return $partes[0].(count($partes) > 1 ? ' +'.(count($partes) - 1) : '');
     }
 
+    /** Ancho de cada columna de la simbología de productores. */
+    private const ANCHO_SIMBOLO = 200;
+
+    private const ALTO_SIMBOLO = 22;
+
+    /** Columnas de la simbología que caben en el ancho de la tabla. */
+    private function columnasSimbologia(int $anchoTabla): int
+    {
+        return max(1, intdiv($anchoTabla, self::ANCHO_SIMBOLO));
+    }
+
+    private function altoSimbologia(array $productores, int $anchoTabla): int
+    {
+        if ($productores === []) {
+            return 0;
+        }
+
+        return 14 + 18 + (int) ceil(count($productores) / $this->columnasSimbologia($anchoTabla)) * self::ALTO_SIMBOLO;
+    }
+
+    /**
+     * Simbología de las siglas que van bajo las hectáreas de Campo: cada productor con su
+     * sigla en una etiqueta y su nombre, en columnas, leyendo de izquierda a derecha.
+     */
+    private function simbologia(array $productores, int $y, int $anchoTabla): int
+    {
+        if ($productores === []) {
+            return $y;
+        }
+
+        $y += 14;
+        $this->texto(self::MARGEN, $y + 10, 'PRODUCTORES · SIMBOLOGÍA DE CAMPO', 9, 'seccion_tinta', true);
+        $y += 18;
+        $columnas = $this->columnasSimbologia($anchoTabla);
+        $anchoColumna = $anchoTabla / $columnas;
+        foreach (array_values($productores) as $i => $p) {
+            $x = self::MARGEN + ($i % $columnas) * $anchoColumna;
+            $yf = $y + intdiv($i, $columnas) * self::ALTO_SIMBOLO;
+            $anchoSigla = $this->anchoTexto($p['iniciales'], 10, true) + 10;
+            $this->rect($x, $yf + 2, $anchoSigla, 17, 'cabecera');
+            $this->texto($x + 5, $yf + 15, $p['iniciales'], 10, 'seccion_tinta', true);
+            $this->texto($x + $anchoSigla + 6, $yf + 15, $this->recortar($p['nombre'], 10, (int) ($anchoColumna - $anchoSigla - 14)), 10, 'tinta');
+        }
+
+        return $y + (int) ceil(count($productores) / $columnas) * self::ALTO_SIMBOLO;
+    }
+
+    /** Texto que no cabe en $ancho queda cortado con «…». */
+    private function recortar(string $texto, float $px, int $ancho): string
+    {
+        if ($this->anchoTexto($texto, $px) <= $ancho) {
+            return $texto;
+        }
+        while (mb_strlen($texto) > 1 && $this->anchoTexto($texto.'…', $px) > $ancho) {
+            $texto = mb_substr($texto, 0, -1);
+        }
+
+        return rtrim($texto).'…';
+    }
+
     /** @return array{0: int, 1: list<string>} alto del pie y líneas de la leyenda */
     private function medirPie(array $r, int $anchoTabla): array
     {
@@ -399,8 +462,7 @@ final class ImagenResumenPrograma
             'F = carga full · S = carga sencilla. Cargas eq. = disponible ÷ '.number_format($r['cajas_por_carga']).' cajas.',
             'Las filas en cero no se muestran.',
             ...(($r['productores'] ?? []) === [] ? [] : [
-                'Bajo las hectáreas, el productor del lote: '
-                .implode(' · ', array_map(fn ($p) => $p['iniciales'].' = '.$p['nombre'], $r['productores'])).'.',
+                'Las siglas bajo las hectáreas de Campo son el productor del lote (ver la simbología de productores).',
             ]),
         ];
     }

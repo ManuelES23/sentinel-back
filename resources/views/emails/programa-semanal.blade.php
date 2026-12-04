@@ -36,6 +36,10 @@
                 Ningún día con faltante.
             @endif
         </p>
+        @if (! empty($r['productores']))
+            {{-- Simbología de las siglas que van bajo las hectáreas de Campo. --}}
+            <p style="margin: 0 0 8px; font-size: 13px; color: #4b5563;">Productores: {!! implode(' · ', array_map(fn ($p) => '<b>'.e($p['iniciales']).'</b> = '.e($p['nombre']), $r['productores'])) !!}</p>
+        @endif
         <img src="{{ ($vistaPrevia ?? false) ? 'data:image/png;base64,'.base64_encode($imagen['png']) : $message->embedData($imagen['png'], $imagen['nombre'], 'image/png') }}" alt="Programa semana {{ $r['semana'] }}" width="{{ $imagen['ancho'] ?? 760 }}" style="max-width: 100%; height: auto; border: 1px solid #d9e1dc;">
     @endforeach
 
