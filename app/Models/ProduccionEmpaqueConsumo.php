@@ -14,6 +14,12 @@ class ProduccionEmpaqueConsumo extends Model
 {
     protected $table = 'produccion_empaque_consumos';
 
+    /**
+     * Grupo que un pallet sin registro (anterior al descuento de insumos) puede registrar SOLO: al
+     * elegir otra etiqueta se descuenta únicamente la etiqueta y lo demás sigue sin registro.
+     */
+    public const GRUPO_ETIQUETA = 'etiqueta';
+
     protected $fillable = [
         'produccion_id', 'detalle_id', 'entity_id', 'product_id', 'recipe_id', 'recipe_item_id',
         'group_key', 'tipo', 'cajas', 'cantidad', 'costo_total', 'cantidad_devuelta',
@@ -55,6 +61,18 @@ class ProduccionEmpaqueConsumo extends Model
     public function referencia(): string
     {
         return "empaque_consumo:{$this->id}";
+    }
+
+    /** Renglones del registro completo del pallet: todo menos los del grupo «Etiqueta». */
+    public function scopeRegistroCompleto(Builder $query): Builder
+    {
+        return $query->whereRaw("LOWER(TRIM(COALESCE(group_key, ''))) <> ?", [self::GRUPO_ETIQUETA]);
+    }
+
+    /** Renglones del grupo «Etiqueta» (sin distinguir mayúsculas ni espacios). */
+    public function scopeDeEtiqueta(Builder $query): Builder
+    {
+        return $query->whereRaw("LOWER(TRIM(COALESCE(group_key, ''))) = ?", [self::GRUPO_ETIQUETA]);
     }
 
     public function scopeVigentes(Builder $query): Builder

@@ -42,10 +42,13 @@ class ProduccionEmpaque extends Model
 
     public function consumos() { return $this->hasMany(ProduccionEmpaqueConsumo::class, 'produccion_id'); }
 
-    /** Pallet anterior al registro de consumos: no mueve inventario al editarse o borrarse. */
+    /**
+     * Pallet anterior al registro de consumos: no mueve inventario al editarse o borrarse. Sigue
+     * congelado aunque tenga registrada SOLO su etiqueta (elegida después al editarlo).
+     */
     public function congelado(): bool
     {
-        return ! $this->consumos()->exists();
+        return ! $this->consumos()->registroCompleto()->exists();
     }
 
     public function scopeByTemporada($query, $id) { return $query->where('temporada_id', $id); }

@@ -451,6 +451,7 @@ class InventoryReportController extends Controller
             int $totalCajas,
             bool $isCola,
             ?int $temporadaIdValue = null,
+            bool $sinEtiqueta = false,
         ) use ($accumulate): void {
             if ($totalCajas <= 0 || ! $recipe) {
                 return;
@@ -483,6 +484,11 @@ class InventoryReportController extends Controller
                 }
 
                 if (filled($item->group_key) && $item->is_default === false) {
+                    continue;
+                }
+
+                // Su etiqueta ya está en el registro (se eligió al editar el pallet sin registro).
+                if ($sinEtiqueta && mb_strtolower(trim((string) $item->group_key)) === ProduccionEmpaqueConsumo::GRUPO_ETIQUETA) {
                     continue;
                 }
 
@@ -561,8 +567,21 @@ class InventoryReportController extends Controller
             $accumulate((int) $renglon->entity_id, (int) $renglon->product_id, $marca, $vigente, $costo, $temporadaRenglon);
         }
 
-        // Pallets congelados (anteriores al registro, sin ningún renglón): se conserva el cálculo teórico
-        // con la receta para que los reportes históricos no cambien.
+        // Pallets congelados (anteriores al registro, sin renglones salvo, quizá, su etiqueta): se conserva
+        // el cálculo teórico con la receta para que los reportes históricos no cambien. Si se eligió su
+        // etiqueta al editarlo, la etiqueta ya sale del registro y aquí se omite.
+        $conEtiqueta = function (\Illuminate\Support\Collection $produccionIds): array {
+            $claves = [];
+            foreach ($produccionIds->filter()->unique()->chunk(500) as $ids) {
+                ProduccionEmpaqueConsumo::whereIn('produccion_id', $ids->all())->deEtiqueta()->vigentes()
+                    ->select('produccion_id', 'detalle_id')->distinct()->get()
+                    ->each(function (ProduccionEmpaqueConsumo $c) use (&$claves) {
+                        $claves[$c->produccion_id.':'.($c->detalle_id ?? '')] = true;
+                    });
+            }
+
+            return $claves;
+        };
         $detallesQuery = ProduccionEmpaqueDetalle::query()
             ->with([
                 'produccion:id,entity_id,temporada_id,fecha_produccion,is_cola,marca,deleted_at',
@@ -570,7 +589,7 @@ class InventoryReportController extends Controller
                 'recipe.items:id,recipe_id,product_id,quantity,waste_percentage,cost_per_unit,is_optional,group_key,is_default',
             ])
             ->whereHas('produccion', function ($q) use ($entityIds, $temporadasFiltro) {
-                $q->whereIn('entity_id', $entityIds)->doesntHave('consumos');
+                $q->whereIn('entity_id', $entityIds)->whereDoesntHave('consumos', fn ($c) => $c->registroCompleto());
                 if ($temporadasFiltro !== null) {
                     $q->whereIn('temporada_id', $temporadasFiltro);
                 }
@@ -586,6 +605,7 @@ class InventoryReportController extends Controller
         }
 
         $detalles = $detallesQuery->get();
+        $etiquetaEnDetalles = $conEtiqueta($detalles->pluck('produccion_id'));
         foreach ($detalles as $detalle) {
             $entityId = (int) ($detalle->produccion?->entity_id ?? 0);
             $totalCajas = (int) ($detalle->total_cajas ?? 0);
@@ -598,7 +618,8 @@ class InventoryReportController extends Controller
             $isCola = (bool) ($detalle->produccion?->is_cola ?? false);
 
             $temporadaDetalle = $detalle->produccion?->temporada_id !== null ? (int) $detalle->produccion->temporada_id : null;
-            $applyRecipeItems($entityId, $productionBrand, $detalle->recipe, $totalCajas, $isCola, $temporadaDetalle);
+            $applyRecipeItems($entityId, $productionBrand, $detalle->recipe, $totalCajas, $isCola, $temporadaDetalle,
+                isset($etiquetaEnDetalles[$detalle->produccion_id.':'.$detalle->id]));
         }
 
         $produccionesSinDetalleQuery = ProduccionEmpaque::query()
@@ -610,7 +631,7 @@ class InventoryReportController extends Controller
             ->whereNotNull('recipe_id')
             ->where('total_cajas', '>', 0)
             ->doesntHave('detalles')
-            ->doesntHave('consumos');
+            ->whereDoesntHave('consumos', fn ($c) => $c->registroCompleto());
 
         if ($temporadasFiltro !== null) {
             $produccionesSinDetalleQuery->whereIn('temporada_id', $temporadasFiltro);
@@ -623,6 +644,7 @@ class InventoryReportController extends Controller
         }
 
         $produccionesSinDetalle = $produccionesSinDetalleQuery->get();
+        $etiquetaEnPallets = $conEtiqueta($produccionesSinDetalle->pluck('id'));
         foreach ($produccionesSinDetalle as $produccion) {
             $entityId = (int) ($produccion->entity_id ?? 0);
             $totalCajas = (int) ($produccion->total_cajas ?? 0);
@@ -635,7 +657,8 @@ class InventoryReportController extends Controller
             $isCola = (bool) ($produccion->is_cola ?? false);
 
             $temporadaPallet = $produccion->temporada_id !== null ? (int) $produccion->temporada_id : null;
-            $applyRecipeItems($entityId, $productionBrand, $produccion->recipe, $totalCajas, $isCola, $temporadaPallet);
+            $applyRecipeItems($entityId, $productionBrand, $produccion->recipe, $totalCajas, $isCola, $temporadaPallet,
+                isset($etiquetaEnPallets[$produccion->id.':']));
         }
 
         if (empty($aggregated)) {

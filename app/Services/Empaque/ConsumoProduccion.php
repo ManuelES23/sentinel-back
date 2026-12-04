@@ -96,7 +96,46 @@ class ConsumoProduccion
         }
     }
 
+    /**
+     * Solo los renglones de un grupo (un pallet sin registro que registra únicamente su etiqueta):
+     * los por caja y, del pallet sin entrada, los de al armar y (si no es cola) al cerrar.
+     */
+    public function consumirGrupo(ProduccionEmpaque $p, ?ProduccionEmpaqueDetalle $d, Recipe $r, int $cajas, array $alternativas, string $grupo): void
+    {
+        if ((int) $p->entity_id <= 0) {
+            return;
+        }
+
+        $delGrupo = fn (array $renglones) => $this->enOrden(array_values(array_filter($renglones,
+            fn (array $renglon) => mb_strtolower(trim((string) ($renglon['group_key'] ?? ''))) === $grupo)));
+        $descripcion = "Producción empaque · pallet {$this->documento($p)}" . ($d ? " · entrada {$d->numero_entrada}" : '');
+        $fecha = $this->fecha($d?->fecha_produccion ?? $p->fecha_produccion);
+
+        if ($cajas > 0) {
+            foreach ($delGrupo($this->calculo->porCaja($r, $cajas, $alternativas)) as $renglon) {
+                $this->salida($p, $d?->id, $r, $renglon, RecipeItem::CONSUMO_POR_CAJA, $cajas, $fecha, $descripcion);
+            }
+        }
+        if ($d !== null) {
+            return;
+        }
+        $momentos = $p->is_cola ? [RecipeItem::CONSUMO_AL_ARMAR] : [RecipeItem::CONSUMO_AL_ARMAR, RecipeItem::CONSUMO_AL_CERRAR];
+        foreach ($momentos as $momento) {
+            foreach ($delGrupo($this->calculo->porPallet($r, $momento, $alternativas)) as $renglon) {
+                $this->salida($p, null, $r, $renglon, $momento, null, $fecha, $descripcion);
+            }
+        }
+    }
+
     // ---- devolver ----
+
+    /** Devuelve los renglones de un grupo de la entrada (o, con $d = null, del pallet sin entrada). */
+    public function devolverGrupo(ProduccionEmpaque $p, ?ProduccionEmpaqueDetalle $d, string $grupo): void
+    {
+        $this->devolver($p, $this->renglones($p)
+            ->whereRaw("LOWER(TRIM(COALESCE(group_key, ''))) = ?", [$grupo])
+            ->when($d, fn ($q) => $q->where('detalle_id', $d->id), fn ($q) => $q->whereNull('detalle_id')));
+    }
 
     /** Devuelve los renglones por caja de una entrada; con $d = null, los del pallet sin entrada. */
     public function devolverEntrada(ProduccionEmpaque $p, ?ProduccionEmpaqueDetalle $d): void

@@ -4,6 +4,7 @@ namespace Tests\Feature\Empaque\Consumo;
 
 use App\Models\ProduccionEmpaque;
 use App\Models\Product;
+use App\Models\RecipeItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Testing\TestResponse;
@@ -213,6 +214,32 @@ class KardexYReporteConsumoTest extends TestCase
             ->firstWhere('product_id', $this->cajaB15->id);
         $this->assertNotNull($sinGasto);
         $this->assertEqualsWithDelta(0.0, (float) $sinGasto['production_consumed_quantity'], 0.0001);
+
+        $this->assertCapasConsistentes();
+    }
+    public function test_reporte_pallet_sin_registro_con_etiqueta_elegida_no_la_cuenta_dos_veces(): void
+    {
+        // La receta tiene el grupo «Etiqueta»: la de siempre es la predeterminada y hay una alterna.
+        $this->itemEtiqueta->update(['group_key' => 'Etiqueta', 'is_default' => true]);
+        $alterna = $this->insumoEmpaque('INS-ETI2', 'Etiqueta alterna');
+        $itemAlterna = $this->renglonReceta($alterna, 242, RecipeItem::CONSUMO_POR_CAJA, ['group_key' => 'Etiqueta', 'is_default' => false]);
+        $this->surtirTodo();
+        $this->darExistencia($alterna, 1000.0, self::COSTO);
+
+        $pallet = $this->crearPallet(['total_cajas' => 240, 'fecha_produccion' => '2026-02-03']);
+        $this->putJson(self::PRODUCCION."/{$pallet->id}", ['alternativas' => [
+            ['grupo' => 'Etiqueta', 'recipe_item_id' => $itemAlterna->id],
+            ['grupo' => 'Caja', 'recipe_item_id' => $this->itemCaja->id],
+        ]])->assertOk();
+
+        $gasto = $this->gasto()->assertOk();
+        // La etiqueta sale de lo registrado (la alterna, a costo PEPS) y no también de la receta.
+        $this->assertEqualsWithDelta(242, $this->filaGasto($gasto, $alterna)['consumed_quantity'], 0.0001);
+        $this->assertEqualsWithDelta(242 * self::COSTO, $this->filaGasto($gasto, $alterna)['consumed_cost'], 0.0001);
+        $this->assertEqualsWithDelta(0, $this->filaGasto($gasto, $this->etiqueta)['consumed_quantity'] ?? 0, 0.0001);
+        // Lo demás del pallet sigue con el cálculo teórico.
+        $this->assertEqualsWithDelta(240, $this->filaGasto($gasto, $this->cajaB15)['consumed_quantity'], 0.0001);
+        $this->assertEqualsWithDelta(240 * 1.0, $this->filaGasto($gasto, $this->cajaB15)['consumed_cost'], 0.0001);
 
         $this->assertCapasConsistentes();
     }

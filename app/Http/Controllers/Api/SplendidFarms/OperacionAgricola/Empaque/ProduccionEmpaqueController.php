@@ -433,6 +433,10 @@ class ProduccionEmpaqueController extends Controller
                 } elseif ($cambiaCola) {
                     $this->ajustarCierre($produccion, $registradas, $pedidas);
                 }
+            } elseif (! $tieneEntradas) {
+                // Pallet sin registro: elegir otra etiqueta descuenta solo la etiqueta.
+                $this->ajustarEtiquetaSinRegistro($produccion, null, $pedidas,
+                    $cambiaPlanta || $cambiaReceta || $cambianCajas || $cambiaCola, $recetaNueva);
             }
 
             $produccion->load($this->eagerLoad);
@@ -2087,6 +2091,43 @@ class ProduccionEmpaqueController extends Controller
         return false;
     }
 
+    /**
+     * Pallet (o entrada) sin registro de consumos: no descuenta nada al editarse, salvo la etiqueta.
+     * Elegir una etiqueta distinta de la predeterminada empieza a descontar SOLO la etiqueta; ya
+     * registrada, se vuelve a descontar si cambia la elección, las cajas, la receta, la planta o el
+     * cierre. Lo demás del pallet sigue sin registro (y en el cálculo teórico de los reportes).
+     */
+    private function ajustarEtiquetaSinRegistro(ProduccionEmpaque $p, ?ProduccionEmpaqueDetalle $d, ?array $pedidas,
+        bool $cambianDatos, ?Recipe $receta): void
+    {
+        $grupo = ProduccionEmpaqueConsumo::GRUPO_ETIQUETA;
+        $registradas = array_intersect_key($this->alternativasRegistradas($p, $d), [$grupo => true]);
+        $pedida = null;
+        foreach ($pedidas ?? [] as $clave => $itemId) {
+            if ($this->claveGrupo($clave) === $grupo) {
+                $pedida = [$grupo => $itemId];
+            }
+        }
+
+        $cambiaEtiqueta = $this->cambianAlternativas($pedida, $registradas);
+        if (! $cambiaEtiqueta && ($registradas === [] || ! $cambianDatos)) {
+            return;
+        }
+
+        $recetaId = (int) ($d?->recipe_id ?? $p->recipe_id ?? 0);
+        $receta ??= $recetaId ? Recipe::with('items')->find($recetaId) : null;
+        if ($receta && $pedida) {
+            $this->validarAlternativas($receta, $pedida);
+        }
+
+        $consumo = $this->consumo();
+        $consumo->devolverGrupo($p, $d, $grupo);
+        if ($receta) {
+            $consumo->consumirGrupo($p, $d, $receta, (int) ($d ? $d->total_cajas : $p->total_cajas),
+                $this->alternativasParaConsumir($registradas, $pedida, $receta), $grupo);
+        }
+    }
+
     /** El renglón es la alternativa predeterminada de su grupo, o la única del grupo en su receta. */
     private function esLaPredeterminada(?RecipeItem $item): bool
     {
@@ -2648,7 +2689,7 @@ class ProduccionEmpaqueController extends Controller
             // Congelado se decide por entrada: una entrada sin renglones (llegó de una cola congelada a
             // un mixto nuevo) nunca descontó, así que no devuelve ni vuelve a consumir.
             $congelado = $produccion->congelado()
-                || ! ProduccionEmpaqueConsumo::where('produccion_id', $produccion->id)->where('detalle_id', $detalle->id)->exists();
+                || ! ProduccionEmpaqueConsumo::where('produccion_id', $produccion->id)->where('detalle_id', $detalle->id)->registroCompleto()->exists();
             // Receta efectiva: la de la entrada o, si no tiene, la del pallet.
             $recetaAntes = (int) ($detalle->recipe_id ?? $produccion->recipe_id ?? 0);
             $recetaDespues = array_key_exists('recipe_id', $validated)
@@ -2687,6 +2728,9 @@ class ProduccionEmpaqueController extends Controller
                 if ($receta) {
                     $this->consumo()->consumirPorCaja($produccion, $detalle, $receta, (int) $detalle->total_cajas, $alternativas);
                 }
+            } elseif ($congelado) {
+                // Entrada sin registro: elegir otra etiqueta descuenta solo la etiqueta.
+                $this->ajustarEtiquetaSinRegistro($produccion, $detalle, $pedidas, $cambiaReceta || $cambianCajas, $receta);
             }
 
             $produccion->load($this->eagerLoad);

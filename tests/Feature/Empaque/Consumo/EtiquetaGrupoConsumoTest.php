@@ -239,4 +239,76 @@ class EtiquetaGrupoConsumoTest extends TestCase
         $listado = collect($this->getJson(self::URL)->assertOk()->json('data'))->firstWhere('id', $cola->id);
         $this->assertSame('Splendid Farms', collect($listado['detalles'])->firstWhere('id', $entrada->id)['etiqueta_grupo']);
     }
+    // ---- pallets sin registro de consumos (anteriores al descuento de insumos) ----
+
+    public function test_un_pallet_sin_registro_descuenta_solo_la_etiqueta_elegida(): void
+    {
+        $pallet = $this->crearPallet(['total_cajas' => 240]);
+        $this->assertTrue($pallet->congelado());
+
+        $this->putJson(self::URL."/{$pallet->id}", ['alternativas' => $this->formulario($this->itemEtiquetaAlterna)])
+            ->assertOk()
+            ->assertJsonPath('data.etiqueta_grupo', 'Splendid Farms');
+
+        $this->assertEqualsWithDelta(-242, $this->neto($this->etiquetaAlterna), 0.0001);
+        foreach ([$this->etiqueta, $this->cajaB15, $this->tarima, $this->esquineros, $this->fleje, $this->grapa] as $insumo) {
+            $this->assertEqualsWithDelta(0, $this->neto($insumo), 0.0001, $insumo->name);
+        }
+        // Lo demás del pallet sigue sin registro.
+        $this->assertTrue($pallet->fresh()->congelado());
+        $listado = collect($this->getJson(self::URL)->assertOk()->json('data'))->firstWhere('id', $pallet->id);
+        $this->assertSame('Splendid Farms', $listado['etiqueta_grupo']);
+    }
+
+    public function test_un_pallet_sin_registro_editado_sin_tocar_la_etiqueta_no_descuenta(): void
+    {
+        $pallet = $this->crearPallet(['total_cajas' => 240]);
+
+        $this->putJson(self::URL."/{$pallet->id}", ['peso_neto_kg' => 950, 'total_cajas' => 200, 'alternativas' => $this->formulario($this->itemEtiqueta)])
+            ->assertOk()
+            ->assertJsonPath('data.etiqueta_grupo', 'Etiqueta térmica 4x2');
+
+        $this->assertSame(0, ProduccionEmpaqueConsumo::where('produccion_id', $pallet->id)->count());
+    }
+
+    public function test_la_etiqueta_de_un_pallet_sin_registro_sigue_sus_cajas_y_se_devuelve(): void
+    {
+        $pallet = $this->crearPallet(['total_cajas' => 240]);
+        $this->putJson(self::URL."/{$pallet->id}", ['alternativas' => $this->formulario($this->itemEtiquetaAlterna)])->assertOk();
+
+        // Cambian las cajas: la etiqueta registrada se ajusta (con su excedente) y lo demás sigue sin descontar.
+        $this->putJson(self::URL."/{$pallet->id}", ['total_cajas' => 120, 'alternativas' => $this->formulario($this->itemEtiquetaAlterna)])->assertOk();
+        $this->assertEqualsWithDelta(-121, $this->neto($this->etiquetaAlterna), 0.0001);
+        $this->assertEqualsWithDelta(0, $this->neto($this->cajaB15), 0.0001);
+
+        // Volver a la predeterminada: se devuelve la elegida y se descuenta la predeterminada.
+        $this->putJson(self::URL."/{$pallet->id}", ['alternativas' => $this->formulario($this->itemEtiqueta)])
+            ->assertOk()
+            ->assertJsonPath('data.etiqueta_grupo', 'Etiqueta térmica 4x2');
+        $this->assertEqualsWithDelta(0, $this->neto($this->etiquetaAlterna), 0.0001);
+        $this->assertEqualsWithDelta(-121, $this->neto($this->etiqueta), 0.0001);
+
+        // Borrar el pallet devuelve la etiqueta.
+        $this->deleteJson(self::URL."/{$pallet->id}")->assertOk();
+        $this->assertEqualsWithDelta(0, $this->neto($this->etiqueta), 0.0001);
+        $this->assertEqualsWithDelta(0, $this->neto($this->cajaB15), 0.0001);
+    }
+
+    public function test_una_entrada_de_un_pallet_sin_registro_descuenta_solo_su_etiqueta(): void
+    {
+        $pallet = $this->crearPallet(['total_cajas' => 240, 'is_mixto' => true]);
+        $primera = $this->crearEntrada($pallet, 1, 120);
+        $segunda = $this->crearEntrada($pallet, 2, 120);
+
+        $this->patchJson(self::URL."/{$pallet->id}/detalle/{$segunda->id}", ['alternativas' => $this->formulario($this->itemEtiquetaAlterna)])
+            ->assertOk();
+
+        $this->assertEqualsWithDelta(-121, $this->neto($this->etiquetaAlterna), 0.0001);
+        foreach ([$this->etiqueta, $this->cajaB15, $this->tarima] as $insumo) {
+            $this->assertEqualsWithDelta(0, $this->neto($insumo), 0.0001, $insumo->name);
+        }
+        $detalles = collect(collect($this->getJson(self::URL)->assertOk()->json('data'))->firstWhere('id', $pallet->id)['detalles']);
+        $this->assertSame('Splendid Farms', $detalles->firstWhere('id', $segunda->id)['etiqueta_grupo']);
+        $this->assertSame('Etiqueta térmica 4x2', $detalles->firstWhere('id', $primera->id)['etiqueta_grupo']);
+    }
 }
