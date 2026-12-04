@@ -417,6 +417,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::post('recepciones/{receipt}/cancel', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseReceiptController::class, 'cancel']);
                 Route::post('recepciones/{receipt}/confirmar', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseReceiptController::class, 'confirmar']);
                 Route::post('recepciones/{receipt}/complete', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseReceiptController::class, 'confirmar']);
+                Route::post('recepciones/{receipt}/deshacer', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseReceiptController::class, 'deshacer']);
                 Route::apiResource('recepciones', App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseReceiptController::class)
                     ->parameters(['recepciones' => 'receipt']);
             });
@@ -1002,6 +1003,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::post('recepciones/{receipt}/cancel', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseReceiptController::class, 'cancel']);
                 Route::post('recepciones/{receipt}/confirmar', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseReceiptController::class, 'confirmar']);
                 Route::post('recepciones/{receipt}/complete', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseReceiptController::class, 'confirmar']);
+                Route::post('recepciones/{receipt}/deshacer', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseReceiptController::class, 'deshacer']);
                 Route::apiResource('recepciones', App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseReceiptController::class)
                     ->parameters(['recepciones' => 'receipt']);
             });

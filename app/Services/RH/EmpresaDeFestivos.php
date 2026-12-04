@@ -14,7 +14,13 @@ class EmpresaDeFestivos
 {
     public function deEmpleado(Employee $empleado): int
     {
-        return $this->deEmpresa((int) ($empleado->holiday_source_enterprise_id ?: $empleado->enterprise_id));
+        return $this->deEmpresa($this->origen($empleado));
+    }
+
+    /** La empresa de la que parte: su excepción o la suya (falta ver si esa sigue a otra). */
+    public function origen(Employee $empleado): int
+    {
+        return (int) ($empleado->holiday_source_enterprise_id ?: $empleado->enterprise_id);
     }
 
     public function deEmpresa(int $empresaId): int

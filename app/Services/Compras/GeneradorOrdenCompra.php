@@ -16,6 +16,10 @@ use Illuminate\Validation\ValidationException;
  */
 class GeneradorOrdenCompra
 {
+    public function __construct(private CosteoRequisicion $costeo)
+    {
+    }
+
     public function desdeCotizacion(RequisicionCampo $req, array $datos, User $user): PurchaseOrder
     {
         $ganadora = $req->cotizacionGanadora()->with(['supplier', 'detalles.requisicionDetalle'])->first();
@@ -66,93 +70,9 @@ class GeneradorOrdenCompra
 
             $oc->recalculateTotals();
             $req->update(['status' => RequisicionCampo::STATUS_ORDEN_GENERADA, 'purchase_order_id' => $oc->id]);
-            $this->registrarCosteo($req, $oc, $user);
+            $this->costeo->registrar($req, $oc, $user);
 
             return $oc->fresh(['supplier', 'details.product', 'details.unit']);
         });
-    }
-
-    /**
-     * Costeo a partir de las líneas reales de la OC (no de la requisición:
-     * un cambio de cantidades o precios dejaba el costeo desfasado).
-     */
-    private function registrarCosteo(RequisicionCampo $req, PurchaseOrder $oc, User $user): void
-    {
-        $oc->load(['details.product.category']);
-        $detallesRequisicion = $req->detalles()->with('product.category')->get();
-
-        // Renglones de la requisición por producto, en orden: se van
-        // consumiendo para que dos partidas del mismo producto en etapas
-        // distintas no acaben atribuidas a la misma etapa.
-        $pendientesPorProducto = $detallesRequisicion->groupBy('product_id')
-            ->map(fn ($grupo) => $grupo->values()->all())
-            ->all();
-
-        foreach ($oc->details as $linea) {
-            $impuesto = 1 + ((float) ($linea->tax_rate ?? 0) / 100);
-            $costoTotal = (float) $linea->quantity_ordered * (float) $linea->unit_price * $impuesto;
-            if ($costoTotal <= 0) {
-                continue;
-            }
-
-            $det = null;
-            if (! empty($pendientesPorProducto[$linea->product_id])) {
-                $det = array_shift($pendientesPorProducto[$linea->product_id]);
-            }
-
-            CosteoAgricola::create([
-                'temporada_id' => $req->temporada_id,
-                'lote_id' => $det?->lote_id,
-                'etapa_id' => $det?->etapa_id,
-                'tipo_fuente' => CosteoAgricola::TIPO_FUENTE_REQUISICION,
-                'fuente_id' => $req->id,
-                'product_id' => $linea->product_id,
-                'descripcion' => $det?->nombre_producto ?? $linea->product?->name,
-                'categoria' => $this->mapearCategoria($linea->product?->category?->name),
-                'cantidad' => $linea->quantity_ordered,
-                'unit_id' => $linea->unit_id ?? $det?->unit_id,
-                'costo_unitario' => $linea->unit_price,
-                'costo_total' => $costoTotal,
-                'fecha' => $req->fecha_solicitud,
-                'user_id' => $user->id,
-                'notas' => "Requisición {$req->numero_requisicion} → OC {$oc->order_number}",
-            ]);
-        }
-    }
-
-    /**
-     * Traduce el nombre de la categoría del producto a una clave de
-     * CosteoAgricola::CATEGORIAS.
-     */
-    private function mapearCategoria(?string $nombreCategoria): string
-    {
-        if (! $nombreCategoria) {
-            return 'otro';
-        }
-
-        $normalizado = str_replace(
-            ['á', 'é', 'í', 'ó', 'ú', 'ñ'],
-            ['a', 'e', 'i', 'o', 'u', 'n'],
-            strtolower(trim($nombreCategoria))
-        );
-
-        $equivalencias = [
-            'fertilizante' => 'fertilizante',
-            'agroquimico' => 'agroquimico',
-            'semilla' => 'semilla',
-            'mano de obra' => 'mano_de_obra',
-            'maquinaria' => 'maquinaria',
-            'riego' => 'riego',
-            'transporte' => 'transporte',
-            'empaque' => 'empaque',
-        ];
-
-        foreach ($equivalencias as $aguja => $clave) {
-            if (str_contains($normalizado, $aguja)) {
-                return $clave;
-            }
-        }
-
-        return 'otro';
     }
 }
