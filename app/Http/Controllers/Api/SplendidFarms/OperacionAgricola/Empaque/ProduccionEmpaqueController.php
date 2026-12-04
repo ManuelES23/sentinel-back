@@ -1071,6 +1071,29 @@ class ProduccionEmpaqueController extends Controller
     }
 
     /**
+     * Asignar el destino de venta a varios pallets. Es informativo: aplica también a embarcados.
+     */
+    public function tipoVentaMasivo(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer|exists:produccion_empaque,id',
+            'tipo_venta' => 'required|in:exportacion,nacional',
+        ]);
+
+        $actualizados = ProduccionEmpaque::whereIn('id', $validated['ids'])
+            ->update(['tipo_venta' => $validated['tipo_venta']]);
+
+        $label = $validated['tipo_venta'] === 'exportacion' ? 'Exportación' : 'Nacional';
+
+        return response()->json([
+            'success' => true,
+            'actualizados' => $actualizados,
+            'message' => "{$actualizados} pallet(s) marcados como {$label}",
+        ]);
+    }
+
+    /**
      * Si todos los pallets son de temporadas que operan en bins (una consulta
      * por los temporada_id distintos), el ingreso masivo a cuarto frío no
      * necesita peso de báscula por pallet.
@@ -1159,6 +1182,7 @@ class ProduccionEmpaqueController extends Controller
                 'en_cuarto_frio' => $produccion->en_cuarto_frio,
                 'is_cola' => $produccion->is_cola,
                 'is_mixto' => $produccion->is_mixto,
+                'tipo_venta' => $produccion->tipo_venta,
                 'observaciones' => $produccion->observaciones,
                 'fecha_produccion' => $produccion->fecha_produccion,
                 'turno' => $produccion->turno,
@@ -1429,6 +1453,15 @@ class ProduccionEmpaqueController extends Controller
                 ], 422);
             }
 
+            // El mixto hereda el destino de sus colas; las que no lo tienen definido no opinan.
+            $destinos = $colas->pluck('tipo_venta')->filter()->unique();
+            if ($destinos->count() > 1) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'No se pueden juntar colas de exportación y nacional; cambia el destino de una primero',
+                ], 422);
+            }
+
             // Una cola embarcada (aunque la lista del capturista sea vieja) ya salió con su tarima y su cierre.
             if ($colas->contains(fn (ProduccionEmpaque $cola) => $cola->status === 'embarcado')) {
                 return $this->rechazoEmbarcado('mixtear');
@@ -1673,6 +1706,7 @@ class ProduccionEmpaqueController extends Controller
                     'presentacion' => $cola->presentacion,
                     'lote_producto_terminado' => $cola->lote_producto_terminado,
                     'clasificacion' => $cola->clasificacion,
+                    'tipo_venta' => $cola->tipo_venta,
                 ];
 
                 if ($cajasRestantesCola <= 0) {
@@ -1758,6 +1792,7 @@ class ProduccionEmpaqueController extends Controller
                 'lote_producto_terminado' => $lotesPtUnicos->count() === 1 ? $lotesPtUnicos->first() : null,
                 'categoria' => $base->categoria,
                 'clasificacion' => $clasificacionMixto,
+                'tipo_venta' => $destinos->first(),
                 'status' => 'en_almacen',
                 'en_cuarto_frio' => $allEnCuartoFrio,
                 'is_cola' => false,

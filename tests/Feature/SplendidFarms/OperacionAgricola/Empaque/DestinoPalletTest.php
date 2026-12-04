@@ -75,6 +75,40 @@ class DestinoPalletTest extends TestCase
         ], $datos));
     }
 
+    /** Cola creada por la API; con `null` simula un pallet anterior a la columna. */
+    private function cola(int $cajas, ?string $tipoVenta): ProduccionEmpaque
+    {
+        $cola = $this->crearOk(['total_cajas' => $cajas, 'is_cola' => true, 'tipo_venta' => $tipoVenta]);
+        if ($tipoVenta === null) {
+            // El alta sin destino guarda exportación; el null solo existe en filas viejas.
+            DB::table('produccion_empaque')->where('id', $cola->id)->update(['tipo_venta' => null]);
+        }
+
+        return $cola->fresh();
+    }
+
+    /** @param array<int, int> $tomas cola_id => cajas */
+    private function mixtearRespuesta(array $tomas): TestResponse
+    {
+        return $this->postJson(self::URL.'/mixtear-colas', [
+            'mix_items' => collect($tomas)->map(fn ($cajas, $id) => ['cola_id' => $id, 'cajas' => $cajas])->values()->all(),
+        ]);
+    }
+
+    /** @param array<int, int> $tomas cola_id => cajas */
+    private function mixtear(array $tomas): ProduccionEmpaque
+    {
+        $response = $this->mixtearRespuesta($tomas);
+        $response->assertOk();
+
+        return ProduccionEmpaque::findOrFail($response->json('data.id'));
+    }
+
+    private function marcarMasivo(array $datos): TestResponse
+    {
+        return $this->postJson(self::URL.'/tipo-venta-masivo', $datos);
+    }
+
     // ---- store ----
 
     public function test_store_sin_campo_guarda_exportacion(): void
@@ -163,5 +197,136 @@ class DestinoPalletTest extends TestCase
 
             $this->assertSame('nacional', $listado[$pallet->id]['tipo_venta'] ?? null, $url);
         }
+    }
+
+    // ---- cola-pallets ----
+
+    public function test_cola_pallets_incluye_tipo_venta(): void
+    {
+        $nacional = $this->cola(60, 'nacional');
+        $vieja = $this->cola(60, null);
+
+        $colas = collect($this->getJson(self::URL."/cola-pallets?temporada_id={$this->temporada->id}")
+            ->assertOk()->json('data'))->keyBy('id');
+
+        $this->assertSame('nacional', $colas[$nacional->id]['tipo_venta'] ?? null);
+        $this->assertArrayHasKey('tipo_venta', $colas[$vieja->id]);
+        $this->assertNull($colas[$vieja->id]['tipo_venta']);
+    }
+
+    // ---- mixteo ----
+
+    public function test_mixteo_hereda_destino_comun(): void
+    {
+        $a = $this->cola(60, 'nacional');
+        $b = $this->cola(60, 'nacional');
+
+        $mixto = $this->mixtear([$a->id => 60, $b->id => 60]);
+
+        $this->assertSame('nacional', $mixto->tipo_venta);
+        $origenes = json_decode($mixto->observaciones, true)['mixteo_colas'];
+        $this->assertSame(['nacional', 'nacional'], array_column($origenes, 'tipo_venta'));
+    }
+
+    public function test_mixteo_con_null_hereda_el_definido(): void
+    {
+        // La cola sin destino va primero: es la base de la que el mixto copia otros campos.
+        $vieja = $this->cola(60, null);
+        $exportacion = $this->cola(60, 'exportacion');
+
+        $response = $this->mixtearRespuesta([$vieja->id => 60, $exportacion->id => 60]);
+
+        $response->assertStatus(200)->assertJsonPath('data.tipo_venta', 'exportacion');
+        $this->assertSame('exportacion', ProduccionEmpaque::findOrFail($response->json('data.id'))->tipo_venta);
+    }
+
+    public function test_mixteo_todas_null_queda_null(): void
+    {
+        $a = $this->cola(60, null);
+        $b = $this->cola(60, null);
+
+        $this->assertNull($this->mixtear([$a->id => 60, $b->id => 60])->tipo_venta);
+    }
+
+    public function test_mixteo_destinos_distintos_da_422(): void
+    {
+        $exportacion = $this->cola(60, 'exportacion');
+        $nacional = $this->cola(60, 'nacional');
+        $pallets = ProduccionEmpaque::withTrashed()->count();
+
+        $this->mixtearRespuesta([$exportacion->id => 30, $nacional->id => 30])
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'No se pueden juntar colas de exportación y nacional; cambia el destino de una primero');
+
+        $this->assertSame(60, (int) $exportacion->fresh()->total_cajas);
+        $this->assertSame(60, (int) $nacional->fresh()->total_cajas);
+        $this->assertSame($pallets, ProduccionEmpaque::withTrashed()->count());
+    }
+
+    public function test_revertir_mixteo_restaura_colas_con_su_destino(): void
+    {
+        $a = $this->cola(60, 'nacional');
+        $b = $this->cola(60, 'nacional');
+        // Una se vacía (se borra y luego se restaura) y la otra queda con sobrante.
+        $mixto = $this->mixtear([$a->id => 60, $b->id => 30]);
+
+        $this->postJson(self::URL."/{$mixto->id}/revertir-mixteo")->assertOk();
+
+        foreach ([$a, $b] as $cola) {
+            $restaurada = ProduccionEmpaque::findOrFail($cola->id);
+            $this->assertSame(60, (int) $restaurada->total_cajas);
+            $this->assertSame('nacional', $restaurada->tipo_venta);
+        }
+    }
+
+    // ---- asignación en lote ----
+
+    public function test_tipo_venta_masivo_actualiza(): void
+    {
+        [$a, $b, $c] = [$this->crearOk(), $this->crearOk(), $this->crearOk()];
+
+        $this->marcarMasivo(['ids' => [$a->id, $b->id], 'tipo_venta' => 'nacional'])
+            ->assertOk()
+            ->assertExactJson([
+                'success' => true,
+                'actualizados' => 2,
+                'message' => '2 pallet(s) marcados como Nacional',
+            ]);
+
+        $this->assertSame('nacional', $a->fresh()->tipo_venta);
+        $this->assertSame('nacional', $b->fresh()->tipo_venta);
+        $this->assertSame('exportacion', $c->fresh()->tipo_venta);
+    }
+
+    public function test_tipo_venta_masivo_solo_toca_ids_enviados(): void
+    {
+        $embarcado = $this->crearOk(['tipo_venta' => 'nacional']);
+        DB::table('produccion_empaque')->where('id', $embarcado->id)->update(['status' => 'embarcado']);
+        $fuera = $this->crearOk(['tipo_venta' => 'nacional']);
+
+        // El destino es informativo: un pallet ya embarcado también se puede corregir.
+        $this->marcarMasivo(['ids' => [$embarcado->id], 'tipo_venta' => 'exportacion'])
+            ->assertOk()
+            ->assertJsonPath('actualizados', 1)
+            ->assertJsonPath('message', '1 pallet(s) marcados como Exportación');
+
+        $this->assertSame('exportacion', $embarcado->fresh()->tipo_venta);
+        $this->assertSame('nacional', $fuera->fresh()->tipo_venta);
+    }
+
+    public function test_tipo_venta_masivo_invalido_da_422(): void
+    {
+        $pallet = $this->crearOk(['tipo_venta' => 'nacional']);
+
+        $this->marcarMasivo(['ids' => [$pallet->id]])
+            ->assertStatus(422)->assertJsonValidationErrors('tipo_venta');
+        $this->marcarMasivo(['ids' => [$pallet->id], 'tipo_venta' => 'local'])
+            ->assertStatus(422)->assertJsonValidationErrors('tipo_venta');
+        $this->marcarMasivo(['ids' => [], 'tipo_venta' => 'exportacion'])
+            ->assertStatus(422)->assertJsonValidationErrors('ids');
+        $this->marcarMasivo(['ids' => [$pallet->id, 999999], 'tipo_venta' => 'exportacion'])
+            ->assertStatus(422)->assertJsonValidationErrors('ids.1');
+
+        $this->assertSame('nacional', $pallet->fresh()->tipo_venta);
     }
 }
