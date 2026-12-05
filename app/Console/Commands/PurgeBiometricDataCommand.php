@@ -42,6 +42,7 @@ class PurgeBiometricDataCommand extends Command
             SfFieldCheck::STATUS_VERIFIED,
             SfFieldCheck::STATUS_MANUALLY_APPROVED,
             SfFieldCheck::STATUS_REJECTED,
+            SfFieldCheck::STATUS_SUPERSEDED,
         ];
 
         $checks = SfFieldCheck::whereIn('verification_status', $resolvedStatuses)

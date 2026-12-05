@@ -442,6 +442,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::post('field-checks/dispositivos/{devicePairing}/revocar', [App\Http\Controllers\Api\SplendidFarms\Administration\SfFieldDeviceAdminController::class, 'revocar']);
                 Route::get('field-checks',[App\Http\Controllers\Api\SplendidFarms\Administration\SfFieldCheckController::class, 'index']);
                 Route::post('field-checks/{fieldCheck}/review', [App\Http\Controllers\Api\SplendidFarms\Administration\SfFieldCheckController::class, 'review']);
+                Route::post('field-checks/{fieldCheck}/regresar-a-revision', [App\Http\Controllers\Api\SplendidFarms\Administration\SfFieldCheckController::class, 'regresarARevision']);
                 Route::get('field-checks/{fieldCheck}/evidence-photo', [App\Http\Controllers\Api\SplendidFarms\Administration\SfFieldCheckController::class, 'evidencePhoto']);
 
                 // Catálogo de grupos salariales (A-Z)
