@@ -25,6 +25,8 @@ class SfEmployeeController extends Controller
             ->when($request->status, fn($q, $v) => $q->where('status', $v))
             ->when($request->department, fn($q, $v) => $q->where('department', 'like', "%{$v}%"))
             ->when($request->search, fn($q, $v) => $q->search($v))
+            // Solo con plantilla biométrica activa (revisión de chequeos de campo).
+            ->when($request->boolean('has_face_template'), fn($q) => $q->whereHas('faceTemplate'))
             ->orderBy('last_name')
             ->orderBy('first_name');
 
