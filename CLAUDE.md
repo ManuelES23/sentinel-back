@@ -1107,6 +1107,13 @@ El celular del ingeniero se empareja UNA vez con usuario y contraseña de Sentin
 - **Despliegue y worker de colas**: producción usa `QUEUE_CONNECTION=database`; tras desplegar hay que correr `php artisan queue:restart`, porque un `queue:work` de larga duración conserva en memoria la versión vieja de `VerifyFieldCheckJob` y aprobaría solas (`verified`) checadas rescatadas con rostro coincidente (spec §6 lo prohíbe). Confirmar cómo corre el worker (supervisor, cron o manual). Lista completa en `docs/superpowers/plans/2026-11-08-checador-campo-app-directa-deploy.md` del repo externo.
 - **Límites conocidos**: un token viejo filtrado de un celular revocado todavía puede subir checadas, pero solo vía `rescatar` y siempre quedan en revisión humana; los 422 de `rescatar` no traen `code`; el rescate de un ingeniero borrado deja `checked_by_user_id` nulo.
 
+## Checador de campo · Intentos repetidos en revisión (2026-12-05)
+
+- Un intento en revisión (`low_confidence|mismatch|no_template`, sin `review_reason`) pasa a `superseded` cuando la persona sí checó: (1) trae empleado y ese empleado tiene ese día un chequeo del MISMO tipo `verified|manually_approved` (cualquier celular); o (2) no trae empleado, o es `mismatch`, y en el MISMO celular (`device_pairing_id`, o `checked_by_user_id` si no hay emparejado), mismo tipo, hay uno resuelto dentro de `DepuradorIntentosCampo::VENTANA_MINUTOS` (3) siguientes: se liga al primero. Un `low_confidence` con empleado propio que no es el del éxito NO se toca, ni los de celular revocado. Una ráfaga sin éxito se queda para RH.
+- `App\Services\SplendidFarms\ChecadorCampo\DepuradorIntentosCampo`: `alResolver` (lo llaman `VerifyFieldCheckJob` tras consolidar y `review` al aprobar; la respuesta de aprobar trae `quitados`), `alCaerEnRevision` (el job, en cada salida a revisión: cubre intentos sincronizados después del éxito) y `depurarTodo`. En el job va en `depurar()` con `try/catch` + `report()`: nunca reintenta ni cambia la verificación. El cambio es condicionado al estado leído (no pisa una decisión de RH).
+- Columnas `superseded_by_check_id` (FK a la misma tabla, `nullOnDelete`), `superseded_from_status`, `superseded_at` (migración `2026_12_05_100000`, por `--path`, repetible). `GET field-checks?verification_status=superseded` trae `supersededBy` con su empleado; `POST field-checks/{id}/regresar-a-revision` lo devuelve a su estado anterior (422 si no está `superseded`). `biometrics:purge` borra también sus fotos.
+- Despliegue: back con la migración por `--path` y `queue:restart`; luego, una vez, `php artisan checador-campo:depurar-intentos --dry-run` y sin `--dry-run` para lo acumulado (en local, 63 de los pendientes). Pruebas: `IntentosRepetidosTest`.
+
 ## Comandos de desarrollo
 
 ```bash

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\SfFieldCheck;
 use App\Services\AttendanceConsolidationService;
 use App\Services\SplendidFarms\ChecadorCampo\PaqueteCuadrillaSf;
+use App\Services\SplendidFarms\ChecadorCampo\DepuradorIntentosCampo;
 use App\Services\SplendidFarms\ChecadorCampo\RegistradorChequeosCampo;
 use App\Traits\AuthorizesEnterpriseAccess;
 use Illuminate\Http\JsonResponse;
@@ -21,6 +22,7 @@ class SfFieldCheckController extends Controller
         private readonly AttendanceConsolidationService $consolidationService,
         private readonly PaqueteCuadrillaSf $paquete,
         private readonly RegistradorChequeosCampo $registrador,
+        private readonly DepuradorIntentosCampo $depurador,
     ) {
     }
 
@@ -70,7 +72,7 @@ class SfFieldCheckController extends Controller
         $validated = $request->validate([
             'enterprise_id' => 'required|exists:enterprises,id',
             'sf_employee_id' => 'nullable|exists:sf_employees,id',
-            'verification_status' => 'nullable|in:pending,verified,low_confidence,mismatch,no_template,manually_approved,rejected',
+            'verification_status' => 'nullable|in:pending,verified,low_confidence,mismatch,no_template,manually_approved,rejected,superseded',
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date',
         ]);
@@ -78,7 +80,10 @@ class SfFieldCheckController extends Controller
         $this->authorizeEnterpriseAccess($request, (int) $validated['enterprise_id']);
 
         $query = SfFieldCheck::query()
-            ->with(['employee:id,enterprise_id,code,first_name,last_name,second_last_name', 'checkedBy:id,name', 'rescuedBy:id,name'])
+            ->with(['employee:id,enterprise_id,code,first_name,last_name,second_last_name', 'checkedBy:id,name', 'rescuedBy:id,name',
+                'supersededBy:id,sf_employee_id,checked_at,type',
+                'supersededBy.employee:id,code,first_name,last_name,second_last_name',
+            ])
             ->where('enterprise_id', $validated['enterprise_id'])
             ->when($validated['sf_employee_id'] ?? null, fn ($q, $v) => $q->where('sf_employee_id', $v))
             ->when($validated['verification_status'] ?? null, fn ($q, $v) => $q->where('verification_status', $v))
@@ -156,9 +161,45 @@ class SfFieldCheckController extends Controller
 
         $this->consolidationService->consolidate($fieldCheck->fresh());
 
+        // Los otros intentos de esa persona en ese celular ya no hacen falta.
+        $quitados = $this->depurador->alResolver($fieldCheck->fresh());
+
         return response()->json([
             'success' => true,
             'message' => 'Chequeo aprobado',
+            'quitados' => $quitados,
+            'data' => $fieldCheck->fresh(),
+        ]);
+    }
+
+    /**
+     * Regresa a revisión un intento que se quitó solo (estado superseded)
+     * porque la persona sí checó: vuelve a su estado anterior.
+     */
+    public function regresarARevision(Request $request, SfFieldCheck $fieldCheck): JsonResponse
+    {
+        $this->authorizeEnterpriseAccess($request, (int) $fieldCheck->enterprise_id);
+
+        abort_unless(
+            $fieldCheck->verification_status === SfFieldCheck::STATUS_SUPERSEDED,
+            422,
+            'Este chequeo no se quitó automáticamente.'
+        );
+
+        $anterior = in_array($fieldCheck->superseded_from_status, SfFieldCheck::STATUSES_EN_REVISION, true)
+            ? $fieldCheck->superseded_from_status
+            : SfFieldCheck::STATUS_NO_TEMPLATE;
+
+        $fieldCheck->update([
+            'verification_status' => $anterior,
+            'superseded_by_check_id' => null,
+            'superseded_from_status' => null,
+            'superseded_at' => null,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Chequeo regresado a revisión',
             'data' => $fieldCheck->fresh(),
         ]);
     }

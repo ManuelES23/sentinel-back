@@ -8,6 +8,7 @@ use App\Models\SfFieldCheck;
 use App\Services\AttendanceConsolidationService;
 use App\Services\FaceMatchingService;
 use App\Services\FaceRecognitionService;
+use App\Services\SplendidFarms\ChecadorCampo\DepuradorIntentosCampo;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -50,6 +51,7 @@ class VerifyFieldCheckJob implements ShouldQueue
 
         if (! $check->sf_employee_id) {
             $check->update(['verification_status' => SfFieldCheck::STATUS_NO_TEMPLATE]);
+            $this->depurar(fn ($d) => $d->alCaerEnRevision($check));
             return;
         }
 
@@ -59,6 +61,7 @@ class VerifyFieldCheckJob implements ShouldQueue
 
         if (! $template) {
             $check->update(['verification_status' => SfFieldCheck::STATUS_NO_TEMPLATE]);
+            $this->depurar(fn ($d) => $d->alCaerEnRevision($check));
             return;
         }
 
@@ -127,6 +130,7 @@ class VerifyFieldCheckJob implements ShouldQueue
                 'verification_status' => SfFieldCheck::STATUS_LOW_CONFIDENCE,
                 'server_confidence' => $clampedDistance,
             ]);
+            $this->depurar(fn ($d) => $d->alCaerEnRevision($check));
             return;
         }
 
@@ -135,6 +139,7 @@ class VerifyFieldCheckJob implements ShouldQueue
                 'verification_status' => SfFieldCheck::STATUS_MISMATCH,
                 'server_confidence' => $clampedDistance,
             ]);
+            $this->depurar(fn ($d) => $d->alCaerEnRevision($check));
             return;
         }
 
@@ -144,6 +149,8 @@ class VerifyFieldCheckJob implements ShouldQueue
         ]);
 
         app(AttendanceConsolidationService::class)->consolidate($check);
+
+        $this->depurar(fn ($d) => $d->alResolver($check));
     }
 
     /**
@@ -157,6 +164,22 @@ class VerifyFieldCheckJob implements ShouldQueue
             'verification_status' => SfFieldCheck::STATUS_LOW_CONFIDENCE,
             'server_confidence' => null,
         ]);
+
+        $this->depurar(fn ($d) => $d->alCaerEnRevision($check));
+    }
+
+    /**
+     * Quita de revisión los intentos que ya no hacen falta (ver
+     * DepuradorIntentosCampo). Mejor esfuerzo: un fallo aquí nunca debe
+     * reintentar el job ni cambiar el resultado de la verificación.
+     */
+    private function depurar(callable $accion): void
+    {
+        try {
+            $accion(app(DepuradorIntentosCampo::class));
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /**

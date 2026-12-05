@@ -20,6 +20,11 @@ class SfFieldCheck extends Model
     public const STATUS_NO_TEMPLATE = 'no_template';
     public const STATUS_MANUALLY_APPROVED = 'manually_approved';
     public const STATUS_REJECTED = 'rejected';
+    // Intento en revisión que se quitó solo porque la persona sí checó (ver DepuradorIntentosCampo).
+    public const STATUS_SUPERSEDED = 'superseded';
+
+    /** Estados que esperan revisión humana. */
+    public const STATUSES_EN_REVISION = [self::STATUS_LOW_CONFIDENCE, self::STATUS_MISMATCH, self::STATUS_NO_TEMPLATE];
 
     public const REVIEW_REASON_DISPOSITIVO_REVOCADO = 'dispositivo_revocado';
 
@@ -45,12 +50,16 @@ class SfFieldCheck extends Model
         'device_pairing_id',
         'rescued_by_user_id',
         'review_reason',
+        'superseded_by_check_id',
+        'superseded_from_status',
+        'superseded_at',
     ];
 
     protected $casts = [
         'checked_at' => 'datetime',
         'synced_at' => 'datetime',
         'reviewed_at' => 'datetime',
+        'superseded_at' => 'datetime',
         'manual_override' => 'boolean',
         'device_info' => 'array',
         'client_confidence' => 'decimal:4',
@@ -75,6 +84,11 @@ class SfFieldCheck extends Model
     public function rescuedBy()
     {
         return $this->belongsTo(User::class, 'rescued_by_user_id');
+    }
+
+    public function supersededBy()
+    {
+        return $this->belongsTo(self::class, 'superseded_by_check_id');
     }
 
     public function devicePairing()
