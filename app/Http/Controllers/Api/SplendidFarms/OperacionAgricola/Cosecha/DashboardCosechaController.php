@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Etapa;
 use App\Models\Temporada;
 use App\Services\Cosecha\ConsultasCosecha;
+use App\Services\Cosecha\EmpaqueEnVivo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -189,6 +190,18 @@ class DashboardCosechaController extends Controller
             ->values();
 
         return response()->json(['success' => true, 'data' => $filas]);
+    }
+
+    /**
+     * Lo que se está empacando y lo que espera en piso, por lote (tarjetas de rendimiento).
+     */
+    public function empaqueEnVivo(Request $request, EmpaqueEnVivo $empaque): JsonResponse
+    {
+        $datos = $request->validate([
+            'temporada_id' => 'required|integer|exists:temporadas,id',
+        ]);
+
+        return response()->json(['success' => true, 'data' => $empaque->paraTemporada((int) $datos['temporada_id'])]);
     }
 
     /**
