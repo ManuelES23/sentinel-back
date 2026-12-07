@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Observers\EmpaqueEnVivoObserver;
 use App\Traits\Loggable;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
+#[ObservedBy([EmpaqueEnVivoObserver::class])]
 class ProduccionEmpaqueDetalle extends Model
 {
     use HasFactory, Loggable;
