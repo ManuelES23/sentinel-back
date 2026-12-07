@@ -1204,6 +1204,7 @@ class ProduccionEmpaqueController extends Controller
                 'is_mixto' => $produccion->is_mixto,
                 'tipo_venta' => $produccion->tipo_venta,
                 'observaciones' => $produccion->observaciones,
+                'etiquetas_omitidas' => $produccion->etiquetas_omitidas,
                 'fecha_produccion' => $produccion->fecha_produccion,
                 'turno' => $produccion->turno,
                 'recipe' => $produccion->recipe ? [
@@ -2842,7 +2843,8 @@ class ProduccionEmpaqueController extends Controller
             $cambianOmitidas = false;
             if ($omitidasPedidas !== null) {
                 $omitidas = EtiquetasOmitidas::normalizar(EtiquetasOmitidas::porCaja($omitidasPedidas));
-                $cambianOmitidas = $omitidas !== EtiquetasOmitidas::normalizar($detalle->etiquetas_omitidas);
+                $cambianOmitidas = $omitidas !== EtiquetasOmitidas::normalizar(
+                    EtiquetasOmitidas::porCaja($detalle->etiquetas_omitidas));
                 $validated['etiquetas_omitidas'] = $omitidas;
             }
             $pedidas = $this->sinGrupoOmitido($pedidas, $omitidasPedidas ?? $detalle->etiquetas_omitidas);

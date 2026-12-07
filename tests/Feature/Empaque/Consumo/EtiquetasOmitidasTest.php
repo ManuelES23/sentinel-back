@@ -289,6 +289,39 @@ class EtiquetasOmitidasTest extends TestCase
         $this->assertNeto(-60.5, $this->etiqueta);
     }
 
+    public function test_la_lista_de_colas_trae_lo_desmarcado_para_continuarlas(): void
+    {
+        $this->pallet(['total_cajas' => 60, 'is_cola' => true, 'etiquetas_omitidas' => [$this->alCerrar()]]);
+
+        $this->getJson(self::URL.'/cola-pallets?temporada_id='.$this->temporada->id.'&entity_id='.$this->entity->id)
+            ->assertOk()
+            ->assertJsonPath('data.0.etiquetas_omitidas', [$this->alCerrar()]);
+    }
+
+    public function test_editar_una_entrada_sin_cambiar_etiquetas_no_mueve_inventario(): void
+    {
+        $cola = $this->pallet(['total_cajas' => 60, 'is_cola' => true, 'etiquetas_omitidas' => [$this->alCerrar()]]);
+        $this->completar($cola, 180, ['etiquetas_omitidas' => [$this->alCerrar()]])->assertOk();
+        $primera = $cola->detalles()->where('numero_entrada', 1)->firstOrFail();
+        $renglones = ProduccionEmpaqueConsumo::count();
+
+        $this->patchJson(self::URL."/{$cola->id}/detalle/{$primera->id}", [
+            'turno' => 'vespertino',
+            'etiquetas_omitidas' => [$this->alCerrar()],
+        ])->assertOk();
+
+        $this->assertSame($renglones, ProduccionEmpaqueConsumo::count());
+    }
+
+    public function test_una_marca_omitida_de_otra_receta_no_dice_sin_etiqueta(): void
+    {
+        // Se desmarcó en una receta con grupo y se guardó con otra que no lo tiene.
+        $this->crear(['etiquetas_omitidas' => ['grupo:por_caja']])
+            ->assertCreated()->assertJsonPath('data.etiqueta_grupo', null);
+
+        $this->assertNeto(-244, $this->etiqueta);
+    }
+
     // ---- lo que se ve ----
 
     public function test_sin_grupo_dice_sin_etiqueta_solo_si_no_lleva_ninguna(): void

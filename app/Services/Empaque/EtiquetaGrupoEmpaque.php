@@ -142,18 +142,20 @@ class EtiquetaGrupoEmpaque
 
         return function ($modelo) use ($etiquetas): bool {
             $omitidas = $modelo->etiquetas_omitidas ?? [];
-            if (collect($omitidas)->contains(fn (string $c) => str_starts_with($c, 'grupo:'))) {
-                return true;
-            }
             $claves = collect($etiquetas->get($modelo->recipe_id))->pluck('clave')->unique();
             // Una entrada solo responde de las suyas (por caja); las del pallet viven en el pallet.
             if ($modelo->getAttribute('produccion_id')) {
                 $claves = collect(EtiquetasOmitidas::porCaja($claves->all()));
             }
 
-            return $omitidas !== [] && $claves->isNotEmpty()
-                && ! $claves->contains(fn (string $c) => str_starts_with($c, 'grupo:'))
-                && $claves->diff($omitidas)->isEmpty();
+            // Con grupo «Etiqueta» manda la marca; sin él, solo si no lleva ninguna. Una clave
+            // «grupo:» que quedó de otra receta no cuenta.
+            $deMarca = $claves->filter(fn (string $c) => str_starts_with($c, 'grupo:'));
+            if ($deMarca->isNotEmpty()) {
+                return $deMarca->intersect($omitidas)->isNotEmpty();
+            }
+
+            return $omitidas !== [] && $claves->isNotEmpty() && $claves->diff($omitidas)->isEmpty();
         };
     }
 
