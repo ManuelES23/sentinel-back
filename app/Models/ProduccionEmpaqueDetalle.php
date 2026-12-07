@@ -21,6 +21,7 @@ class ProduccionEmpaqueDetalle extends Model
         'marca',
         'presentacion',
         'etiqueta',
+        'etiquetas_omitidas',
         'calibre',
         'lote_producto_terminado',
         'categoria',
@@ -34,6 +35,7 @@ class ProduccionEmpaqueDetalle extends Model
 
     protected $casts = [
         'total_cajas' => 'integer',
+        'etiquetas_omitidas' => 'array',
         'peso_neto_kg' => 'decimal:2',
         'fecha_produccion' => 'date:Y-m-d',
         'numero_entrada' => 'integer',

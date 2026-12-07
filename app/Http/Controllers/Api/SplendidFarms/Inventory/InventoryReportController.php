@@ -10,6 +10,7 @@ use App\Models\InventoryKardex;
 use App\Models\Product;
 use App\Models\ProduccionEmpaque;
 use App\Models\ProduccionEmpaqueConsumo;
+use App\Support\Empaque\EtiquetasOmitidas;
 use App\Models\ProduccionEmpaqueDetalle;
 use App\Models\Temporada;
 use App\Services\Inventory\AlmacenAccessService;
@@ -452,6 +453,7 @@ class InventoryReportController extends Controller
             bool $isCola,
             ?int $temporadaIdValue = null,
             bool $sinEtiqueta = false,
+            ?array $omitidas = null,
         ) use ($accumulate): void {
             if ($totalCajas <= 0 || ! $recipe) {
                 return;
@@ -489,6 +491,11 @@ class InventoryReportController extends Controller
 
                 // Su etiqueta ya está en el registro (se eligió al editar el pallet sin registro).
                 if ($sinEtiqueta && mb_strtolower(trim((string) $item->group_key)) === ProduccionEmpaqueConsumo::GRUPO_ETIQUETA) {
+                    continue;
+                }
+
+                // Etiquetas desmarcadas al capturar o corregir el pallet.
+                if (EtiquetasOmitidas::omite($item, $omitidas)) {
                     continue;
                 }
 
@@ -584,9 +591,10 @@ class InventoryReportController extends Controller
         };
         $detallesQuery = ProduccionEmpaqueDetalle::query()
             ->with([
-                'produccion:id,entity_id,temporada_id,fecha_produccion,is_cola,marca,deleted_at',
+                'produccion:id,entity_id,temporada_id,fecha_produccion,is_cola,marca,etiquetas_omitidas,deleted_at',
                 'recipe:id,output_quantity',
-                'recipe.items:id,recipe_id,product_id,quantity,waste_percentage,cost_per_unit,is_optional,group_key,is_default',
+                'recipe.items:id,recipe_id,product_id,quantity,waste_percentage,cost_per_unit,is_optional,group_key,is_default,consumo',
+                'recipe.items.product:id,name',
             ])
             ->whereHas('produccion', function ($q) use ($entityIds, $temporadasFiltro) {
                 $q->whereIn('entity_id', $entityIds)->whereDoesntHave('consumos', fn ($c) => $c->registroCompleto());
@@ -619,13 +627,16 @@ class InventoryReportController extends Controller
 
             $temporadaDetalle = $detalle->produccion?->temporada_id !== null ? (int) $detalle->produccion->temporada_id : null;
             $applyRecipeItems($entityId, $productionBrand, $detalle->recipe, $totalCajas, $isCola, $temporadaDetalle,
-                isset($etiquetaEnDetalles[$detalle->produccion_id.':'.$detalle->id]));
+                isset($etiquetaEnDetalles[$detalle->produccion_id.':'.$detalle->id]),
+                array_merge(EtiquetasOmitidas::porCaja($detalle->etiquetas_omitidas),
+                    EtiquetasOmitidas::dePallet($detalle->produccion?->etiquetas_omitidas)));
         }
 
         $produccionesSinDetalleQuery = ProduccionEmpaque::query()
             ->with([
                 'recipe:id,output_quantity',
-                'recipe.items:id,recipe_id,product_id,quantity,waste_percentage,cost_per_unit,is_optional,group_key,is_default',
+                'recipe.items:id,recipe_id,product_id,quantity,waste_percentage,cost_per_unit,is_optional,group_key,is_default,consumo',
+                'recipe.items.product:id,name',
             ])
             ->whereIn('entity_id', $entityIds)
             ->whereNotNull('recipe_id')
@@ -658,7 +669,7 @@ class InventoryReportController extends Controller
 
             $temporadaPallet = $produccion->temporada_id !== null ? (int) $produccion->temporada_id : null;
             $applyRecipeItems($entityId, $productionBrand, $produccion->recipe, $totalCajas, $isCola, $temporadaPallet,
-                isset($etiquetaEnPallets[$produccion->id.':']));
+                isset($etiquetaEnPallets[$produccion->id.':']), $produccion->etiquetas_omitidas);
         }
 
         if (empty($aggregated)) {

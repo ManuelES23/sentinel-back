@@ -4,6 +4,7 @@ namespace App\Services\Empaque;
 
 use App\Models\Recipe;
 use App\Models\RecipeItem;
+use App\Support\Empaque\EtiquetasOmitidas;
 use Illuminate\Support\Collection;
 
 /**
@@ -13,14 +14,15 @@ use Illuminate\Support\Collection;
  *   «caja» (sin distinguir mayúsculas), si no output_quantity, si no 1.
  * - Por pallet (al armar / al cerrar): cantidad × (1 + merma%), completa.
  * Los renglones opcionales nunca salen; en un grupo sale la alternativa elegida o la
- * predeterminada. `solo_interno` no cambia el consumo.
+ * predeterminada. `solo_interno` no cambia el consumo. Las etiquetas desmarcadas en el pallet
+ * (`$omitidas`, ver EtiquetasOmitidas) tampoco salen.
  *
  * Cada renglón resultante: ['product_id', 'recipe_item_id', 'group_key', 'cantidad'].
  */
 class CalculoConsumoReceta
 {
     /** @param array<string, int|string|null> $alternativas group_key => recipe_item_id */
-    public function porCaja(Recipe $r, int $cajas, array $alternativas): array
+    public function porCaja(Recipe $r, int $cajas, array $alternativas, ?array $omitidas = null): array
     {
         if ($cajas <= 0) {
             return [];
@@ -30,16 +32,16 @@ class CalculoConsumoReceta
         $escala = $cajas / $this->base($r, $items);
 
         return $this->renglones(
-            $items->filter(fn (RecipeItem $i) => $this->consumo($i) === RecipeItem::CONSUMO_POR_CAJA),
+            $this->sinOmitidas($r, $items->filter(fn (RecipeItem $i) => $this->consumo($i) === RecipeItem::CONSUMO_POR_CAJA), $omitidas),
             $escala,
         );
     }
 
     /** @param array<string, int|string|null> $alternativas group_key => recipe_item_id */
-    public function porPallet(Recipe $r, string $momento, array $alternativas): array
+    public function porPallet(Recipe $r, string $momento, array $alternativas, ?array $omitidas = null): array
     {
         return $this->renglones(
-            $this->consumibles($r, $alternativas)->filter(fn (RecipeItem $i) => $this->consumo($i) === $momento),
+            $this->sinOmitidas($r, $this->consumibles($r, $alternativas)->filter(fn (RecipeItem $i) => $this->consumo($i) === $momento), $omitidas),
             1.0,
         );
     }
@@ -67,6 +69,16 @@ class CalculoConsumoReceta
     }
 
     // ---- internos ----
+
+    private function sinOmitidas(Recipe $r, Collection $items, ?array $omitidas): Collection
+    {
+        if (empty($omitidas)) {
+            return $items;
+        }
+        $r->loadMissing(['items.product' => fn ($q) => $q->withTrashed()]);
+
+        return $items->reject(fn (RecipeItem $i) => EtiquetasOmitidas::omite($i, $omitidas));
+    }
 
     /** Renglones con producto y cantidad, sin opcionales y con una sola alternativa por grupo. */
     private function consumibles(Recipe $r, array $alternativas): Collection

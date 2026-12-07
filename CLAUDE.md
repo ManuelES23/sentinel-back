@@ -1252,3 +1252,12 @@ DB_PASSWORD=MasterKey
 - Migración de datos `2026_12_03_100000_embarques_registrados_en_transito` (repetible, `down()` vacío): los embarques `programado`/`cargando` pasan a `en_transito`. Desde ahí cuentan como reales en Planeación → Avance de embarques (antes casi todos estaban en «Programado» y no contaban).
 - Pruebas: `EstadoAutomaticoEmbarqueTest`, `DestinosEmbarqueTest`.
 - Despliegue: back y migración por `--path` justo después del pull (`php artisan migrate --path=database/migrations/2026_12_03_100000_embarques_registrados_en_transito.php`); el orden con el front no rompe nada.
+
+## Empaque · Pallets sin alguna etiqueta (2026-12-07)
+
+- Spec y plan: `docs/superpowers/{specs/2026-12-07-empaque-pallet-sin-etiquetas-design.md,plans/2026-12-07-empaque-pallet-sin-etiquetas.md}` del repo externo.
+- Columna JSON `etiquetas_omitidas` en `produccion_empaque` y `produccion_empaque_detalles`. Claves «{etiqueta}:{momento}»: `grupo` (grupo «Etiqueta») o id de producto, y `por_caja|al_armar|al_cerrar`. Regla en `App\Support\Empaque\EtiquetasOmitidas`: etiqueta = grupo «Etiqueta» o producto cuyo nombre sin acentos empieza con «etiqueta»; **cualquier otro insumo no se puede omitir**.
+- `ConsumoProduccion` la lee del propio modelo (entrada o pallet sin desglose para `por_caja`; pallet para armar/cerrar): una ruta nueva que consuma no necesita pasarla, pero una que CREE pallets o entradas a partir de otros debe copiar la columna.
+- API: `etiquetas_omitidas: string[]` en `store`, `update`, `completarCola`, `updateDetalle`. Ausente = se conserva; `[]` = lleva todas.
+- `etiqueta_grupo` = «Sin etiqueta» al omitir la del grupo (o todas, en recetas sin grupo). El reporte teórico de pallets sin registro también la respeta.
+- Despliegue: **back antes que el front**, una migración por ruta justo tras el pull: `php artisan migrate --path=database/migrations/2026_12_07_100000_add_etiquetas_omitidas_to_produccion_empaque.php` (entre el pull y la migración, capturar pallets da 500). Luego `php artisan optimize:clear` y recargar la PWA.

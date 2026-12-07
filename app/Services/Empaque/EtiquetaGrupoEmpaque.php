@@ -4,6 +4,7 @@ namespace App\Services\Empaque;
 
 use App\Models\ProduccionEmpaqueConsumo;
 use App\Models\RecipeItem;
+use App\Support\Empaque\EtiquetasOmitidas;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -14,6 +15,9 @@ use Illuminate\Support\Facades\DB;
  * alternativa predeterminada del grupo en la receta, o la única. Sin grupo «Etiqueta» queda null y
  * el front usa la marca del PLU.
  *
+ * Con la etiqueta desmarcada al capturar es «Sin etiqueta»: la del grupo o, en recetas sin ese
+ * grupo, todas las etiquetas de la receta.
+ *
  * Lo usan el listado y las respuestas de Producción y los pallets de cada embarque, para que la
  * etiqueta diga lo mismo en todas las pantallas. Los pallets deben traer `detalles` cargados
  * (con `id` y `recipe_id`).
@@ -21,6 +25,8 @@ use Illuminate\Support\Facades\DB;
 class EtiquetaGrupoEmpaque
 {
     private const GRUPO = 'etiqueta';
+
+    public const SIN_ETIQUETA = 'Sin etiqueta';
 
     /**
      * @param  Collection  $producciones  Pallets (ProduccionEmpaque) con sus `detalles`.
@@ -75,7 +81,12 @@ class EtiquetaGrupoEmpaque
                 return ($primero->is_default || $items->count() === 1) ? $primero->producto : null;
             });
 
-        $deModelo = function ($modelo) use ($registrada, $nombres, $porReceta) {
+        $sinEtiqueta = $this->detectorSinEtiqueta($producciones);
+
+        $deModelo = function ($modelo) use ($registrada, $nombres, $porReceta, $sinEtiqueta) {
+            if ($sinEtiqueta($modelo)) {
+                return self::SIN_ETIQUETA;
+            }
             $id = $registrada($modelo);
 
             return ($id ? $nombres->get($id) : null) ?? $porReceta->get($modelo->recipe_id);
@@ -88,6 +99,20 @@ class EtiquetaGrupoEmpaque
                 $d->setAttribute('etiqueta_grupo', $etiquetaEntrada = $deModelo($d));
                 $etiquetasEntradas[] = $etiquetaEntrada;
             }
+            // Con entradas, lo desmarcado vive en ellas: gana la primera que sí lleve etiqueta.
+            if ($detalles->isNotEmpty() && $detalles->contains(fn ($d) => $d->etiqueta_grupo === self::SIN_ETIQUETA)) {
+                $conEtiqueta = collect($etiquetasEntradas)->reject(fn ($e) => $e === self::SIN_ETIQUETA);
+                $p->setAttribute('etiqueta_grupo',
+                    $conEtiqueta->isEmpty() ? self::SIN_ETIQUETA : $conEtiqueta->filter()->first());
+
+                continue;
+            }
+            if ($detalles->isEmpty() && $sinEtiqueta($p)) {
+                $p->setAttribute('etiqueta_grupo', self::SIN_ETIQUETA);
+
+                continue;
+            }
+
             // Pallet: lo registrado en el pallet o en sus entradas gana a la predeterminada de la receta.
             $id = $registrada($p);
             $p->setAttribute('etiqueta_grupo', ($id ? $nombres->get($id) : null)
@@ -95,6 +120,41 @@ class EtiquetaGrupoEmpaque
                 ?? $porReceta->get($p->recipe_id)
                 ?? collect($etiquetasEntradas)->filter()->first());
         }
+    }
+
+    /** fn($palletOEntrada): bool — se desmarcó su etiqueta. Solo consulta recetas si alguien desmarcó algo. */
+    private function detectorSinEtiqueta(Collection $producciones): callable
+    {
+        $recetaIds = $producciones
+            ->flatMap(fn ($p) => collect($p->detalles ?? [])->push($p))
+            ->filter(fn ($m) => ! empty($m->etiquetas_omitidas))
+            ->pluck('recipe_id')->filter()->unique()->values()->all();
+
+        $etiquetas = $recetaIds === [] ? collect() : RecipeItem::query()
+            ->whereIn('recipe_id', $recetaIds)
+            ->where('is_optional', false)
+            ->with(['product' => fn ($q) => $q->withTrashed()])
+            ->get()
+            ->map(fn (RecipeItem $i) => ['recipe_id' => $i->recipe_id, 'clave' => EtiquetasOmitidas::clave(
+                $i->group_key, (int) $i->product_id, $i->product?->name, $i->consumo)])
+            ->filter(fn (array $e) => $e['clave'] !== null)
+            ->groupBy('recipe_id');
+
+        return function ($modelo) use ($etiquetas): bool {
+            $omitidas = $modelo->etiquetas_omitidas ?? [];
+            if (collect($omitidas)->contains(fn (string $c) => str_starts_with($c, 'grupo:'))) {
+                return true;
+            }
+            $claves = collect($etiquetas->get($modelo->recipe_id))->pluck('clave')->unique();
+            // Una entrada solo responde de las suyas (por caja); las del pallet viven en el pallet.
+            if ($modelo->getAttribute('produccion_id')) {
+                $claves = collect(EtiquetasOmitidas::porCaja($claves->all()));
+            }
+
+            return $omitidas !== [] && $claves->isNotEmpty()
+                && ! $claves->contains(fn (string $c) => str_starts_with($c, 'grupo:'))
+                && $claves->diff($omitidas)->isEmpty();
+        };
     }
 
     /** Producto elegido en el grupo «Etiqueta» por pallet (sin entrada) y por entrada, según los consumos vigentes. */
