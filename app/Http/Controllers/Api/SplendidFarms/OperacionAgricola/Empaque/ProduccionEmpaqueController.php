@@ -16,6 +16,7 @@ use App\Models\Temporada;
 use App\Services\Empaque\CalculoConsumoReceta;
 use App\Services\Empaque\ConsumoProduccion;
 use App\Services\Empaque\EtiquetaGrupoEmpaque;
+use App\Support\Empaque\EtiquetasOmitidas;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -194,6 +195,8 @@ class ProduccionEmpaqueController extends Controller
             'alternativas' => 'nullable|array',
             'alternativas.*.grupo' => 'required|string|max:50',
             'alternativas.*.recipe_item_id' => 'required|integer',
+            'etiquetas_omitidas' => 'nullable|array',
+            'etiquetas_omitidas.*' => ['string', 'regex:'.EtiquetasOmitidas::FORMATO],
             'fecha_produccion' => 'nullable|date',
             'turno' => 'nullable|string|max:50',
             'variedad_id' => 'nullable|exists:variedades,id',
@@ -220,6 +223,7 @@ class ProduccionEmpaqueController extends Controller
         $receta = $this->recetaValida((int) $validated['recipe_id']);
         $alternativas = $this->alternativasPedidas($validated) ?? [];
         $this->validarAlternativas($receta, $alternativas);
+        $omitidas = EtiquetasOmitidas::normalizar($this->omitidasPedidas($request));
 
         if (array_key_exists('proceso_id', $validated) && filled($validated['proceso_id']) && empty($validated['variedad_id'])) {
             $proceso = ProcesoEmpaque::with([
@@ -250,7 +254,7 @@ class ProduccionEmpaqueController extends Controller
             }
         }
 
-        return DB::transaction(function () use ($validated, $request, $receta, $alternativas) {
+        return DB::transaction(function () use ($validated, $request, $receta, $alternativas, $omitidas) {
             $entity = Entity::findOrFail($validated['entity_id']);
 
             $numeroPalletManual = $this->normalizePalletName($validated['numero_pallet'] ?? null);
@@ -292,6 +296,7 @@ class ProduccionEmpaqueController extends Controller
                 'marca' => $validated['marca'] ?? null,
                 'presentacion' => $validated['presentacion'] ?? null,
                 'etiqueta' => $validated['etiqueta'] ?? null,
+                'etiquetas_omitidas' => $omitidas,
                 'calibre' => $validated['calibre'] ?? null,
                 'categoria' => $validated['categoria'] ?? null,
                 'clasificacion' => $validated['clasificacion'] ?? null,
@@ -328,6 +333,8 @@ class ProduccionEmpaqueController extends Controller
             'alternativas' => 'nullable|array',
             'alternativas.*.grupo' => 'required|string|max:50',
             'alternativas.*.recipe_item_id' => 'required|integer',
+            'etiquetas_omitidas' => 'nullable|array',
+            'etiquetas_omitidas.*' => ['string', 'regex:'.EtiquetasOmitidas::FORMATO],
             'fecha_produccion' => 'sometimes|date',
             'turno' => 'nullable|string|max:50',
             'variedad_id' => 'nullable|exists:variedades,id',
@@ -370,9 +377,10 @@ class ProduccionEmpaqueController extends Controller
         }
 
         $pedidas = $this->alternativasPedidas($validated);
-        unset($validated['alternativas']);
+        $omitidasPedidas = $this->omitidasPedidas($request);
+        unset($validated['alternativas'], $validated['etiquetas_omitidas']);
 
-        return DB::transaction(function () use ($produccion, $validated, $pedidas) {
+        return DB::transaction(function () use ($produccion, $validated, $pedidas, $omitidasPedidas) {
             // Se decide sobre el estado releído bajo el bloqueo del pallet.
             $this->bloquearPallet($produccion);
             if ($produccion->status === 'embarcado') {
@@ -384,6 +392,15 @@ class ProduccionEmpaqueController extends Controller
             $cambiaReceta = array_key_exists('recipe_id', $validated)
                 && (int) ($validated['recipe_id'] ?? 0) !== (int) ($produccion->recipe_id ?? 0);
             $registradas = $this->alternativasRegistradas($produccion, null, $tieneEntradas);
+            // Sin desglose, lo desmarcado es del pallet entero; con entradas aquí solo cambian las del pallet.
+            $cambianOmitidas = false;
+            if (! $tieneEntradas && $omitidasPedidas !== null) {
+                $omitidas = EtiquetasOmitidas::normalizar($omitidasPedidas);
+                $cambianOmitidas = $omitidas !== EtiquetasOmitidas::normalizar($produccion->etiquetas_omitidas);
+                $validated['etiquetas_omitidas'] = $omitidas;
+            }
+            $pedidas = $this->sinGrupoOmitido($pedidas,
+                $tieneEntradas ? null : ($omitidasPedidas ?? $produccion->etiquetas_omitidas));
             $cambianAlternativas = $this->cambianAlternativas($pedidas, $registradas);
 
             // Con entradas, receta y alternativas viven en cada entrada (updateDetalle).
@@ -423,7 +440,7 @@ class ProduccionEmpaqueController extends Controller
 
                 if ($tieneEntradas && $cambiaPlanta) {
                     $this->reconsumirPalletConEntradas($produccion);
-                } elseif (! $tieneEntradas && ($cambiaPlanta || $cambiaReceta || $cambianCajas || $cambianAlternativas)) {
+                } elseif (! $tieneEntradas && ($cambiaPlanta || $cambiaReceta || $cambianCajas || $cambianAlternativas || $cambianOmitidas)) {
                     $receta = $recetaNueva ?? Recipe::with('items')->find($produccion->recipe_id);
                     $alternativas = $cambiaReceta
                         ? ($pedidas ?? [])
@@ -439,7 +456,10 @@ class ProduccionEmpaqueController extends Controller
             } elseif (! $tieneEntradas) {
                 // Pallet sin registro: elegir otra etiqueta descuenta solo la etiqueta.
                 $this->ajustarEtiquetaSinRegistro($produccion, null, $pedidas,
-                    $cambiaPlanta || $cambiaReceta || $cambianCajas || $cambiaCola, $recetaNueva);
+                    $cambiaPlanta || $cambiaReceta || $cambianCajas || $cambiaCola || $cambianOmitidas, $recetaNueva);
+            }
+            if ($tieneEntradas) {
+                $this->aplicarEtiquetasDePallet($produccion, $omitidasPedidas, $congelado);
             }
 
             $produccion->load($this->eagerLoad);
@@ -1184,6 +1204,7 @@ class ProduccionEmpaqueController extends Controller
                 'is_mixto' => $produccion->is_mixto,
                 'tipo_venta' => $produccion->tipo_venta,
                 'observaciones' => $produccion->observaciones,
+                'etiquetas_omitidas' => $produccion->etiquetas_omitidas,
                 'fecha_produccion' => $produccion->fecha_produccion,
                 'turno' => $produccion->turno,
                 'recipe' => $produccion->recipe ? [
@@ -1233,6 +1254,8 @@ class ProduccionEmpaqueController extends Controller
             'alternativas' => 'nullable|array',
             'alternativas.*.grupo' => 'required|string|max:50',
             'alternativas.*.recipe_item_id' => 'required|integer',
+            'etiquetas_omitidas' => 'nullable|array',
+            'etiquetas_omitidas.*' => ['string', 'regex:'.EtiquetasOmitidas::FORMATO],
             'fecha_produccion' => 'required|date',
             'total_cajas' => 'required|integer|min:1',
             'peso_neto_kg' => 'nullable|numeric|min:0',
@@ -1257,8 +1280,9 @@ class ProduccionEmpaqueController extends Controller
         if ($receta) {
             $this->validarAlternativas($receta, $alternativas);
         }
+        $omitidasPedidas = $this->omitidasPedidas($request);
 
-        return DB::transaction(function () use ($produccion, $validated, $request, $receta, $alternativas) {
+        return DB::transaction(function () use ($produccion, $validated, $request, $receta, $alternativas, $omitidasPedidas) {
             // Doble envío o embarque simultáneo: se decide sobre el estado releído bajo el bloqueo.
             $this->bloquearPallet($produccion);
             if ($produccion->status === 'embarcado') {
@@ -1327,6 +1351,7 @@ class ProduccionEmpaqueController extends Controller
                 'marca' => $validated['marca'] ?? null,
                 'presentacion' => $validated['presentacion'] ?? null,
                 'etiqueta' => $validated['etiqueta'] ?? null,
+                'etiquetas_omitidas' => EtiquetasOmitidas::normalizar(EtiquetasOmitidas::porCaja($omitidasPedidas)),
                 'calibre' => $validated['calibre'] ?? null,
                 'lote_producto_terminado' => $validated['lote_producto_terminado'] ?? null,
                 'categoria' => $validated['categoria'] ?? null,
@@ -1337,6 +1362,9 @@ class ProduccionEmpaqueController extends Controller
                 'observaciones' => $validated['observaciones'] ?? null,
                 'created_by' => $request->user()->id,
             ]);
+
+            // Las del pallet (tarima / cierre) antes de cerrar, para que el cierre ya las respete.
+            $this->aplicarEtiquetasDePallet($produccion, $omitidasPedidas, $congelado);
 
             // La entrada carga con sus insumos por caja (un pallet congelado no mueve inventario).
             if (! $congelado && $receta) {
@@ -1593,6 +1621,7 @@ class ProduccionEmpaqueController extends Controller
                         'marca' => $cola->marca,
                         'presentacion' => $cola->presentacion,
                         'etiqueta' => $cola->etiqueta,
+                        'etiquetas_omitidas' => $cola->etiquetas_omitidas,
                         'calibre' => $cola->calibre,
                         'categoria' => $cola->categoria,
                         'fecha_produccion' => $cola->fecha_produccion,
@@ -1652,6 +1681,7 @@ class ProduccionEmpaqueController extends Controller
                         'marca' => $detalle->marca ?: $cola->marca,
                         'presentacion' => $detalle->presentacion ?: $cola->presentacion,
                         'etiqueta' => $detalle->etiqueta ?: $cola->etiqueta,
+                        'etiquetas_omitidas' => $detalle->etiquetas_omitidas,
                         'calibre' => $detalle->calibre ?: $cola->calibre,
                         'lote_producto_terminado' => $detalle->lote_producto_terminado ?: $cola->lote_producto_terminado,
                         'categoria' => $detalle->categoria ?: $cola->categoria,
@@ -1788,6 +1818,10 @@ class ProduccionEmpaqueController extends Controller
                 'marca' => $marcasUnicas->count() === 1 ? $marcasUnicas->first() : null,
                 'presentacion' => $base->presentacion,
                 'etiqueta' => $base->etiqueta,
+                // El mixto omite una etiqueta de pallet solo si TODAS sus colas la omitían.
+                'etiquetas_omitidas' => EtiquetasOmitidas::normalizar(array_intersect(
+                    ...$colas->map(fn (ProduccionEmpaque $c) => EtiquetasOmitidas::dePallet($c->etiquetas_omitidas))->values()->all(),
+                )),
                 'calibre' => $calibresUnicos->count() === 1 ? $calibresUnicos->first() : null,
                 'lote_producto_terminado' => $lotesPtUnicos->count() === 1 ? $lotesPtUnicos->first() : null,
                 'categoria' => $base->categoria,
@@ -1815,6 +1849,7 @@ class ProduccionEmpaqueController extends Controller
                     'marca' => $detalleNuevo['marca'],
                     'presentacion' => $detalleNuevo['presentacion'],
                     'etiqueta' => $detalleNuevo['etiqueta'],
+                    'etiquetas_omitidas' => $detalleNuevo['etiquetas_omitidas'],
                     'calibre' => $detalleNuevo['calibre'],
                     'lote_producto_terminado' => $detalleNuevo['lote_producto_terminado'] ?? null,
                     'categoria' => $detalleNuevo['categoria'],
@@ -2032,6 +2067,7 @@ class ProduccionEmpaqueController extends Controller
             'marca' => $produccion->marca,
             'presentacion' => $produccion->presentacion,
             'etiqueta' => $produccion->etiqueta,
+            'etiquetas_omitidas' => $produccion->etiquetas_omitidas,
             'calibre' => $produccion->calibre,
             'lote_producto_terminado' => $produccion->lote_producto_terminado,
             'categoria' => $produccion->categoria,
@@ -2094,6 +2130,63 @@ class ProduccionEmpaqueController extends Controller
         }
 
         return $mapa;
+    }
+
+    /** `etiquetas_omitidas`: null si no se mandó (se conserva lo guardado); `[]` = lleva todas. */
+    private function omitidasPedidas(Request $request): ?array
+    {
+        $omitidas = $request->input('etiquetas_omitidas');
+
+        return is_array($omitidas) ? array_values($omitidas) : null;
+    }
+
+    /** La marca desmarcada no se compara ni se pide: la alternativa elegida da igual si no hay etiqueta. */
+    private function sinGrupoOmitido(?array $pedidas, ?array $omitidas): ?array
+    {
+        if ($pedidas === null || ! in_array('grupo:'.RecipeItem::CONSUMO_POR_CAJA, $omitidas ?? [], true)) {
+            return $pedidas;
+        }
+
+        return array_filter($pedidas, fn (string $grupo) => $this->claveGrupo($grupo) !== EtiquetasOmitidas::GRUPO,
+            ARRAY_FILTER_USE_KEY);
+    }
+
+    /**
+     * Etiquetas del pallet completo (al armar / al cerrar). Si cambian, ese momento se devuelve y se
+     * consume de nuevo; el cierre de una cola abierta aún no se consume. Un pallet sin registro no
+     * mueve inventario.
+     */
+    private function aplicarEtiquetasDePallet(ProduccionEmpaque $p, ?array $pedidas, bool $congelado): void
+    {
+        if ($pedidas === null) {
+            return;
+        }
+        $antes = EtiquetasOmitidas::dePallet($p->etiquetas_omitidas);
+        $despues = EtiquetasOmitidas::dePallet($pedidas);
+        $cambios = array_merge(array_diff($antes, $despues), array_diff($despues, $antes));
+        if ($cambios === []) {
+            return;
+        }
+
+        $p->update(['etiquetas_omitidas' => EtiquetasOmitidas::normalizar(
+            array_merge(EtiquetasOmitidas::porCaja($p->etiquetas_omitidas), $despues),
+        )]);
+        if ($congelado) {
+            return;
+        }
+
+        $consumo = $this->consumo();
+        $registradas = $this->alternativasRegistradas($p, null, true);
+        $receta = $consumo->recetaDePallet($p);
+        foreach ([RecipeItem::CONSUMO_AL_ARMAR, RecipeItem::CONSUMO_AL_CERRAR] as $momento) {
+            if (! collect($cambios)->contains(fn (string $c) => str_ends_with($c, ':'.$momento))) {
+                continue;
+            }
+            $consumo->devolverMomento($p, $momento);
+            if ($receta && ! ($momento === RecipeItem::CONSUMO_AL_CERRAR && $p->is_cola)) {
+                $consumo->consumirPorPallet($p, $receta, $momento, $this->alternativasParaConsumir($registradas, null, $receta));
+            }
+        }
     }
 
     private function validarAlternativas(Recipe $receta, array $alternativas): void
@@ -2262,6 +2355,7 @@ class ProduccionEmpaqueController extends Controller
             'marca' => $detalle->marca,
             'presentacion' => $detalle->presentacion,
             'etiqueta' => $detalle->etiqueta,
+            'etiquetas_omitidas' => $detalle->etiquetas_omitidas,
             'calibre' => $detalle->calibre,
             'categoria' => $detalle->categoria,
             'fecha_produccion' => $detalle->fecha_produccion,
@@ -2717,12 +2811,15 @@ class ProduccionEmpaqueController extends Controller
             'alternativas' => 'nullable|array',
             'alternativas.*.grupo' => 'required|string|max:50',
             'alternativas.*.recipe_item_id' => 'required|integer',
+            'etiquetas_omitidas' => 'nullable|array',
+            'etiquetas_omitidas.*' => ['string', 'regex:'.EtiquetasOmitidas::FORMATO],
         ]);
 
         $pedidas = $this->alternativasPedidas($validated);
-        unset($validated['alternativas']);
+        $omitidasPedidas = $this->omitidasPedidas($request);
+        unset($validated['alternativas'], $validated['etiquetas_omitidas']);
 
-        return DB::transaction(function () use ($produccion, $detalle, $validated, $pedidas) {
+        return DB::transaction(function () use ($produccion, $detalle, $validated, $pedidas, $omitidasPedidas) {
             // Se decide sobre el estado releído bajo el bloqueo del pallet.
             $this->bloquearPallet($produccion);
             if ($produccion->status === 'embarcado') {
@@ -2743,8 +2840,16 @@ class ProduccionEmpaqueController extends Controller
             $cambianCajas = array_key_exists('total_cajas', $validated)
                 && (int) $validated['total_cajas'] !== (int) $detalle->total_cajas;
             $registradas = $this->alternativasRegistradas($produccion, $detalle);
+            $cambianOmitidas = false;
+            if ($omitidasPedidas !== null) {
+                $omitidas = EtiquetasOmitidas::normalizar(EtiquetasOmitidas::porCaja($omitidasPedidas));
+                $cambianOmitidas = $omitidas !== EtiquetasOmitidas::normalizar(
+                    EtiquetasOmitidas::porCaja($detalle->etiquetas_omitidas));
+                $validated['etiquetas_omitidas'] = $omitidas;
+            }
+            $pedidas = $this->sinGrupoOmitido($pedidas, $omitidasPedidas ?? $detalle->etiquetas_omitidas);
             $cambianAlternativas = $this->cambianAlternativas($pedidas, $registradas);
-            $mueveInventario = ! $congelado && ($cambiaReceta || $cambianCajas || $cambianAlternativas);
+            $mueveInventario = ! $congelado && ($cambiaReceta || $cambianCajas || $cambianAlternativas || $cambianOmitidas);
 
             $receta = null;
             if ($cambiaReceta) {
@@ -2774,8 +2879,10 @@ class ProduccionEmpaqueController extends Controller
                 }
             } elseif ($congelado) {
                 // Entrada sin registro: elegir otra etiqueta descuenta solo la etiqueta.
-                $this->ajustarEtiquetaSinRegistro($produccion, $detalle, $pedidas, $cambiaReceta || $cambianCajas, $receta);
+                $this->ajustarEtiquetaSinRegistro($produccion, $detalle, $pedidas,
+                    $cambiaReceta || $cambianCajas || $cambianOmitidas, $receta);
             }
+            $this->aplicarEtiquetasDePallet($produccion, $omitidasPedidas, $produccion->congelado());
 
             $produccion->load($this->eagerLoad);
 

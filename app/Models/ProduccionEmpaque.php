@@ -20,11 +20,12 @@ class ProduccionEmpaque extends Model
         'temporada_id', 'entity_id', 'proceso_id', 'recipe_id', 'folio_produccion',
         'fecha_produccion', 'turno', 'variedad_id', 'linea_empaque',
         'numero_pallet', 'lote_producto_terminado', 'pallet_qr_id', 'total_cajas', 'peso_neto_kg', 'peso_bascula_kg', 'tipo_empaque',
-        'marca', 'presentacion', 'etiqueta', 'calibre', 'categoria', 'clasificacion', 'tipo_venta', 'status', 'is_cola', 'is_mixto', 'en_cuarto_frio', 'observaciones', 'created_by',
+        'marca', 'presentacion', 'etiqueta', 'etiquetas_omitidas', 'calibre', 'categoria', 'clasificacion', 'tipo_venta', 'status', 'is_cola', 'is_mixto', 'en_cuarto_frio', 'observaciones', 'created_by',
     ];
 
     protected $casts = [
         'total_cajas' => 'integer',
+        'etiquetas_omitidas' => 'array',
         'peso_neto_kg' => 'decimal:2',
         'peso_bascula_kg' => 'decimal:2',
         'fecha_produccion' => 'date:Y-m-d',

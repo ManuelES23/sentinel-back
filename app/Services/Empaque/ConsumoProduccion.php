@@ -67,7 +67,8 @@ class ConsumoProduccion
         $descripcion = "Producción empaque · pallet {$this->documento($p)}" . ($d ? " · entrada {$d->numero_entrada}" : '');
         $fecha = $this->fecha($d?->fecha_produccion ?? $p->fecha_produccion);
 
-        foreach ($this->enOrden($this->calculo->porCaja($r, $cajas, $alternativas)) as $renglon) {
+        // Lo desmarcado es de cada captura: de la entrada o, sin desglose, del pallet.
+        foreach ($this->enOrden($this->calculo->porCaja($r, $cajas, $alternativas, ($d ?? $p)->etiquetas_omitidas)) as $renglon) {
             $this->salida($p, $d?->id, $r, $renglon, RecipeItem::CONSUMO_POR_CAJA, $cajas, $fecha, $descripcion);
         }
     }
@@ -91,7 +92,7 @@ class ConsumoProduccion
         $descripcion = "Producción empaque · pallet {$this->documento($p)}";
         $fecha = $this->fecha($p->fecha_produccion);
 
-        foreach ($this->enOrden($this->calculo->porPallet($r, $momento, $alternativas)) as $renglon) {
+        foreach ($this->enOrden($this->calculo->porPallet($r, $momento, $alternativas, $p->etiquetas_omitidas)) as $renglon) {
             $this->salida($p, null, $r, $renglon, $momento, null, $fecha, $descripcion);
         }
     }
@@ -112,7 +113,7 @@ class ConsumoProduccion
         $fecha = $this->fecha($d?->fecha_produccion ?? $p->fecha_produccion);
 
         if ($cajas > 0) {
-            foreach ($delGrupo($this->calculo->porCaja($r, $cajas, $alternativas)) as $renglon) {
+            foreach ($delGrupo($this->calculo->porCaja($r, $cajas, $alternativas, ($d ?? $p)->etiquetas_omitidas)) as $renglon) {
                 $this->salida($p, $d?->id, $r, $renglon, RecipeItem::CONSUMO_POR_CAJA, $cajas, $fecha, $descripcion);
             }
         }
@@ -121,7 +122,7 @@ class ConsumoProduccion
         }
         $momentos = $p->is_cola ? [RecipeItem::CONSUMO_AL_ARMAR] : [RecipeItem::CONSUMO_AL_ARMAR, RecipeItem::CONSUMO_AL_CERRAR];
         foreach ($momentos as $momento) {
-            foreach ($delGrupo($this->calculo->porPallet($r, $momento, $alternativas)) as $renglon) {
+            foreach ($delGrupo($this->calculo->porPallet($r, $momento, $alternativas, $p->etiquetas_omitidas)) as $renglon) {
                 $this->salida($p, null, $r, $renglon, $momento, null, $fecha, $descripcion);
             }
         }
