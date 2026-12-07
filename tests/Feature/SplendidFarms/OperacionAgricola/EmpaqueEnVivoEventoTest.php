@@ -5,6 +5,7 @@ namespace Tests\Feature\SplendidFarms\OperacionAgricola;
 use App\Events\EmpaqueEnVivoUpdated;
 use App\Models\ProcesoEmpaque;
 use App\Models\ProduccionEmpaque;
+use App\Models\ProduccionEmpaqueDetalle;
 use Illuminate\Broadcasting\Broadcasters\Broadcaster;
 use Illuminate\Broadcasting\BroadcastException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -165,6 +166,70 @@ class EmpaqueEnVivoEventoTest extends TestCase
         Event::assertDispatchedTimes(EmpaqueEnVivoUpdated::class, 2);
         $this->assertAvisado($this->lote->id, $anterior->id);
         $this->assertAvisado(null, $nuevo->id);
+    }
+
+    private function entrada(ProduccionEmpaque $pallet, ProcesoEmpaque $proceso, int $numero): ProduccionEmpaqueDetalle
+    {
+        return $pallet->detalles()->create([
+            'numero_entrada' => $numero,
+            'proceso_id' => $proceso->id,
+            'fecha_produccion' => '2026-12-07',
+            'total_cajas' => 20,
+        ]);
+    }
+
+    public function test_pallet_mixto_nuevo_avisa_a_los_procesos_de_su_desglose(): void
+    {
+        $a = $this->crearProcesoBins();
+        $b = $this->crearProcesoBins();
+        $this->escucharAvisos();
+
+        DB::transaction(function () use ($a, $b) {
+            $mixto = $this->pallet(null);
+            $this->entrada($mixto, $a, 1);
+            $this->entrada($mixto, $b, 2);
+            Event::assertNotDispatched(EmpaqueEnVivoUpdated::class);
+        });
+
+        Event::assertDispatchedTimes(EmpaqueEnVivoUpdated::class, 2);
+        $this->assertAvisado($this->lote->id, $a->id);
+        $this->assertAvisado($this->lote->id, $b->id);
+    }
+
+    public function test_borrar_pallet_mixto_avisa_una_vez_a_cada_proceso(): void
+    {
+        $a = $this->crearProcesoBins();
+        $b = $this->crearProcesoBins();
+        $mixto = $this->pallet(null);
+        $this->entrada($mixto, $a, 1);
+        $this->entrada($mixto, $b, 2);
+        $this->entrada($mixto, $a, 3);
+        $this->escucharAvisos();
+
+        $mixto->delete();
+
+        Event::assertDispatchedTimes(EmpaqueEnVivoUpdated::class, 2);
+        $this->assertAvisado($this->lote->id, $a->id);
+        $this->assertAvisado($this->lote->id, $b->id);
+    }
+
+    public function test_mover_o_borrar_una_entrada_avisa(): void
+    {
+        $a = $this->crearProcesoBins();
+        $b = $this->crearProcesoBins();
+        $entrada = $this->entrada($this->pallet(null), $a, 1);
+        $this->escucharAvisos();
+
+        $entrada->update(['total_cajas' => 25]);
+        Event::assertNotDispatched(EmpaqueEnVivoUpdated::class);
+
+        $entrada->update(['proceso_id' => $b->id]);
+        Event::assertDispatchedTimes(EmpaqueEnVivoUpdated::class, 2);
+        $this->assertAvisado($this->lote->id, $a->id);
+        $this->assertAvisado($this->lote->id, $b->id);
+
+        $entrada->delete();
+        Event::assertDispatchedTimes(EmpaqueEnVivoUpdated::class, 3);
     }
 
     public function test_transaccion_revertida_no_avisa(): void

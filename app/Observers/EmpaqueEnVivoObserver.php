@@ -5,25 +5,26 @@ namespace App\Observers;
 use App\Events\EmpaqueEnVivoUpdated;
 use App\Models\ProcesoEmpaque;
 use App\Models\ProduccionEmpaque;
+use App\Models\ProduccionEmpaqueDetalle;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
  * Avisa en tiempo real cuando cambia algo que se ve en «empaque en vivo»
- * (ProcesoEmpaque y ProduccionEmpaque). Las escrituras masivas por query
- * builder no pasan por aquí.
+ * (ProcesoEmpaque, ProduccionEmpaque y su desglose). Las escrituras masivas por
+ * query builder no pasan por aquí.
  */
 class EmpaqueEnVivoObserver
 {
     /** Campos del proceso cuyo cambio se ve en el tablero. */
     private const CAMPOS_PROCESO = ['status', 'cantidad_entrada', 'lote_id', 'entity_id'];
 
-    public function created(ProcesoEmpaque|ProduccionEmpaque $modelo): void
+    public function created(ProcesoEmpaque|ProduccionEmpaque|ProduccionEmpaqueDetalle $modelo): void
     {
         $this->avisarDe($modelo);
     }
 
-    public function updated(ProcesoEmpaque|ProduccionEmpaque $modelo): void
+    public function updated(ProcesoEmpaque|ProduccionEmpaque|ProduccionEmpaqueDetalle $modelo): void
     {
         if ($modelo instanceof ProcesoEmpaque) {
             if ($modelo->wasChanged(self::CAMPOS_PROCESO)) {
@@ -35,16 +36,28 @@ class EmpaqueEnVivoObserver
 
         if ($modelo->wasChanged('proceso_id')) {
             $this->avisarDeProceso($modelo->getOriginal('proceso_id'));
-            $this->avisarDe($modelo);
+            $this->avisarDeProceso($modelo->proceso_id);
         }
     }
 
-    public function deleted(ProcesoEmpaque|ProduccionEmpaque $modelo): void
+    public function deleted(ProcesoEmpaque|ProduccionEmpaque|ProduccionEmpaqueDetalle $modelo): void
     {
+        // Un pallet con desglose es de los procesos de sus renglones (el mixto no trae el suyo).
+        if ($modelo instanceof ProduccionEmpaque) {
+            ProduccionEmpaqueDetalle::where('produccion_id', $modelo->id)
+                ->pluck('proceso_id')
+                ->push($modelo->proceso_id)
+                ->filter()
+                ->unique()
+                ->each(fn ($procesoId) => $this->avisarDeProceso($procesoId));
+
+            return;
+        }
+
         $this->avisarDe($modelo);
     }
 
-    private function avisarDe(ProcesoEmpaque|ProduccionEmpaque $modelo): void
+    private function avisarDe(ProcesoEmpaque|ProduccionEmpaque|ProduccionEmpaqueDetalle $modelo): void
     {
         if ($modelo instanceof ProcesoEmpaque) {
             self::avisar($modelo->lote_id, $modelo->id);
@@ -55,7 +68,7 @@ class EmpaqueEnVivoObserver
         $this->avisarDeProceso($modelo->proceso_id);
     }
 
-    /** Para un pallet: el lote sale de su proceso. Sin proceso no hay nada que avisar. */
+    /** Para un pallet o un renglón: el lote sale de su proceso. Sin proceso no hay nada que avisar. */
     private function avisarDeProceso(int|string|null $procesoId): void
     {
         if ($procesoId === null) {

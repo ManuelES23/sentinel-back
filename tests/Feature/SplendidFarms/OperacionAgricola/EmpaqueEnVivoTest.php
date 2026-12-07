@@ -7,6 +7,7 @@ use App\Models\Etapa;
 use App\Models\Lote;
 use App\Models\ProcesoEmpaque;
 use App\Models\ProduccionEmpaque;
+use App\Models\Variedad;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -59,6 +60,34 @@ class EmpaqueEnVivoTest extends TestCase
             ->update(['created_at' => $creadoAt, 'updated_at' => $creadoAt]);
 
         return $pallet;
+    }
+
+    /** Renglón del desglose de un pallet (`produccion_empaque_detalles`). */
+    private function entrada(
+        ProduccionEmpaque $pallet,
+        ?ProcesoEmpaque $proceso,
+        int $numero,
+        int $cajas,
+        string $creadoAt,
+        array $overrides = [],
+    ): void {
+        $detalle = $pallet->detalles()->create(array_merge([
+            'numero_entrada' => $numero,
+            'proceso_id' => $proceso?->id,
+            'fecha_produccion' => '2026-12-07',
+            'total_cajas' => $cajas,
+        ], $overrides));
+
+        DB::table('produccion_empaque_detalles')->where('id', $detalle->id)
+            ->update(['created_at' => $creadoAt, 'updated_at' => $creadoAt]);
+    }
+
+    /** El proceso de la respuesta con ese id (de cualquier lote). */
+    private function procesoDe($respuesta, ProcesoEmpaque $proceso): array
+    {
+        $procesos = array_merge([], ...array_column($respuesta->json('data.lotes'), 'procesos'));
+
+        return array_column($procesos, null, 'id')[$proceso->id];
     }
 
     private function consultar(?string $hora = '2026-12-07 10:25:00')
@@ -240,6 +269,107 @@ class EmpaqueEnVivoTest extends TestCase
         $r->assertJsonPath('data.lotes.0.procesos.0.cajas_total', 550);
         $r->assertJsonPath('data.lotes.0.procesos.0.pallets.0.numero_pallet', 'P-055');
         $r->assertJsonPath('data.lotes.0.procesos.0.pallets.49.numero_pallet', 'P-006');
+    }
+
+    public function test_pallet_mixto_se_reparte_por_su_desglose(): void
+    {
+        $a = $this->crearProcesoBins();
+        $b = $this->crearProcesoBins();
+        // Mixto sin proceso en la cabecera, como los que crea «mixtear colas».
+        $mixto = $this->pallet($a, '2026-12-07 10:20:00', [
+            'proceso_id' => null, 'total_cajas' => 45, 'calibre' => null, 'presentacion' => 'Cabecera',
+        ]);
+        $this->entrada($mixto, $a, 1, 19, '2026-12-07 10:20:00', ['calibre' => '36', 'presentacion' => 'Caja 36']);
+        $this->entrada($mixto, $b, 2, 21, '2026-12-07 10:20:00');
+        $this->entrada($mixto, $a, 3, 5, '2026-12-07 10:20:00', ['calibre' => '40', 'presentacion' => 'Caja 36']);
+
+        $r = $this->consultar();
+
+        $deA = $this->procesoDe($r, $a);
+        $this->assertSame(1, $deA['pallets_total']);
+        $this->assertSame(24, $deA['cajas_total']);
+        $this->assertStringContainsString('T10:20:00', $deA['ultimo_pallet_at']);
+        $this->assertCount(1, $deA['pallets']);
+        $this->assertSame($mixto->numero_pallet, $deA['pallets'][0]['numero_pallet']);
+        $this->assertSame(24, $deA['pallets'][0]['cajas']);
+        $this->assertSame('36 / 40', $deA['pallets'][0]['calibre']);
+        $this->assertSame('Caja 36', $deA['pallets'][0]['presentacion']);
+
+        $deB = $this->procesoDe($r, $b);
+        $this->assertSame(1, $deB['pallets_total']);
+        $this->assertSame(21, $deB['cajas_total']);
+        $this->assertSame(21, $deB['pallets'][0]['cajas']);
+        // El renglón sin calibre ni presentación toma los del pallet.
+        $this->assertNull($deB['pallets'][0]['calibre']);
+        $this->assertSame('Cabecera', $deB['pallets'][0]['presentacion']);
+    }
+
+    public function test_entrada_agregada_a_una_cola_cuenta_a_su_hora_y_en_su_proceso(): void
+    {
+        $deLaCola = $this->procesoDeHace30Dias();
+        $nuevo = $this->procesoDeHace30Dias();
+        // Cola de hace dos días que hoy se completa con otro proceso: la entrada base (1)
+        // se crea al completar, pero sus cajas son de cuando se armó el pallet.
+        $cola = $this->pallet($deLaCola, '2026-12-05 09:00:00', ['total_cajas' => 40]);
+        $this->entrada($cola, $deLaCola, 1, 10, '2026-12-07 10:10:00');
+        $this->entrada($cola, $nuevo, 2, 30, '2026-12-07 10:10:00');
+
+        $r = $this->consultar();
+
+        $this->assertSame([$nuevo->id], array_column($r->json('data.lotes.0.procesos'), 'id'));
+        $this->assertSame(30, $this->procesoDe($r, $nuevo)['cajas_total']);
+        $this->assertStringContainsString('2026-12-07T10:10:00', $this->procesoDe($r, $nuevo)['ultimo_pallet_at']);
+
+        $deLaCola->update(['observaciones' => 'Sigue abierto']);
+        DB::table('proceso_empaque')->where('id', $deLaCola->id)->update(['updated_at' => '2026-12-07 10:00:00']);
+
+        $r = $this->consultar();
+
+        $this->assertSame(10, $this->procesoDe($r, $deLaCola)['cajas_total']);
+        $this->assertStringContainsString('2026-12-05T09:00:00', $this->procesoDe($r, $deLaCola)['ultimo_pallet_at']);
+    }
+
+    public function test_pallet_con_desglose_borrado_o_entrada_sin_proceso_no_cuentan(): void
+    {
+        $proceso = $this->crearProcesoBins();
+        $borrado = $this->pallet($proceso, '2026-12-07 10:20:00');
+        $this->entrada($borrado, $proceso, 1, 40, '2026-12-07 10:20:00');
+        $borrado->delete();
+        // Con desglose manda el renglón: sin proceso no es de nadie, aunque la cabecera diga otra cosa.
+        $sinProceso = $this->pallet($proceso, '2026-12-07 10:21:00');
+        $this->entrada($sinProceso, null, 1, 40, '2026-12-07 10:21:00');
+
+        $r = $this->consultar();
+
+        $this->assertSame(0, $this->procesoDe($r, $proceso)['pallets_total']);
+        $this->assertSame(0, $this->procesoDe($r, $proceso)['cajas_total']);
+        $this->assertNull($this->procesoDe($r, $proceso)['ultimo_pallet_at']);
+    }
+
+    public function test_variedad_de_la_etapa_o_de_la_recepcion(): void
+    {
+        $morado = Variedad::create([
+            'cultivo_id' => $this->cultivoElote->id,
+            'nombre' => 'Elote morado',
+            'user_id' => $this->actingUser->id,
+        ]);
+        $etapa = Etapa::create([
+            'lote_id' => $this->lote->id, 'nombre' => 'Etapa A', 'superficie' => 5, 'variedad_id' => $morado->id,
+        ]);
+        $conEtapa = $this->crearProcesoBins();
+        $conEtapa->update(['etapa_id' => $etapa->id]);
+        $deRecepcion = $this->crearProcesoBins();
+        $sinVariedad = $this->crearProcesoBins();
+        $sinVariedad->update(['recepcion_id' => null]);
+
+        $r = $this->consultar();
+
+        $this->assertSame(['id' => $morado->id, 'nombre' => 'Elote morado'], $this->procesoDe($r, $conEtapa)['variedad']);
+        $this->assertSame(
+            ['id' => $this->variedadElote->id, 'nombre' => 'Elote blanco'],
+            $this->procesoDe($r, $deRecepcion)['variedad'],
+        );
+        $this->assertNull($this->procesoDe($r, $sinVariedad)['variedad']);
     }
 
     public function test_valida_temporada(): void
