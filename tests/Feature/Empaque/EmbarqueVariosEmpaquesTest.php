@@ -256,4 +256,39 @@ class EmbarqueVariosEmpaquesTest extends TestCase
         $this->assertSame(1, $todos->json('data.acumulado.embarques.count'));
         $this->assertSame(5, $todos->json('data.acumulado.embarques.pallets'));
     }
+
+    public function test_rechaza_quitar_un_pallet_de_una_parada_anterior(): void
+    {
+        $a = $this->pallet($this->entity, false);
+        $a->update(["numero_pallet" => "P-77"]);
+        $b = $this->pallet($this->empaqueB);
+        $pre = $this->preAaB([$a], [$b]);
+
+        $this->postJson(self::EMBARQUES, $this->cuerpo($this->empaqueB, [$b], $pre->id))
+            ->assertStatus(422)
+            ->assertJsonPath('message', "El pallet {$a->numero_pallet} se cargó en {$this->entity->name}; ya va en el tráiler y no se puede quitar ni mover aquí.");
+
+        $this->assertSame(0, EmbarqueEmpaque::count());
+        $this->assertSame('abierto', $pre->fresh()->status);
+        foreach ([$a, $b] as $p) {
+            $this->assertSame('en_almacen', $p->fresh()->status);
+        }
+        $this->assertFalse((bool) $a->fresh()->en_cuarto_frio);
+        $this->assertTrue((bool) $b->fresh()->en_cuarto_frio);
+    }
+
+    public function test_puede_dejar_fuera_un_pallet_del_empaque_que_cierra(): void
+    {
+        $a = $this->pallet($this->entity, false);
+        $b1 = $this->pallet($this->empaqueB);
+        $b2 = $this->pallet($this->empaqueB);
+        $pre = $this->preAaB([$a], [$b1, $b2]);
+
+        $this->postJson(self::EMBARQUES, $this->cuerpo($this->empaqueB, [$a, $b1], $pre->id))->assertCreated();
+
+        $b2->refresh();
+        $this->assertSame('en_almacen', $b2->status);
+        $this->assertTrue((bool) $b2->en_cuarto_frio);
+        $this->assertSame('embarcado', $b1->fresh()->status);
+    }
 }

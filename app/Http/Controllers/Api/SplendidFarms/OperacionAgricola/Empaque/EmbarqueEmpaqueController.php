@@ -337,6 +337,19 @@ class EmbarqueEmpaqueController extends Controller
                 $falla("Este pre-embarque está cargando en {$cargaEn}; el embarque debe registrarse en ese empaque.");
             }
             $delPre = $pre->detalles()->pluck('entity_id', 'produccion_id');
+
+            // Un pallet de una parada anterior ya va en el tráiler: no puede quedar fuera del embarque.
+            $pedidos = $pallets->pluck('id')->all();
+            $olvidado = $pre->detalles()
+                ->whereNotNull('entity_id')->where('entity_id', '!=', $entityId)
+                ->whereNotIn('produccion_id', $pedidos)
+                ->orderBy('posicion_carga')->orderBy('id')
+                ->first();
+            if ($olvidado) {
+                $numero = ProduccionEmpaque::where('id', $olvidado->produccion_id)->value('numero_pallet') ?? $olvidado->produccion_id;
+                $donde = Entity::find($olvidado->entity_id)?->name ?? 'otro empaque';
+                $falla("El pallet {$numero} se cargó en {$donde}; ya va en el tráiler y no se puede quitar ni mover aquí.");
+            }
         }
 
         $resultado = [];
