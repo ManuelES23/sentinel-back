@@ -16,7 +16,7 @@ class EmbarqueEmpaqueDetalle extends Model
         'productor', 'variedad', 'lote', 'marca', 'lote_producto_terminado',
         'presentacion', 'tipo_empaque', 'etiqueta',
         'calibre', 'fecha_produccion', 'cajas', 'peso_kg', 'peso_bascula_kg', 'is_cola',
-        'posicion_carga',
+        'posicion_carga', 'entity_id',
     ];
 
     protected $casts = [
@@ -29,5 +29,6 @@ class EmbarqueEmpaqueDetalle extends Model
     ];
 
     public function embarque() { return $this->belongsTo(EmbarqueEmpaque::class, 'embarque_id'); }
+    public function entity() { return $this->belongsTo(Entity::class); }
     public function produccion() { return $this->belongsTo(ProduccionEmpaque::class, 'produccion_id'); }
 }

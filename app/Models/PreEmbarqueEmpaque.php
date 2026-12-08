@@ -16,6 +16,7 @@ class PreEmbarqueEmpaque extends Model
     protected $fillable = [
         'temporada_id',
         'entity_id',
+        'entity_actual_id',
         'folio_pre_embarque',
         'espacios_caja',
         'status',
@@ -39,6 +40,11 @@ class PreEmbarqueEmpaque extends Model
         return $this->belongsTo(Entity::class);
     }
 
+    public function entityActual()
+    {
+        return $this->belongsTo(Entity::class, 'entity_actual_id');
+    }
+
     public function creator()
     {
         return $this->belongsTo(User::class, 'created_by');
@@ -57,6 +63,12 @@ class PreEmbarqueEmpaque extends Model
     }
 
     // ── Helpers ──
+
+    /** Empaque donde el tráiler está cargando ahora. */
+    public function empaqueActualId(): int
+    {
+        return (int) ($this->entity_actual_id ?? $this->entity_id);
+    }
 
     public function nextPosition(): int
     {

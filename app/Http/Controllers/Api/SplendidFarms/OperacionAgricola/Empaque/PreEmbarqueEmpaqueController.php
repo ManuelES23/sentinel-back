@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque;
 
 use App\Http\Controllers\Controller;
+use App\Models\Entity;
 use App\Models\PreEmbarqueEmpaque;
 use App\Models\ProduccionEmpaque;
 use Illuminate\Http\Request;
@@ -17,6 +18,7 @@ class PreEmbarqueEmpaqueController extends Controller
     {
         $query = PreEmbarqueEmpaque::with([
             'entity:id,name',
+            'entityActual:id,name',
             'creator:id,name',
             'detalles.produccion:id,numero_pallet,total_cajas,peso_neto_kg,tipo_venta',
         ])->withCount('detalles');
@@ -25,7 +27,12 @@ class PreEmbarqueEmpaqueController extends Controller
             $query->where('temporada_id', $request->temporada_id);
         }
         if ($request->filled('entity_id')) {
-            $query->where('entity_id', $request->entity_id);
+            // Los que cargan en ese empaque ahora o que ya llevan pallets cargados ahí.
+            $empaqueId = (int) $request->entity_id;
+            $query->where(function ($q) use ($empaqueId) {
+                $q->whereRaw('COALESCE(pre_embarques_empaque.entity_actual_id, pre_embarques_empaque.entity_id) = ?', [$empaqueId])
+                    ->orWhereHas('detalles', fn ($d) => $d->where('entity_id', $empaqueId));
+            });
         }
         if ($request->filled('status')) {
             $query->where('status', $request->status);
@@ -68,6 +75,7 @@ class PreEmbarqueEmpaqueController extends Controller
         $folio = "PRE-{$entityPad}-" . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
 
         $validated['folio_pre_embarque'] = $folio;
+        $validated['entity_actual_id'] = $validated['entity_id'];
         $validated['created_by'] = $request->user()->id;
         $validated['status'] = 'abierto';
 
@@ -88,8 +96,10 @@ class PreEmbarqueEmpaqueController extends Controller
     {
         $preEmbarque->load([
             'entity:id,name',
+            'entityActual:id,name',
             'creator:id,name',
             'detalles' => fn($q) => $q->orderBy('posicion_carga'),
+            'detalles.entity:id,name',
             'detalles.produccion' => fn($q) => $q->with([
                 'proceso.productor:id,nombre,apellido',
                 'proceso.lote:id,nombre,numero_lote',
@@ -149,6 +159,15 @@ class PreEmbarqueEmpaqueController extends Controller
             ], 422);
         }
 
+        // Solo se escanean pallets del empaque donde el tráiler está cargando
+        if ((int) $pallet->entity_id !== $preEmbarque->empaqueActualId()) {
+            $nombreEmpaque = Entity::whereKey($pallet->entity_id)->value('name') ?? 'otro empaque';
+            return response()->json([
+                'status' => 'error',
+                'message' => "El pallet {$pallet->numero_pallet} es de {$nombreEmpaque}. Para cargarlo ahí, pasa el pre-embarque a ese empaque con «Continuar en otro empaque».",
+            ], 422);
+        }
+
         // Verificar que no esté ya en este pre-embarque
         $yaExiste = $preEmbarque->detalles()->where('produccion_id', $pallet->id)->exists();
         if ($yaExiste) {
@@ -187,6 +206,7 @@ class PreEmbarqueEmpaqueController extends Controller
         $detalle = $preEmbarque->detalles()->create([
             'produccion_id' => $pallet->id,
             'posicion_carga' => $nextPos,
+            'entity_id' => $pallet->entity_id,
         ]);
 
         // Cargar relaciones del pallet para retornar
