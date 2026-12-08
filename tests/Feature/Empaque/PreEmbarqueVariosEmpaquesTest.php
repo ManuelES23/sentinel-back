@@ -260,6 +260,33 @@ class PreEmbarqueVariosEmpaquesTest extends TestCase
         $this->assertSame($this->entity->id, $pre->fresh()->empaqueActualId());
     }
 
+    public function test_b_escanea_despues_de_lo_cargado_en_a_no_en_sus_huecos(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        [, $pA2] = $this->cargar($pre, $this->entity, 3); // posiciones 1, 2, 3
+        $this->deleteJson(self::BASE."/{$pre->id}/pallets/{$pA2->id}")->assertOk(); // hueco en 2
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+
+        $pallet = $this->palletEn($this->empaqueB);
+        $this->postJson(self::BASE."/{$pre->id}/scan", ['qr_code' => $pallet->pallet_qr_id])
+            ->assertOk()
+            ->assertJsonPath('data.posicion', 4);
+    }
+
+    public function test_b_usa_un_hueco_de_a_solo_si_no_queda_lugar_despues(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        $pre->update(['espacios_caja' => 3]);
+        [, $pA2] = $this->cargar($pre, $this->entity, 3); // 1, 2, 3: lleno
+        $this->deleteJson(self::BASE."/{$pre->id}/pallets/{$pA2->id}")->assertOk(); // hueco en 2
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+
+        $pallet = $this->palletEn($this->empaqueB);
+        $this->postJson(self::BASE."/{$pre->id}/scan", ['qr_code' => $pallet->pallet_qr_id])
+            ->assertOk()
+            ->assertJsonPath('data.posicion', 2);
+    }
+
     public function test_b_escanea_en_las_posiciones_libres(): void
     {
         $pre = $this->crearPre($this->entity);

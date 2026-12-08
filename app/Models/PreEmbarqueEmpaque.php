@@ -97,15 +97,35 @@ class PreEmbarqueEmpaque extends Model
             ->first();
     }
 
+    /**
+     * Siguiente posición libre. Si el tráiler trae pallets de una parada anterior, se busca
+     * después de la última posición que ocupan (los huecos de atrás quedan detrás de esa carga);
+     * solo si ya no hay lugar después se usa el primer hueco libre.
+     */
     public function nextPosition(): int
     {
-        $occupiedPositions = $this->detalles()
+        $detalles = $this->detalles()->get(['posicion_carga', 'entity_id']);
+
+        $occupiedPositions = $detalles
             ->pluck('posicion_carga')
             ->filter()
             ->map(fn ($position) => (int) $position)
             ->unique()
             ->sort()
             ->values();
+
+        $actual = $this->empaqueActualId();
+        $ultimaDeOtraParada = (int) $detalles
+            ->filter(fn ($d) => $d->entity_id !== null && (int) $d->entity_id !== $actual && $d->posicion_carga)
+            ->max(fn ($d) => (int) $d->posicion_carga);
+
+        if ($ultimaDeOtraParada > 0) {
+            for ($position = $ultimaDeOtraParada + 1; $position <= $this->espacios_caja; $position++) {
+                if (!$occupiedPositions->contains($position)) {
+                    return $position;
+                }
+            }
+        }
 
         for ($position = 1; $position <= $this->espacios_caja; $position++) {
             if (!$occupiedPositions->contains($position)) {
