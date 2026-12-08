@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\DB;
 
 class PreEmbarqueEmpaqueController extends Controller
 {
+    /** Status de un pallet que todavía no se embarca (el único que puede volver al cuarto frío). */
+    private const STATUS_SIN_EMBARCAR = ['empacado', 'en_almacen'];
+
     /**
      * Listar pre-embarques de la entidad/temporada.
      */
@@ -594,10 +597,13 @@ class PreEmbarqueEmpaqueController extends Controller
                 return ['error' => "Ya se escanearon pallets en {$actual}; quítalos antes de regresar el pre-embarque."];
             }
 
-            // Los pallets del empaque al que regresa vuelven a ser la parada actual.
+            // Los pallets del empaque al que regresa vuelven a ser la parada actual
+            // (un pallet ya embarcado nunca vuelve al cuarto frío).
             $palletIds = $pre->detalles()->where('entity_id', $anteriorId)->orderBy('produccion_id')->pluck('produccion_id');
             ProduccionEmpaque::whereIn('id', $palletIds)->orderBy('id')->lockForUpdate()->get(['id']);
-            ProduccionEmpaque::whereIn('id', $palletIds)->update(['en_cuarto_frio' => true]);
+            ProduccionEmpaque::whereIn('id', $palletIds)
+                ->whereIn('status', self::STATUS_SIN_EMBARCAR)
+                ->update(['en_cuarto_frio' => true]);
 
             $pre->update(['entity_actual_id' => $anteriorId]);
 
@@ -656,20 +662,43 @@ class PreEmbarqueEmpaqueController extends Controller
      */
     public function destroy(PreEmbarqueEmpaque $preEmbarque)
     {
-        if ($preEmbarque->status === 'completado') {
+        $error = DB::transaction(function () use ($preEmbarque) {
+            // Orden de candados: el pre-embarque primero, luego los pallets por id.
+            $pre = PreEmbarqueEmpaque::whereKey($preEmbarque->id)->lockForUpdate()->first();
+
+            if (!$pre) {
+                return 'Este pre-embarque ya no existe';
+            }
+            if ($pre->status === 'completado') {
+                return 'No se puede eliminar un pre-embarque ya completado';
+            }
+
+            // Solo vuelven al cuarto frío los pallets que «Continuar» sacó (paradas anteriores)
+            // y que siguen sin embarcar. Los de la parada actual nunca salieron: no se tocan.
+            $ids = $pre->detalles()
+                ->where('entity_id', '<>', $pre->empaqueActualId())
+                ->orderBy('produccion_id')
+                ->pluck('produccion_id');
+
+            if ($ids->isNotEmpty()) {
+                ProduccionEmpaque::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get(['id']);
+                ProduccionEmpaque::whereIn('id', $ids)
+                    ->whereIn('status', self::STATUS_SIN_EMBARCAR)
+                    ->update(['en_cuarto_frio' => true]);
+            }
+
+            $pre->detalles()->delete();
+            $pre->delete();
+
+            return null;
+        });
+
+        if ($error !== null) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'No se puede eliminar un pre-embarque ya completado',
+                'message' => $error,
             ], 422);
         }
-
-        DB::transaction(function () use ($preEmbarque) {
-            // Cada pallet vuelve al cuarto frío de su empaque (los de paradas anteriores salieron al continuar).
-            $ids = $preEmbarque->detalles()->pluck('produccion_id');
-            ProduccionEmpaque::whereIn('id', $ids)->update(['en_cuarto_frio' => true]);
-            $preEmbarque->detalles()->delete();
-            $preEmbarque->delete();
-        });
 
         return response()->json([
             'success' => true,

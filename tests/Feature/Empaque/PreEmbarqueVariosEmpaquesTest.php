@@ -346,6 +346,67 @@ class PreEmbarqueVariosEmpaquesTest extends TestCase
         $this->assertSame(0, DB::table('pre_embarque_empaque_detalles')->where('pre_embarque_id', $pre->id)->count());
     }
 
+    public function test_cancelar_no_regresa_al_cuarto_frio_pallets_embarcados_ni_de_la_parada_actual(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        [$pA1, $pA2] = $this->cargar($pre, $this->entity, 2);
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+        [$pB] = $this->cargar($pre, $this->empaqueB);
+
+        // pA2 ya se embarcó por otro lado; pB se sacó a mano del cuarto frío en B.
+        $pA2->update(['status' => 'embarcado']);
+        $pB->update(['en_cuarto_frio' => false]);
+
+        $this->deleteJson(self::BASE."/{$pre->id}")->assertOk();
+
+        $this->assertTrue($pA1->fresh()->en_cuarto_frio, 'el de la parada anterior vuelve a su cuarto frío');
+        $this->assertFalse($pA2->fresh()->en_cuarto_frio, 'un pallet embarcado no vuelve al cuarto frío');
+        $this->assertSame('embarcado', $pA2->fresh()->status);
+        $this->assertFalse($pB->fresh()->en_cuarto_frio, 'el de la parada actual no se toca');
+    }
+
+    public function test_cancelar_un_pre_viejo_con_pallets_embarcados_no_los_regresa_al_cuarto_frio(): void
+    {
+        // Huérfano del flujo anterior: pre abierto en A con un pallet ya embarcado.
+        $pre = $this->crearPre($this->entity);
+        [$p] = $this->cargar($pre, $this->entity);
+        $p->update(['status' => 'embarcado', 'en_cuarto_frio' => false]);
+
+        $this->deleteJson(self::BASE."/{$pre->id}")->assertOk();
+
+        $this->assertFalse($p->fresh()->en_cuarto_frio);
+        $this->assertSame('embarcado', $p->fresh()->status);
+    }
+
+    public function test_cancelar_decide_con_el_status_releido_no_el_de_la_ruta(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        $this->cargar($pre, $this->entity);
+        $obsoleto = PreEmbarqueEmpaque::findOrFail($pre->id); // status abierto
+        $pre->update(['status' => 'completado']);
+
+        $controlador = app(\App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class);
+        $resp = $controlador->destroy($obsoleto);
+
+        $this->assertSame(422, $resp->getStatusCode());
+        $this->assertNotNull(PreEmbarqueEmpaque::find($pre->id));
+        $this->assertSame(1, $pre->detalles()->count());
+    }
+
+    public function test_regresar_no_toca_un_pallet_embarcado(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        [$pA1, $pA2] = $this->cargar($pre, $this->entity, 2);
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+        $pA2->update(['status' => 'embarcado']);
+
+        $this->postJson(self::BASE."/{$pre->id}/regresar")->assertOk();
+
+        $this->assertTrue($pA1->fresh()->en_cuarto_frio);
+        $this->assertFalse($pA2->fresh()->en_cuarto_frio);
+        $this->assertSame('embarcado', $pA2->fresh()->status);
+    }
+
     public function test_b_sube_posiciones_con_el_pre_lleno(): void
     {
         $pre = $this->crearPre($this->entity);
