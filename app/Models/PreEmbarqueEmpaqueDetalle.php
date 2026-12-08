@@ -15,6 +15,7 @@ class PreEmbarqueEmpaqueDetalle extends Model
         'pre_embarque_id',
         'produccion_id',
         'posicion_carga',
+        'entity_id',
     ];
 
     protected $casts = [
@@ -24,6 +25,11 @@ class PreEmbarqueEmpaqueDetalle extends Model
     public function preEmbarque()
     {
         return $this->belongsTo(PreEmbarqueEmpaque::class, 'pre_embarque_id');
+    }
+
+    public function entity()
+    {
+        return $this->belongsTo(Entity::class);
     }
 
     public function produccion()

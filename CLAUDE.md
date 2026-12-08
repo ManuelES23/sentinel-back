@@ -1269,3 +1269,16 @@ DB_PASSWORD=MasterKey
 - API: `etiquetas_omitidas: string[]` en `store`, `update`, `completarCola`, `updateDetalle`. Ausente = se conserva; `[]` = lleva todas.
 - `etiqueta_grupo` = «Sin etiqueta» al omitir la del grupo (o todas, en recetas sin grupo). El reporte teórico de pallets sin registro también la respeta.
 - Despliegue: **back antes que el front**, una migración por ruta justo tras el pull: `php artisan migrate --path=database/migrations/2026_12_07_100000_add_etiquetas_omitidas_to_produccion_empaque.php` (entre el pull y la migración, capturar pallets da 500). Luego `php artisan optimize:clear` y recargar la PWA.
+
+## Empaque · Embarque en varios empaques (2026-12-07)
+
+Un tráiler puede empezar a cargar en el empaque A y terminar en B, y sale como UN embarque.
+- **Reglas**: `pre_embarques_empaque.entity_actual_id` = dónde carga ahora (null = `entity_id`); cada renglón (`pre_embarque_empaque_detalles.entity_id`, `embarque_empaque_detalles.entity_id`) recuerda su empaque de carga. Solo se escanean pallets del empaque actual; los de paradas anteriores no se quitan ni mueven. Los pallets del empaque actual conservan `en_cuarto_frio = true`; los de paradas anteriores `false` (el `status` nunca cambia por pasar de empaque).
+- **Endpoints**: `POST pre-embarques/{id}/continuar` (pasa a otro empaque, agrega observación) y `POST pre-embarques/{id}/regresar`; `POST embarques` acepta `pre_embarque_id` (el pre-embarque debe estar abierto y cargando en el `entity_id` del embarque; cada pallet es del empaque que cierra o viene en ese pre-embarque; se marca `completado`). `GET embarques?entity_id=X` incluye los embarques con algún renglón de X.
+- **Cliente que manda `pre_embarque_id`**: NO debe llamar `pre-embarques/{id}/completar` después (el `store` ya lo completa en la misma transacción); solo la PWA vieja sin `pre_embarque_id` sigue llamando `completar`.
+- **Cancelar/regresar un pre-embarque**: `destroy` bloquea el pre primero, relee `status` y solo regresa al cuarto frío los pallets de paradas anteriores (renglón `entity_id` ≠ actual) con `status` `empacado|en_almacen`; los de la parada actual no se tocan. `regresar` tampoco toca un pallet embarcado.
+- **Registrar embarque**: bajo los bloqueos, 422 si un pallet va en el tráiler de otro pre-embarque que ya pasó a otro empaque (`enCaminoDe` ≠ el `pre_embarque_id` de la petición) o si su `status` ya no es `empacado|en_almacen` («ya está embarcado»). Tras «Continuar», `nextPosition` carga después de la última posición de paradas anteriores (huecos de atrás solo si no queda lugar).
+- **Eliminar un embarque consolidado**: el pre-embarque recreado queda en el empaque que cerró (`entity_id` = `entity_actual_id`), con el `entity_id` de cada renglón; solo los pallets de ese empaque vuelven al cuarto frío.
+- **Dashboard de Empaque** con `entity_id`: embarques por el empaque que cierra; pallets y kg por el empaque de carga del renglón.
+- **Orden de bloqueo** (todo el módulo): primero la fila del pre-embarque, luego los pallets en id ascendente.
+- **Deploy**: 1 migración por `--path` (`database/migrations/2026_12_07_200000_add_carga_por_empaque_to_embarques.php`) ANTES de publicar el front.

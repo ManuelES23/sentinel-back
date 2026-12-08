@@ -815,6 +815,8 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::post('pre-embarques/{preEmbarque}/swap-pallets', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class, 'swapPallets']);
                 Route::get('pre-embarques/{preEmbarque}/convertir-datos', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class, 'convertirDatos']);
                 Route::post('pre-embarques/{preEmbarque}/completar', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class, 'completar']);
+                Route::post('pre-embarques/{preEmbarque}/continuar', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class, 'continuarEn']);
+                Route::post('pre-embarques/{preEmbarque}/regresar', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class, 'regresar']);
 
                 // Consignatarios
                 Route::get('consignatarios/list', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\ConsignatarioController::class, 'list']);

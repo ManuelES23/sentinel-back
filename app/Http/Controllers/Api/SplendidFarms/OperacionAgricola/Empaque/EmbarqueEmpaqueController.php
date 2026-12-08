@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\Concerns\Al
 use App\Http\Controllers\Controller;
 use App\Models\DestinoEmbarque;
 use App\Models\EmbarqueEmpaque;
+use App\Models\Entity;
 use App\Models\PreEmbarqueEmpaque;
 use App\Models\ProduccionEmpaque;
 use App\Models\ProduccionEmpaqueDetalle;
@@ -25,6 +26,7 @@ class EmbarqueEmpaqueController extends Controller
         'temporada:id,cultivo_id,nombre',
         'temporada.cultivo:id,nombre',
         'entity:id,name,code',
+        'detalles.entity:id,name',
         'detalles.produccion:id,proceso_id,numero_pallet,is_cola,is_mixto,variedad_id,marca,presentacion,calibre,tipo_empaque,recipe_id,total_cajas,peso_bascula_kg,fecha_produccion,lote_producto_terminado,clasificacion,tipo_venta,observaciones,etiquetas_omitidas',
         'detalles.produccion.temporada:id,cultivo_id,nombre',
         'detalles.produccion.temporada.cultivo:id,nombre',
@@ -59,7 +61,10 @@ class EmbarqueEmpaqueController extends Controller
             $query->byTemporada($request->temporada_id);
         }
         if ($request->filled('entity_id')) {
-            $query->where('entity_id', $request->entity_id);
+            // Un embarque consolidado aparece también en el empaque donde se cargó parte de él.
+            $entityId = $request->entity_id;
+            $query->where(fn ($q) => $q->where('entity_id', $entityId)
+                ->orWhereHas('detalles', fn ($d) => $d->where('entity_id', $entityId)));
         }
         if ($request->filled('status')) {
             $query->byStatus($request->status);
@@ -179,6 +184,9 @@ class EmbarqueEmpaqueController extends Controller
             'codigo_rastreo' => 'nullable|string|max:100',
             'espacios_caja' => 'nullable|integer|min:1|max:50',
 
+            // Pre-embarque del que sale (trae pallets cargados en otro empaque)
+            'pre_embarque_id' => 'nullable|integer|exists:pre_embarques_empaque,id',
+
             // Pallets con posición
             'pallets' => 'required|array|min:1',
             'pallets.*.id' => 'required|exists:produccion_empaque,id',
@@ -193,7 +201,8 @@ class EmbarqueEmpaqueController extends Controller
         $validated['created_by'] = $request->user()->id;
 
         $palletsInput = $validated['pallets'];
-        unset($validated['pallets']);
+        $preEmbarqueId = $validated['pre_embarque_id'] ?? null;
+        unset($validated['pallets'], $validated['pre_embarque_id']);
 
         $palletIds = array_column($palletsInput, 'id');
         $posiciones = collect($palletsInput)->keyBy('id');
@@ -228,10 +237,15 @@ class EmbarqueEmpaqueController extends Controller
             ? null
             : $pesoBasculaTotal;
 
-        $embarque = DB::transaction(function () use ($validated, $pallets, $palletMetrics, $posiciones) {
+        $embarque = DB::transaction(function () use ($validated, $pallets, $palletMetrics, $posiciones, $preEmbarqueId) {
+            // Orden de bloqueo: primero el pre-embarque, luego los pallets en id ascendente.
+            $pre = $preEmbarqueId ? PreEmbarqueEmpaque::lockForUpdate()->find($preEmbarqueId) : null;
+
             // Punto de serialización por pallet (id ascendente): se relee su estado bajo el bloqueo
             // para no consumir el cierre de una cola que otra petición cerró entre tanto.
             $this->bloquearPallets($pallets);
+
+            $empaquePorPallet = $this->validarPertenencia($pallets, (int) $validated['entity_id'], $pre);
 
             // Generar folio dentro de la transacción con lock para evitar duplicados por concurrencia
             $validated['folio_embarque'] = $this->generarFolio($validated);
@@ -268,6 +282,7 @@ class EmbarqueEmpaqueController extends Controller
                     'peso_bascula_kg' => $pallet->peso_bascula_kg,
                     'is_cola' => $pallet->is_cola,
                     'posicion_carga' => $posiciones[$pallet->id]['posicion_carga'] ?? null,
+                    'entity_id' => $empaquePorPallet[$pallet->id],
                 ]);
 
                 // Mark production as shipped and out of cuarto frío
@@ -280,6 +295,8 @@ class EmbarqueEmpaqueController extends Controller
 
                 $this->consumirCierreDeCola($pallet);
             }
+
+            $pre?->update(['status' => 'completado']);
 
             return $embarque;
         });
@@ -294,6 +311,72 @@ class EmbarqueEmpaqueController extends Controller
             'data' => $embarque,
             'faltantes' => app(ConsumoProduccion::class)->faltantes(),
         ], 201);
+    }
+
+    /**
+     * Cada pallet es del empaque que cierra el embarque o viene en el pre-embarque (que pasó por
+     * otro empaque). Devuelve el empaque de carga de cada renglón (el del renglón del pre-embarque,
+     * si lo hay; si no, el del pallet). Lanza 422 sin tocar nada.
+     *
+     * @param \Illuminate\Database\Eloquent\Collection<int, ProduccionEmpaque> $pallets
+     * @return array<int, int> produccion_id => entity_id
+     */
+    private function validarPertenencia($pallets, int $entityId, ?PreEmbarqueEmpaque $pre): array
+    {
+        $falla = fn (string $mensaje) => throw new \Illuminate\Http\Exceptions\HttpResponseException(
+            response()->json(['status' => 'error', 'message' => $mensaje], 422)
+        );
+
+        $delPre = collect();
+        if ($pre) {
+            if ($pre->status !== 'abierto') {
+                $falla('Este pre-embarque ya no está abierto.');
+            }
+            if ($pre->empaqueActualId() !== $entityId) {
+                $cargaEn = Entity::find($pre->empaqueActualId())?->name ?? 'otro empaque';
+                $falla("Este pre-embarque está cargando en {$cargaEn}; el embarque debe registrarse en ese empaque.");
+            }
+            $delPre = $pre->detalles()->pluck('entity_id', 'produccion_id');
+
+            // Un pallet de una parada anterior ya va en el tráiler: no puede quedar fuera del embarque.
+            $pedidos = $pallets->pluck('id')->all();
+            $olvidado = $pre->detalles()
+                ->whereNotNull('entity_id')->where('entity_id', '!=', $entityId)
+                ->whereNotIn('produccion_id', $pedidos)
+                ->orderBy('posicion_carga')->orderBy('id')
+                ->first();
+            if ($olvidado) {
+                $numero = ProduccionEmpaque::where('id', $olvidado->produccion_id)->value('numero_pallet') ?? $olvidado->produccion_id;
+                $donde = Entity::find($olvidado->entity_id)?->name ?? 'otro empaque';
+                $falla("El pallet {$numero} se cargó en {$donde}; ya va en el tráiler y no se puede quitar ni mover aquí.");
+            }
+        }
+
+        $resultado = [];
+        foreach ($pallets as $pallet) {
+            // Status releído bajo el bloqueo: un pallet embarcado no se embarca otra vez.
+            if (! in_array($pallet->status, ['empacado', 'en_almacen'], true)) {
+                $falla("El pallet {$pallet->numero_pallet} ya está embarcado.");
+            }
+
+            // Un pallet que va en el tráiler de otro pre-embarque (ya pasó a otro empaque) solo
+            // se embarca con ese pre-embarque.
+            $enCamino = PreEmbarqueEmpaque::enCaminoDe($pallet->id);
+            if ($enCamino && (! $pre || $enCamino->id !== $pre->id)) {
+                $haciaDonde = Entity::find($enCamino->empaqueActualId())?->name ?? 'otro empaque';
+                $falla("El pallet {$pallet->numero_pallet} va en el tráiler del pre-embarque {$enCamino->folio_pre_embarque} (en camino a {$haciaDonde}); no se puede embarcar aquí.");
+            }
+
+            $propio = (int) $pallet->entity_id;
+            $enPre = $delPre->has($pallet->id);
+            if ($propio !== $entityId && ! $enPre) {
+                $nombre = Entity::find($propio)?->name ?? 'otro empaque';
+                $falla("El pallet {$pallet->numero_pallet} es de {$nombre} y no viene en el pre-embarque de este embarque.");
+            }
+            $resultado[$pallet->id] = (int) ($delPre->get($pallet->id) ?: $propio);
+        }
+
+        return $resultado;
     }
 
     public function show(EmbarqueEmpaque $embarque): JsonResponse
@@ -472,6 +555,7 @@ class EmbarqueEmpaqueController extends Controller
             $preEmbarque = PreEmbarqueEmpaque::create([
                 'temporada_id' => $embarque->temporada_id,
                 'entity_id' => $embarque->entity_id,
+                'entity_actual_id' => $embarque->entity_id,
                 'folio_pre_embarque' => $this->generarFolioPreEmbarque((int) $embarque->entity_id),
                 'espacios_caja' => $espaciosCaja,
                 'status' => 'abierto',
@@ -486,10 +570,13 @@ class EmbarqueEmpaqueController extends Controller
 
             // Regresar pallets a inventario y reconstruir pre-embarque para editarlo/reembarcar.
             foreach ($detalles as $det) {
-                ProduccionEmpaque::where('id', $det->produccion_id)
-                    ->update(['status' => 'en_almacen', 'en_cuarto_frio' => true]);
-
                 $pallet = ProduccionEmpaque::find($det->produccion_id);
+                // El renglón sin empaque (anterior a esta función) es del empaque del embarque.
+                $empaqueCarga = (int) ($det->entity_id ?: $embarque->entity_id);
+                // Solo los pallets del empaque donde cierra el embarque vuelven a su cuarto frío; los
+                // de paradas anteriores ya van en el tráiler.
+                ProduccionEmpaque::where('id', $det->produccion_id)
+                    ->update(['status' => 'en_almacen', 'en_cuarto_frio' => $empaqueCarga === (int) $embarque->entity_id]);
                 if ($pallet) {
                     $this->devolverCierreDeCola($pallet);
                 }
@@ -508,6 +595,7 @@ class EmbarqueEmpaqueController extends Controller
                 $preEmbarque->detalles()->create([
                     'produccion_id' => $det->produccion_id,
                     'posicion_carga' => $pos,
+                    'entity_id' => $empaqueCarga,
                 ]);
             }
 

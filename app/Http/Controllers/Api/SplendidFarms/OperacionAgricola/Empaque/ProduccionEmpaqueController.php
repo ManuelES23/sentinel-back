@@ -1025,6 +1025,15 @@ class ProduccionEmpaqueController extends Controller
     {
         $nuevoEstado = ! $produccion->en_cuarto_frio;
 
+        if ($nuevoEstado && $enCamino = \App\Models\PreEmbarqueEmpaque::enCaminoDe($produccion->id)) {
+            $empaque = \App\Models\Entity::whereKey($enCamino->empaqueActualId())->value('name');
+
+            return response()->json([
+                'status' => 'error',
+                'message' => "El pallet {$produccion->numero_pallet} va en el tráiler del pre-embarque {$enCamino->folio_pre_embarque} (en camino a {$empaque}); no puede volver al cuarto frío.",
+            ], 422);
+        }
+
         if ($nuevoEstado) {
             // En una temporada que opera en bins no hay báscula por pallet:
             // el peso es opcional y solo se guarda si viene.
@@ -1077,6 +1086,20 @@ class ProduccionEmpaqueController extends Controller
                 'status' => 'error',
                 'message' => 'Para ingresar a cuarto frío debes capturar peso báscula por pallet. Usa el ingreso individual.',
             ], 422);
+        }
+
+        if ($validated['en_cuarto_frio']) {
+            $ids = collect($validated['ids'])->map(fn ($id) => (int) $id)->unique()->sort()->values();
+            foreach (ProduccionEmpaque::whereIn('id', $ids)->orderBy('id')->get(['id', 'numero_pallet']) as $p) {
+                if ($enCamino = \App\Models\PreEmbarqueEmpaque::enCaminoDe($p->id)) {
+                    $empaque = \App\Models\Entity::whereKey($enCamino->empaqueActualId())->value('name');
+
+                    return response()->json([
+                        'status' => 'error',
+                        'message' => "El pallet {$p->numero_pallet} va en el tráiler del pre-embarque {$enCamino->folio_pre_embarque} (en camino a {$empaque}); no puede volver al cuarto frío.",
+                    ], 422);
+                }
+            }
         }
 
         ProduccionEmpaque::whereIn('id', $validated['ids'])
