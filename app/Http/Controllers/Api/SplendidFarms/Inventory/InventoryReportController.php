@@ -288,7 +288,7 @@ class InventoryReportController extends Controller
     }
 
     /**
-     * Cultivos de cada artículo según las recetas activas de la empresa que lo usan.
+     * Cultivos de cada artículo según las recetas de empaque activas de la empresa que lo usan.
      *
      * @param  array<int>  $productIds
      * @return array<int, array<int, array{id: int, nombre: string}>>
@@ -300,8 +300,10 @@ class InventoryReportController extends Controller
             ->join('recipe_agro_details', 'recipe_agro_details.recipe_id', '=', 'recipes.id')
             ->join('cultivos', 'cultivos.id', '=', 'recipe_agro_details.cultivo_id')
             ->where('recipes.enterprise_id', $empresaId)
+            ->where('recipes.recipe_type', 'empaque')
             ->where('recipes.is_active', true)
             ->whereNull('recipes.deleted_at')
+            ->whereNull('cultivos.deleted_at')
             ->whereIn('recipe_items.product_id', $productIds)
             ->select('recipe_items.product_id', 'cultivos.id', 'cultivos.nombre')
             ->distinct()

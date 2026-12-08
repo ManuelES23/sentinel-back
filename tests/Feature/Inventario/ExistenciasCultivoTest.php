@@ -87,4 +87,20 @@ class ExistenciasCultivoTest extends TestCase
         }
         $this->assertSame([], $filas[$suelto->id]['cultivos']);
     }
+
+    public function test_solo_cuentan_recetas_de_empaque_y_cultivos_vigentes(): void
+    {
+        $mango = Cultivo::create(['nombre' => 'Mango']);
+        $borrado = Cultivo::create(['nombre' => 'Chile']);
+        $suelto = $this->insumoEmpaque('INS-SUE', 'Suelto');
+
+        $this->renglonReceta($suelto, 1, RecipeItem::CONSUMO_AL_CERRAR, [], $this->receta('REC-CAMPO', $mango, ['recipe_type' => 'general']));
+        $this->renglonReceta($suelto, 1, RecipeItem::CONSUMO_AL_CERRAR, [], $this->receta('REC-CHI', $borrado));
+        $borrado->delete();
+        $this->darExistencia($suelto, 10);
+
+        $filas = collect($this->getJson(self::URL)->assertOk()->json('data.stock'))->keyBy('product_id');
+
+        $this->assertSame([], $filas[$suelto->id]['cultivos']);
+    }
 }
