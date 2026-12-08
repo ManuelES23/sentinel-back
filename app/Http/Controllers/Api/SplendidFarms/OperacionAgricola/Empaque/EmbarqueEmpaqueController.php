@@ -245,7 +245,7 @@ class EmbarqueEmpaqueController extends Controller
             // para no consumir el cierre de una cola que otra petición cerró entre tanto.
             $this->bloquearPallets($pallets);
 
-            $empaquePorPallet = $this->validarPertenencia($pallets, (int) $validated['entity_id'], $pre);
+            $empaquePorPallet = $this->validarPertenencia($pallets, (int) $validated['entity_id'], $pre, (int) $validated['temporada_id']);
 
             // Generar folio dentro de la transacción con lock para evitar duplicados por concurrencia
             $validated['folio_embarque'] = $this->generarFolio($validated);
@@ -321,7 +321,7 @@ class EmbarqueEmpaqueController extends Controller
      * @param \Illuminate\Database\Eloquent\Collection<int, ProduccionEmpaque> $pallets
      * @return array<int, int> produccion_id => entity_id
      */
-    private function validarPertenencia($pallets, int $entityId, ?PreEmbarqueEmpaque $pre): array
+    private function validarPertenencia($pallets, int $entityId, ?PreEmbarqueEmpaque $pre, int $temporadaId): array
     {
         $falla = fn (string $mensaje) => throw new \Illuminate\Http\Exceptions\HttpResponseException(
             response()->json(['status' => 'error', 'message' => $mensaje], 422)
@@ -331,6 +331,11 @@ class EmbarqueEmpaqueController extends Controller
         if ($pre) {
             if ($pre->status !== 'abierto') {
                 $falla('Este pre-embarque ya no está abierto.');
+            }
+            // El embarque se registra en la misma temporada que su pre-embarque.
+            if ((int) $pre->temporada_id !== $temporadaId) {
+                $temporada = Temporada::whereKey($pre->temporada_id)->value('nombre') ?? 'otra temporada';
+                $falla("Este pre-embarque es de la temporada {$temporada}; el embarque debe registrarse en esa temporada.");
             }
             if ($pre->empaqueActualId() !== $entityId) {
                 $cargaEn = Entity::find($pre->empaqueActualId())?->name ?? 'otro empaque';

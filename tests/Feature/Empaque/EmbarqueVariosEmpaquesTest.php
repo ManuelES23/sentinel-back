@@ -178,6 +178,29 @@ class EmbarqueVariosEmpaquesTest extends TestCase
         $this->assertSame(0, EmbarqueEmpaque::count());
     }
 
+    public function test_rechaza_embarque_en_otra_temporada_que_su_pre_embarque(): void
+    {
+        $a = $this->pallet($this->entity, false);
+        $b = $this->pallet($this->empaqueB);
+        $pre = $this->preAaB([$a], [$b]);
+        $otra = $this->temporadaBins->replicate();
+        $otra->nombre = 'Elote Dulce Otra 2027';
+        $otra->folio_temporada = '2-999';
+        $otra->save();
+
+        $cuerpo = $this->cuerpo($this->empaqueB, [$a, $b], $pre->id);
+        $cuerpo['temporada_id'] = $otra->id;
+
+        $this->postJson(self::EMBARQUES, $cuerpo)
+            ->assertStatus(422)
+            ->assertJsonPath('message', "Este pre-embarque es de la temporada {$this->temporadaBins->nombre}; el embarque debe registrarse en esa temporada.");
+
+        $this->assertSame(0, EmbarqueEmpaque::count());
+        $this->assertSame('abierto', $pre->fresh()->status);
+        $this->assertSame('en_almacen', $b->fresh()->status);
+        $this->assertFalse((bool) $a->fresh()->en_cuarto_frio);
+    }
+
     public function test_sin_pre_embarque_funciona_como_hoy(): void
     {
         $p1 = $this->pallet($this->entity);
