@@ -129,6 +129,16 @@ class PreEmbarqueEmpaqueController extends Controller
      */
     public function scanPallet(Request $request, PreEmbarqueEmpaque $preEmbarque)
     {
+        return DB::transaction(function () use ($request, $preEmbarque) {
+            // Se relee con candado: decide sobre el empaque actual y el status vigentes, no los de la ruta.
+            $pre = PreEmbarqueEmpaque::whereKey($preEmbarque->id)->lockForUpdate()->firstOrFail();
+
+            return $this->escanear($request, $pre);
+        });
+    }
+
+    private function escanear(Request $request, PreEmbarqueEmpaque $preEmbarque)
+    {
         if ($preEmbarque->status !== 'abierto') {
             return response()->json([
                 'status' => 'error',
@@ -295,6 +305,15 @@ class PreEmbarqueEmpaqueController extends Controller
      */
     public function removePallet(PreEmbarqueEmpaque $preEmbarque, $produccionId)
     {
+        return DB::transaction(function () use ($preEmbarque, $produccionId) {
+            $pre = PreEmbarqueEmpaque::whereKey($preEmbarque->id)->lockForUpdate()->firstOrFail();
+
+            return $this->quitar($pre, $produccionId);
+        });
+    }
+
+    private function quitar(PreEmbarqueEmpaque $preEmbarque, $produccionId)
+    {
         if ($preEmbarque->status !== 'abierto') {
             return response()->json([
                 'status' => 'error',
@@ -331,6 +350,16 @@ class PreEmbarqueEmpaqueController extends Controller
      * Intercambiar posiciones de dos pallets dentro del mismo pre-embarque.
      */
     public function swapPallets(Request $request, PreEmbarqueEmpaque $preEmbarque)
+    {
+        return DB::transaction(function () use ($request, $preEmbarque) {
+            // Se relee con candado: decide sobre el empaque actual y el status vigentes, no los de la ruta.
+            $pre = PreEmbarqueEmpaque::whereKey($preEmbarque->id)->lockForUpdate()->firstOrFail();
+
+            return $this->intercambiar($request, $pre);
+        });
+    }
+
+    private function intercambiar(Request $request, PreEmbarqueEmpaque $preEmbarque)
     {
         if ($preEmbarque->status !== 'abierto') {
             return response()->json([
@@ -501,6 +530,11 @@ class PreEmbarqueEmpaqueController extends Controller
             $palletIds = $pre->detalles()->orderBy('produccion_id')->pluck('produccion_id');
             if ($palletIds->isEmpty()) {
                 return ['error' => 'Escanea al menos un pallet antes de pasarlo a otro empaque.'];
+            }
+
+            if ($pre->detalles()->where('entity_id', $destinoId)->exists()) {
+                $nombre = Entity::whereKey($destinoId)->value('name');
+                return ['error' => "Este pre-embarque ya cargó en {$nombre}; si el tráiler volvió ahí, usa «Regresar»."];
             }
 
             ProduccionEmpaque::whereIn('id', $palletIds)->orderBy('id')->lockForUpdate()->get(['id']);

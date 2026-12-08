@@ -399,4 +399,53 @@ class PreEmbarqueVariosEmpaquesTest extends TestCase
         // Sacar del cuarto frío sigue permitido.
         $this->postJson($url, ['ids' => [$pA->id], 'en_cuarto_frio' => false])->assertOk();
     }
+
+    public function test_continuar_a_un_empaque_que_ya_cargo_se_rechaza(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        $this->cargar($pre, $this->entity);
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+        $this->cargar($pre, $this->empaqueB);
+
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->entity->id])
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Este pre-embarque ya cargó en Empaque Principal; si el tráiler volvió ahí, usa «Regresar».');
+        $this->assertSame($this->empaqueB->id, $pre->fresh()->entity_actual_id);
+    }
+
+    /**
+     * Pantalla vieja: el modelo ligado a la ruta se leyó antes de que el pre-embarque
+     * pasara de empaque. SQLite no simula concurrencia real, así que se llama al
+     * controlador con la instancia desactualizada y se comprueba que decide con la fila releída.
+     */
+    public function test_escanear_y_quitar_deciden_con_el_empaque_vigente_no_el_de_la_ruta(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        [$pA] = $this->cargar($pre, $this->entity);
+        $obsoleto = PreEmbarqueEmpaque::findOrFail($pre->id); // entity_actual = A
+
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+        $this->assertSame($this->entity->id, $obsoleto->empaqueActualId());
+
+        $controlador = app(\App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PreEmbarqueEmpaqueController::class);
+
+        $otroA = $this->palletEn($this->entity);
+        $resp = $controlador->scanPallet(
+            \Illuminate\Http\Request::create('/x', 'POST', ['qr_code' => $otroA->pallet_qr_id]),
+            $obsoleto
+        );
+        $this->assertSame(422, $resp->getStatusCode());
+        $this->assertSame(1, $pre->detalles()->count());
+        $this->assertTrue($otroA->fresh()->en_cuarto_frio);
+
+        $resp = $controlador->removePallet($obsoleto, $pA->id);
+        $this->assertSame(422, $resp->getStatusCode());
+        $this->assertSame(1, $pre->detalles()->count());
+        $this->assertFalse($pA->fresh()->en_cuarto_frio);
+
+        $pre->update(['status' => 'completado']);
+        $resp = $controlador->removePallet($obsoleto, $pA->id); // ruta aún dice «abierto»
+        $this->assertSame(422, $resp->getStatusCode());
+        $this->assertSame(1, $pre->detalles()->count());
+    }
 }
