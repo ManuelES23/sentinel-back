@@ -118,12 +118,33 @@ class DashboardEmpaqueController extends Controller
             ->whereDate('fecha_embarque', $hoy)
             ->selectRaw('COUNT(*) as total, COALESCE(SUM(total_pallets),0) as pallets, COALESCE(SUM(COALESCE(peso_bascula_total_kg,peso_total_kg)),0) as kg')
             ->first();
+        // Con empaque elegido, los pallets y kg cuentan por el empaque donde se cargó cada renglón
+        // (un embarque cerrado en B puede traer pallets cargados en A); los embarques, por el que cierra.
+        $palletsPorCarga = fn (?string $desde, ?string $hasta) => DB::table('embarque_empaque_detalles as d')
+            ->join('embarques_empaque as e', 'e.id', '=', 'd.embarque_id')
+            ->whereNull('e.deleted_at')
+            ->where('e.temporada_id', $temporadaId)
+            ->whereRaw('COALESCE(d.entity_id, e.entity_id) = ?', [(int) $entityId])
+            ->when($desde, fn ($q) => $q->whereDate('e.fecha_embarque', '>=', $desde))
+            ->when($hasta, fn ($q) => $q->whereDate('e.fecha_embarque', '<=', $hasta))
+            ->selectRaw('COUNT(*) as pallets, COALESCE(SUM(COALESCE(d.peso_bascula_kg, d.peso_kg)),0) as kg')
+            ->first();
+        if ($entityId) {
+            $p = $palletsPorCarga($hoy, $hoy);
+            $embHoy->pallets = $p->pallets;
+            $embHoy->kg = $p->kg;
+        }
 
         $embPeriodo = (clone $embBase);
         $applyRange($embPeriodo, 'fecha_embarque');
         $embPeriodo = $embPeriodo
             ->selectRaw('COUNT(*) as total, COALESCE(SUM(total_pallets),0) as pallets, COALESCE(SUM(COALESCE(peso_bascula_total_kg,peso_total_kg)),0) as kg, COUNT(DISTINCT CASE WHEN genera_manifiesto THEN id END) as manifiestos')
             ->first();
+        if ($entityId) {
+            $p = $palletsPorCarga($from, $to);
+            $embPeriodo->pallets = $p->pallets;
+            $embPeriodo->kg = $p->kg;
+        }
 
         // ── Rezaga ─────────────────────────────────────────────────────────
 
@@ -256,16 +277,28 @@ class DashboardEmpaqueController extends Controller
             ->keyBy('fecha');
 
         // Embarques diarios
-        $embDiarios = EmbarqueEmpaque::query()
-            ->where('temporada_id', $temporadaId)
-            ->when($entityId, fn($q) => $q->where('entity_id', $entityId))
-            ->whereDate('fecha_embarque', '>=', $serieFrom)
-            ->whereDate('fecha_embarque', '<=', $serieTo)
-            ->selectRaw('DATE(fecha_embarque) as fecha, COALESCE(SUM(total_pallets),0) as embarque_pallets, COALESCE(SUM(COALESCE(peso_bascula_total_kg,peso_total_kg)),0) as embarque_kg')
-            ->groupBy(DB::raw('DATE(fecha_embarque)'))
-            ->orderBy('fecha')
-            ->get()
-            ->keyBy('fecha');
+        $embDiarios = $entityId
+            ? DB::table('embarque_empaque_detalles as d')
+                ->join('embarques_empaque as e', 'e.id', '=', 'd.embarque_id')
+                ->whereNull('e.deleted_at')
+                ->where('e.temporada_id', $temporadaId)
+                ->whereRaw('COALESCE(d.entity_id, e.entity_id) = ?', [(int) $entityId])
+                ->whereDate('e.fecha_embarque', '>=', $serieFrom)
+                ->whereDate('e.fecha_embarque', '<=', $serieTo)
+                ->selectRaw('DATE(e.fecha_embarque) as fecha, COUNT(*) as embarque_pallets, COALESCE(SUM(COALESCE(d.peso_bascula_kg, d.peso_kg)),0) as embarque_kg')
+                ->groupBy(DB::raw('DATE(e.fecha_embarque)'))
+                ->orderBy('fecha')
+                ->get()
+                ->keyBy('fecha')
+            : EmbarqueEmpaque::query()
+                ->where('temporada_id', $temporadaId)
+                ->whereDate('fecha_embarque', '>=', $serieFrom)
+                ->whereDate('fecha_embarque', '<=', $serieTo)
+                ->selectRaw('DATE(fecha_embarque) as fecha, COALESCE(SUM(total_pallets),0) as embarque_pallets, COALESCE(SUM(COALESCE(peso_bascula_total_kg,peso_total_kg)),0) as embarque_kg')
+                ->groupBy(DB::raw('DATE(fecha_embarque)'))
+                ->orderBy('fecha')
+                ->get()
+                ->keyBy('fecha');
 
         // Unificar serie diaria
         $allDates = collect(array_unique(array_merge(
