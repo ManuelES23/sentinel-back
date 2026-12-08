@@ -3,6 +3,7 @@
 namespace Tests\Feature\Empaque;
 
 use App\Models\Entity;
+use App\Models\EntityType;
 use App\Models\EmbarqueEmpaque;
 use App\Models\EmbarqueEmpaqueDetalle;
 use App\Models\PreEmbarqueEmpaque;
@@ -33,9 +34,16 @@ class PreEmbarqueVariosEmpaquesTest extends TestCase
         $this->setUpEloteBinsFixtures();
         Sanctum::actingAs($this->actingUser);
 
+        // Los dos empaques son de tipo EMPAQUE (el único destino válido al continuar).
+        $tipoEmpaque = EntityType::firstOrCreate(
+            ['code' => 'EMPAQUE'],
+            ['name' => 'Empaque', 'slug' => 'empaque', 'is_active' => true]
+        );
+        $this->entity->update(['entity_type_id' => $tipoEmpaque->id]);
+
         $this->empaqueB = Entity::create([
             'branch_id' => $this->entity->branch_id,
-            'entity_type_id' => $this->entity->entity_type_id,
+            'entity_type_id' => $tipoEmpaque->id,
             'code' => 'EMP-002',
             'name' => 'Empaque Norte',
             'slug' => 'empaque-norte',
@@ -178,5 +186,197 @@ class PreEmbarqueVariosEmpaquesTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.entity_actual.name', 'Empaque Norte')
             ->assertJsonPath('data.detalles.0.entity.name', 'Empaque Principal');
+    }
+
+    private function cargar(PreEmbarqueEmpaque $pre, Entity $empaque, int $n = 1): array
+    {
+        $pallets = [];
+        for ($i = 0; $i < $n; $i++) {
+            $p = $this->palletEn($empaque);
+            $this->postJson(self::BASE."/{$pre->id}/scan", ['qr_code' => $p->pallet_qr_id])->assertOk();
+            $pallets[] = $p;
+        }
+
+        return $pallets;
+    }
+
+    public function test_continuar_pasa_el_pre_embarque_y_saca_del_cuarto_frio_lo_cargado(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        [$p1, $p2] = $this->cargar($pre, $this->entity, 2);
+        $statusAntes = $p1->fresh()->status;
+
+        $this->postJson(self::BASE."/{$pre->id}/continuar", [
+            'entity_destino_id' => $this->empaqueB->id,
+            'nota' => 'Faltaba una tarima',
+        ])->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('message', "Pre-embarque {$pre->folio_pre_embarque} en camino a Empaque Norte")
+            ->assertJsonPath('data.entity_actual.name', 'Empaque Norte')
+            ->assertJsonPath('data.empaque_anterior.name', 'Empaque Principal');
+
+        $pre->refresh();
+        $this->assertSame($this->empaqueB->id, $pre->entity_actual_id);
+        $this->assertSame('abierto', $pre->status);
+        $this->assertFalse($p1->fresh()->en_cuarto_frio);
+        $this->assertFalse($p2->fresh()->en_cuarto_frio);
+        $this->assertSame($statusAntes, $p1->fresh()->status);
+        $this->assertStringContainsString('Pasó de Empaque Principal a Empaque Norte el ', $pre->observaciones);
+        $this->assertStringContainsString($this->actingUser->name, $pre->observaciones);
+        $this->assertStringContainsString('Nota: Faltaba una tarima', $pre->observaciones);
+    }
+
+    public function test_continuar_valida(): void
+    {
+        $url = fn (PreEmbarqueEmpaque $p) => self::BASE."/{$p->id}/continuar";
+
+        $pre = $this->crearPre($this->entity);
+        $this->postJson($url($pre), ['entity_destino_id' => $this->empaqueB->id])
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Escanea al menos un pallet antes de pasarlo a otro empaque.');
+
+        $this->cargar($pre, $this->entity);
+        $this->postJson($url($pre), ['entity_destino_id' => $this->entity->id])
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Elige un empaque distinto al que está cargando.');
+
+        $planta = Entity::create([
+            'branch_id' => $this->entity->branch_id,
+            'entity_type_id' => EntityType::create(['code' => 'PLANTA2', 'name' => 'Planta 2', 'slug' => 'planta-2'])->id,
+            'code' => 'PL-2', 'name' => 'Planta', 'slug' => 'planta', 'is_active' => true,
+        ]);
+        $this->postJson($url($pre), ['entity_destino_id' => $planta->id])->assertStatus(422)->assertJsonValidationErrors('entity_destino_id');
+
+        $this->empaqueB->update(['is_active' => false]);
+        $this->postJson($url($pre), ['entity_destino_id' => $this->empaqueB->id])->assertStatus(422)->assertJsonValidationErrors('entity_destino_id');
+        $this->empaqueB->update(['is_active' => true]);
+
+        $this->postJson($url($pre), [])->assertStatus(422)->assertJsonValidationErrors('entity_destino_id');
+
+        $pre->update(['status' => 'completado']);
+        $this->postJson($url($pre), ['entity_destino_id' => $this->empaqueB->id])
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Este pre-embarque ya no está abierto');
+        $this->assertSame($this->entity->id, $pre->fresh()->empaqueActualId());
+    }
+
+    public function test_b_escanea_en_las_posiciones_libres(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        $this->cargar($pre, $this->entity, 2);
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+
+        $pallet = $this->palletEn($this->empaqueB);
+        $this->postJson(self::BASE."/{$pre->id}/scan", ['qr_code' => $pallet->pallet_qr_id])
+            ->assertOk()
+            ->assertJsonPath('data.posicion', 3);
+
+        $this->assertSame($this->empaqueB->id, $pre->detalles()->where('posicion_carga', 3)->first()->entity_id);
+    }
+
+    public function test_b_no_quita_ni_mueve_pallets_de_a(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        [$pA1, $pA2] = $this->cargar($pre, $this->entity, 2);
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+        [$pB1, $pB2] = $this->cargar($pre, $this->empaqueB, 2);
+
+        $texto = "El pallet {$pA1->numero_pallet} se cargó en Empaque Principal; ya va en el tráiler y no se puede quitar ni mover aquí.";
+
+        $this->deleteJson(self::BASE."/{$pre->id}/pallets/{$pA1->id}")
+            ->assertStatus(422)
+            ->assertJsonPath('message', $texto);
+        $this->assertSame(4, $pre->detalles()->count());
+
+        $this->postJson(self::BASE."/{$pre->id}/swap-pallets", ['produccion_id_1' => $pA1->id, 'produccion_id_2' => $pB1->id])
+            ->assertStatus(422)
+            ->assertJsonPath('message', $texto);
+        $this->postJson(self::BASE."/{$pre->id}/swap-pallets", ['produccion_id_1' => $pB1->id, 'produccion_id_2' => $pA2->id])
+            ->assertStatus(422);
+        $this->assertSame(1, (int) $pre->detalles()->where('produccion_id', $pA1->id)->value('posicion_carga'));
+
+        $this->postJson(self::BASE."/{$pre->id}/swap-pallets", ['produccion_id_1' => $pB1->id, 'produccion_id_2' => $pB2->id])->assertOk();
+        $this->assertSame(4, (int) $pre->detalles()->where('produccion_id', $pB1->id)->value('posicion_carga'));
+
+        $this->deleteJson(self::BASE."/{$pre->id}/pallets/{$pB1->id}")->assertOk();
+        $this->assertSame(3, $pre->detalles()->count());
+    }
+
+    public function test_regresar(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        $this->postJson(self::BASE."/{$pre->id}/regresar")
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Este pre-embarque no viene de otro empaque.');
+
+        [$pA1, $pA2] = $this->cargar($pre, $this->entity, 2);
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+        [$pB] = $this->cargar($pre, $this->empaqueB);
+
+        $this->postJson(self::BASE."/{$pre->id}/regresar")
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Ya se escanearon pallets en Empaque Norte; quítalos antes de regresar el pre-embarque.');
+        $this->assertSame($this->empaqueB->id, $pre->fresh()->entity_actual_id);
+
+        $this->deleteJson(self::BASE."/{$pre->id}/pallets/{$pB->id}")->assertOk();
+
+        $this->postJson(self::BASE."/{$pre->id}/regresar")
+            ->assertOk()
+            ->assertJsonPath('message', "Pre-embarque {$pre->folio_pre_embarque} regresó a Empaque Principal")
+            ->assertJsonPath('data.entity_actual.name', 'Empaque Principal');
+
+        $this->assertSame($this->entity->id, $pre->fresh()->entity_actual_id);
+        $this->assertTrue($pA1->fresh()->en_cuarto_frio);
+        $this->assertTrue($pA2->fresh()->en_cuarto_frio);
+    }
+
+    public function test_cancelar_en_camino_regresa_cada_pallet_a_su_cuarto_frio(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        [$pA1, $pA2] = $this->cargar($pre, $this->entity, 2);
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+        [$pB] = $this->cargar($pre, $this->empaqueB);
+        $this->assertFalse($pA1->fresh()->en_cuarto_frio);
+
+        $this->deleteJson(self::BASE."/{$pre->id}")->assertOk();
+
+        foreach ([$pA1, $pA2, $pB] as $p) {
+            $this->assertTrue($p->fresh()->en_cuarto_frio, "pallet {$p->numero_pallet}");
+        }
+        $this->assertSame(0, DB::table('pre_embarque_empaque_detalles')->where('pre_embarque_id', $pre->id)->count());
+    }
+
+    public function test_b_sube_posiciones_con_el_pre_lleno(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        $pre->update(['espacios_caja' => 2]);
+        $this->cargar($pre, $this->entity, 2);
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+
+        $pallet = $this->palletEn($this->empaqueB);
+        $this->postJson(self::BASE."/{$pre->id}/scan", ['qr_code' => $pallet->pallet_qr_id])->assertStatus(422);
+
+        $this->patchJson(self::BASE."/{$pre->id}/espacios", ['espacios_caja' => 4])->assertOk();
+        $this->postJson(self::BASE."/{$pre->id}/scan", ['qr_code' => $pallet->pallet_qr_id])
+            ->assertOk()
+            ->assertJsonPath('data.posicion', 3);
+    }
+
+    public function test_pallet_en_camino_no_vuelve_al_cuarto_frio(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        [$pA] = $this->cargar($pre, $this->entity);
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+
+        $toggle = '/api/splendidfarms/operacion-agricola/empaque/produccion/';
+        $this->postJson($toggle."{$pA->id}/toggle-cuarto-frio", ['peso_bascula_kg' => 500])
+            ->assertStatus(422)
+            ->assertJsonPath('message', "El pallet {$pA->numero_pallet} va en el tráiler del pre-embarque {$pre->folio_pre_embarque} (en camino a Empaque Norte); no puede volver al cuarto frío.");
+        $this->assertFalse($pA->fresh()->en_cuarto_frio);
+
+        // Uno normal sigue funcionando.
+        $normal = $this->palletEn($this->entity);
+        $this->postJson($toggle."{$normal->id}/toggle-cuarto-frio")->assertOk();
+        $this->assertFalse($normal->fresh()->en_cuarto_frio);
     }
 }

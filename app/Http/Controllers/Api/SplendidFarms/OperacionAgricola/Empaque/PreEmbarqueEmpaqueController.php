@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque;
 
 use App\Http\Controllers\Controller;
 use App\Models\Entity;
+use App\Models\EntityType;
 use App\Models\PreEmbarqueEmpaque;
 use App\Models\ProduccionEmpaque;
 use Illuminate\Http\Request;
@@ -20,6 +21,7 @@ class PreEmbarqueEmpaqueController extends Controller
             'entity:id,name',
             'entityActual:id,name',
             'creator:id,name',
+            'detalles.entity:id,name',
             'detalles.produccion:id,numero_pallet,total_cajas,peso_neto_kg,tipo_venta',
         ])->withCount('detalles');
 
@@ -40,6 +42,10 @@ class PreEmbarqueEmpaqueController extends Controller
 
         $preEmbarques = $query->orderByDesc('created_at')
             ->paginate($request->per_page ?? 15);
+
+        foreach ($preEmbarques->items() as $fila) {
+            $this->anexarEmpaqueAnterior($fila);
+        }
 
         return response()->json([
             'success' => true,
@@ -113,6 +119,7 @@ class PreEmbarqueEmpaqueController extends Controller
             ]),
         ]);
         $preEmbarque->loadCount('detalles');
+        $this->anexarEmpaqueAnterior($preEmbarque);
 
         return response()->json(['success' => true, 'data' => $preEmbarque]);
     }
@@ -303,6 +310,10 @@ class PreEmbarqueEmpaqueController extends Controller
             ], 404);
         }
 
+        if ($mensaje = $this->mensajeDeOtraParada($preEmbarque, $detalle)) {
+            return response()->json(['status' => 'error', 'message' => $mensaje], 422);
+        }
+
         $removedPos = $detalle->posicion_carga;
         $detalle->delete();
 
@@ -348,6 +359,12 @@ class PreEmbarqueEmpaqueController extends Controller
                 return null;
             }
 
+            foreach ([$detalle1, $detalle2] as $d) {
+                if ($mensaje = $this->mensajeDeOtraParada($preEmbarque, $d)) {
+                    return ['error' => $mensaje];
+                }
+            }
+
             $posicion1 = $detalle1->posicion_carga;
             $posicion2 = $detalle2->posicion_carga;
 
@@ -368,6 +385,9 @@ class PreEmbarqueEmpaqueController extends Controller
                 'status' => 'error',
                 'message' => 'Uno de los pallets no está en este pre-embarque',
             ], 404);
+        }
+        if (isset($result['error'])) {
+            return response()->json(['status' => 'error', 'message' => $result['error']], 422);
         }
 
         return response()->json([
@@ -444,6 +464,160 @@ class PreEmbarqueEmpaqueController extends Controller
     }
 
     /**
+     * Pasar el pre-embarque a otro empaque: lo cargado hasta ahora sale de su cuarto frío
+     * y el tráiler sigue cargando en el empaque destino.
+     */
+    public function continuarEn(Request $request, PreEmbarqueEmpaque $preEmbarque)
+    {
+        $validated = $request->validate([
+            'entity_destino_id' => [
+                'required',
+                'integer',
+                function ($attr, $value, $fail) {
+                    $esEmpaque = Entity::whereKey($value)
+                        ->where('is_active', true)
+                        ->whereIn('entity_type_id', EntityType::where('code', 'EMPAQUE')->select('id'))
+                        ->exists();
+                    if (!$esEmpaque) {
+                        $fail('Elige un empaque activo.');
+                    }
+                },
+            ],
+            'nota' => 'nullable|string|max:300',
+        ]);
+
+        $resultado = DB::transaction(function () use ($preEmbarque, $validated, $request) {
+            $pre = PreEmbarqueEmpaque::whereKey($preEmbarque->id)->lockForUpdate()->first();
+
+            if ($pre->status !== 'abierto') {
+                return ['error' => 'Este pre-embarque ya no está abierto'];
+            }
+
+            $destinoId = (int) $validated['entity_destino_id'];
+            if ($destinoId === $pre->empaqueActualId()) {
+                return ['error' => 'Elige un empaque distinto al que está cargando.'];
+            }
+
+            $palletIds = $pre->detalles()->orderBy('produccion_id')->pluck('produccion_id');
+            if ($palletIds->isEmpty()) {
+                return ['error' => 'Escanea al menos un pallet antes de pasarlo a otro empaque.'];
+            }
+
+            ProduccionEmpaque::whereIn('id', $palletIds)->orderBy('id')->lockForUpdate()->get(['id']);
+
+            $origen = Entity::whereKey($pre->empaqueActualId())->value('name');
+            $destino = Entity::whereKey($destinoId)->value('name');
+
+            // Lo cargado hasta ahora ya va en el tráiler: sale del cuarto frío.
+            ProduccionEmpaque::whereIn('id', $palletIds)->update(['en_cuarto_frio' => false]);
+
+            $linea = "Pasó de {$origen} a {$destino} el " . now()->format('d/m/Y H:i') . " ({$request->user()->name}).";
+            if (!empty($validated['nota'])) {
+                $linea .= " Nota: {$validated['nota']}";
+            }
+
+            $pre->update([
+                'entity_actual_id' => $destinoId,
+                'observaciones' => trim(($pre->observaciones ? $pre->observaciones . "\n" : '') . $linea),
+            ]);
+
+            return ['pre' => $pre, 'destino' => $destino];
+        });
+
+        if (isset($resultado['error'])) {
+            return response()->json(['status' => 'error', 'message' => $resultado['error']], 422);
+        }
+
+        $pre = $resultado['pre'];
+
+        return response()->json([
+            'success' => true,
+            'message' => "Pre-embarque {$pre->folio_pre_embarque} en camino a {$resultado['destino']}",
+            'data' => $this->conEmpaques($pre),
+        ]);
+    }
+
+    /**
+     * Regresar el pre-embarque al empaque anterior (solo si aún no se escaneó nada en el actual).
+     */
+    public function regresar(PreEmbarqueEmpaque $preEmbarque)
+    {
+        $resultado = DB::transaction(function () use ($preEmbarque) {
+            $pre = PreEmbarqueEmpaque::whereKey($preEmbarque->id)->lockForUpdate()->first();
+
+            if ($pre->status !== 'abierto') {
+                return ['error' => 'Este pre-embarque ya no está abierto'];
+            }
+
+            $anteriorId = $pre->empaqueAnteriorId();
+            if ($anteriorId === null) {
+                return ['error' => 'Este pre-embarque no viene de otro empaque.'];
+            }
+
+            $actualId = $pre->empaqueActualId();
+            if ($pre->detalles()->where('entity_id', $actualId)->exists()) {
+                $actual = Entity::whereKey($actualId)->value('name');
+                return ['error' => "Ya se escanearon pallets en {$actual}; quítalos antes de regresar el pre-embarque."];
+            }
+
+            // Los pallets del empaque al que regresa vuelven a ser la parada actual.
+            $palletIds = $pre->detalles()->where('entity_id', $anteriorId)->orderBy('produccion_id')->pluck('produccion_id');
+            ProduccionEmpaque::whereIn('id', $palletIds)->orderBy('id')->lockForUpdate()->get(['id']);
+            ProduccionEmpaque::whereIn('id', $palletIds)->update(['en_cuarto_frio' => true]);
+
+            $pre->update(['entity_actual_id' => $anteriorId]);
+
+            return ['pre' => $pre, 'anterior' => Entity::whereKey($anteriorId)->value('name')];
+        });
+
+        if (isset($resultado['error'])) {
+            return response()->json(['status' => 'error', 'message' => $resultado['error']], 422);
+        }
+
+        $pre = $resultado['pre'];
+
+        return response()->json([
+            'success' => true,
+            'message' => "Pre-embarque {$pre->folio_pre_embarque} regresó a {$resultado['anterior']}",
+            'data' => $this->conEmpaques($pre),
+        ]);
+    }
+
+    /** Mensaje de error si el renglón se cargó en un empaque distinto al actual (ya va en el tráiler). */
+    private function mensajeDeOtraParada(PreEmbarqueEmpaque $pre, $detalle): ?string
+    {
+        if ($detalle->entity_id === null || (int) $detalle->entity_id === $pre->empaqueActualId()) {
+            return null;
+        }
+
+        $numero = ProduccionEmpaque::whereKey($detalle->produccion_id)->value('numero_pallet');
+        $empaque = Entity::whereKey($detalle->entity_id)->value('name');
+
+        return "El pallet {$numero} se cargó en {$empaque}; ya va en el tráiler y no se puede quitar ni mover aquí.";
+    }
+
+    /** Agrega `empaque_anterior` ({id, name} | null) usando los renglones ya cargados. */
+    private function anexarEmpaqueAnterior(PreEmbarqueEmpaque $pre): void
+    {
+        $anteriorId = $pre->empaqueAnteriorId();
+        $detalle = $anteriorId === null
+            ? null
+            : $pre->detalles->first(fn ($d) => (int) $d->entity_id === $anteriorId);
+
+        $pre->setAttribute('empaque_anterior', $anteriorId === null ? null : [
+            'id' => $anteriorId,
+            'name' => $detalle?->entity?->name ?? Entity::whereKey($anteriorId)->value('name'),
+        ]);
+    }
+
+    private function conEmpaques(PreEmbarqueEmpaque $pre): PreEmbarqueEmpaque
+    {
+        $pre->load(['entity:id,name', 'entityActual:id,name', 'detalles.entity:id,name']);
+        $this->anexarEmpaqueAnterior($pre);
+
+        return $pre;
+    }
+    /**
      * Cancelar/eliminar un pre-embarque.
      */
     public function destroy(PreEmbarqueEmpaque $preEmbarque)
@@ -455,8 +629,13 @@ class PreEmbarqueEmpaqueController extends Controller
             ], 422);
         }
 
-        $preEmbarque->detalles()->delete();
-        $preEmbarque->delete();
+        DB::transaction(function () use ($preEmbarque) {
+            // Cada pallet vuelve al cuarto frío de su empaque (los de paradas anteriores salieron al continuar).
+            $ids = $preEmbarque->detalles()->pluck('produccion_id');
+            ProduccionEmpaque::whereIn('id', $ids)->update(['en_cuarto_frio' => true]);
+            $preEmbarque->detalles()->delete();
+            $preEmbarque->delete();
+        });
 
         return response()->json([
             'success' => true,

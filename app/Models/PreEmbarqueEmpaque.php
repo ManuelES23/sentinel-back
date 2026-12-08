@@ -70,6 +70,33 @@ class PreEmbarqueEmpaque extends Model
         return (int) ($this->entity_actual_id ?? $this->entity_id);
     }
 
+    /**
+     * Último empaque distinto al actual donde se cargó un pallet
+     * (la parada anterior del tráiler), o null si no viene de otro.
+     */
+    public function empaqueAnteriorId(): ?int
+    {
+        $actual = $this->empaqueActualId();
+
+        $anterior = $this->relationLoaded('detalles')
+            ? $this->detalles->filter(fn ($d) => $d->entity_id !== null && (int) $d->entity_id !== $actual)->sortByDesc('id')->first()?->entity_id
+            : $this->detalles()->whereNotNull('entity_id')->where('entity_id', '!=', $actual)->orderByDesc('id')->value('entity_id');
+
+        return $anterior !== null ? (int) $anterior : null;
+    }
+
+    /**
+     * Pre-embarque abierto que lleva ese pallet cargado en una parada
+     * anterior (el tráiler ya está en otro empaque), o null.
+     */
+    public static function enCaminoDe(int $produccionId): ?self
+    {
+        return static::abiertos()
+            ->whereHas('detalles', fn ($d) => $d->where('produccion_id', $produccionId)
+                ->whereRaw('pre_embarque_empaque_detalles.entity_id <> COALESCE(pre_embarques_empaque.entity_actual_id, pre_embarques_empaque.entity_id)'))
+            ->first();
+    }
+
     public function nextPosition(): int
     {
         $occupiedPositions = $this->detalles()
