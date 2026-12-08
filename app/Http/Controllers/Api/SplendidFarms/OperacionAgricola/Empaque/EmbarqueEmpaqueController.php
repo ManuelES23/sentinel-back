@@ -354,6 +354,19 @@ class EmbarqueEmpaqueController extends Controller
 
         $resultado = [];
         foreach ($pallets as $pallet) {
+            // Status releído bajo el bloqueo: un pallet embarcado no se embarca otra vez.
+            if (! in_array($pallet->status, ['empacado', 'en_almacen'], true)) {
+                $falla("El pallet {$pallet->numero_pallet} ya está embarcado.");
+            }
+
+            // Un pallet que va en el tráiler de otro pre-embarque (ya pasó a otro empaque) solo
+            // se embarca con ese pre-embarque.
+            $enCamino = PreEmbarqueEmpaque::enCaminoDe($pallet->id);
+            if ($enCamino && (! $pre || $enCamino->id !== $pre->id)) {
+                $haciaDonde = Entity::find($enCamino->empaqueActualId())?->name ?? 'otro empaque';
+                $falla("El pallet {$pallet->numero_pallet} va en el tráiler del pre-embarque {$enCamino->folio_pre_embarque} (en camino a {$haciaDonde}); no se puede embarcar aquí.");
+            }
+
             $propio = (int) $pallet->entity_id;
             $enPre = $delPre->has($pallet->id);
             if ($propio !== $entityId && ! $enPre) {

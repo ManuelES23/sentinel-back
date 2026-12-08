@@ -277,6 +277,53 @@ class EmbarqueVariosEmpaquesTest extends TestCase
         $this->assertTrue((bool) $b->fresh()->en_cuarto_frio);
     }
 
+    public function test_no_embarca_en_a_un_pallet_que_va_en_el_trailer_hacia_b(): void
+    {
+        $a = $this->pallet($this->entity, false);
+        $b = $this->pallet($this->empaqueB);
+        $pre = $this->preAaB([$a], [$b]);
+        $texto = "El pallet {$a->numero_pallet} va en el tráiler del pre-embarque {$pre->folio_pre_embarque} (en camino a {$this->empaqueB->name}); no se puede embarcar aquí.";
+
+        // Sin pre-embarque, desde A.
+        $this->postJson(self::EMBARQUES, $this->cuerpo($this->entity, [$a]))
+            ->assertStatus(422)
+            ->assertJsonPath('message', $texto);
+
+        // Con otro pre-embarque de A.
+        $otro = PreEmbarqueEmpaque::create([
+            'temporada_id' => $this->temporadaBins->id,
+            'entity_id' => $this->entity->id,
+            'entity_actual_id' => $this->entity->id,
+            'folio_pre_embarque' => 'PRE-OTRO-'.uniqid(),
+            'espacios_caja' => 22,
+            'status' => 'abierto',
+            'created_by' => $this->actingUser->id,
+        ]);
+        $this->postJson(self::EMBARQUES, $this->cuerpo($this->entity, [$a], $otro->id))
+            ->assertStatus(422)
+            ->assertJsonPath('message', $texto);
+
+        $this->assertSame(0, EmbarqueEmpaque::count());
+        $this->assertSame('en_almacen', $a->fresh()->status);
+        $this->assertSame('abierto', $pre->fresh()->status);
+        $this->assertSame('abierto', $otro->fresh()->status);
+    }
+
+    public function test_no_embarca_un_pallet_ya_embarcado(): void
+    {
+        $p1 = $this->pallet($this->entity);
+        $p2 = $this->pallet($this->entity);
+        $p2->update(['status' => 'embarcado', 'en_cuarto_frio' => false]);
+
+        $this->postJson(self::EMBARQUES, $this->cuerpo($this->entity, [$p1, $p2]))
+            ->assertStatus(422)
+            ->assertJsonPath('message', "El pallet {$p2->numero_pallet} ya está embarcado.");
+
+        $this->assertSame(0, EmbarqueEmpaque::count());
+        $this->assertSame('en_almacen', $p1->fresh()->status);
+        $this->assertTrue((bool) $p1->fresh()->en_cuarto_frio);
+    }
+
     public function test_puede_dejar_fuera_un_pallet_del_empaque_que_cierra(): void
     {
         $a = $this->pallet($this->entity, false);
