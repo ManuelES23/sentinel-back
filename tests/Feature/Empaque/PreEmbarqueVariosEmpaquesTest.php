@@ -379,4 +379,24 @@ class PreEmbarqueVariosEmpaquesTest extends TestCase
         $this->postJson($toggle."{$normal->id}/toggle-cuarto-frio")->assertOk();
         $this->assertFalse($normal->fresh()->en_cuarto_frio);
     }
+
+    public function test_el_masivo_no_regresa_al_cuarto_frio_un_pallet_en_camino(): void
+    {
+        $pre = $this->crearPre($this->entity);
+        [$pA] = $this->cargar($pre, $this->entity);
+        $this->postJson(self::BASE."/{$pre->id}/continuar", ['entity_destino_id' => $this->empaqueB->id])->assertOk();
+
+        $normal = $this->palletEn($this->entity);
+        $normal->update(['en_cuarto_frio' => false]);
+
+        $url = '/api/splendidfarms/operacion-agricola/empaque/produccion/toggle-cuarto-frio-masivo';
+        $this->postJson($url, ['ids' => [$normal->id, $pA->id], 'en_cuarto_frio' => true])
+            ->assertStatus(422)
+            ->assertJsonPath('message', "El pallet {$pA->numero_pallet} va en el tráiler del pre-embarque {$pre->folio_pre_embarque} (en camino a Empaque Norte); no puede volver al cuarto frío.");
+        $this->assertFalse($normal->fresh()->en_cuarto_frio);
+        $this->assertFalse($pA->fresh()->en_cuarto_frio);
+
+        // Sacar del cuarto frío sigue permitido.
+        $this->postJson($url, ['ids' => [$pA->id], 'en_cuarto_frio' => false])->assertOk();
+    }
 }
