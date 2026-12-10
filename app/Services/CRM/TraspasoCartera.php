@@ -13,11 +13,14 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Al cambiar el vendedor de un cliente o prospecto, su trabajo abierto se va
- * con el nuevo (spec 2026-12-02 §4b): las oportunidades abiertas y los eventos
- * de agenda futuros y pendientes, tanto los de esas oportunidades como los
- * ligados directo al cliente o prospecto (el anterior ya no lo ve). Lo
- * cerrado, pasado o completado se queda con quien lo trabajó.
+ * Al cambiar el vendedor de un cliente o prospecto, el trabajo abierto del
+ * vendedor ANTERIOR se va con el nuevo (spec 2026-12-02 §4b, ajustado por la
+ * spec 2026-12-10 §4): sus oportunidades abiertas y sus eventos de agenda
+ * futuros y pendientes, tanto los de esas oportunidades como los ligados
+ * directo al cliente o prospecto (el anterior ya no lo ve). Lo que otro
+ * vendedor trabaja sobre ese cliente (cualquiera puede abrirle una
+ * oportunidad) se queda con él; de un pendiente (sin dueño) no se mueve nada.
+ * Lo cerrado, pasado o completado se queda con quien lo trabajó.
  *
  * La copia en Outlook de cada evento movido se desliga (`crm_agenda_id` nulo,
  * como si se hubiera borrado): `agenda:sincronizar-outlook` la borra del
@@ -29,13 +32,32 @@ use Illuminate\Database\Eloquent\Model;
 class TraspasoCartera
 {
     /**
+     * Vendedor que tenía el cliente o prospecto antes del `update()` que lo
+     * cambió (en la misma instancia); si no cambió, el actual.
+     *
      * @param  CrmCliente|CrmProspecto  $entidad
+     */
+    public static function vendedorAnterior(Model $entidad): ?int
+    {
+        $previos = $entidad->getPrevious();
+        $anterior = array_key_exists('vendedor_id', $previos) ? $previos['vendedor_id'] : $entidad->getAttribute('vendedor_id');
+
+        return $anterior === null ? null : (int) $anterior;
+    }
+
+    /**
+     * @param  CrmCliente|CrmProspecto  $entidad
+     * @param  int|null  $anteriorId  vendedor que tenía antes (null = era pendiente: no se mueve nada)
      * @param  int  $userId  quien reasigna (la bitácora ya lo registra desde la sesión)
      * @param  Collection<int, CrmAgenda>|null  $eventos  recibe los eventos de agenda movidos
      * @return Collection<int, CrmOportunidad> oportunidades movidas
      */
-    public function moverAbiertas(Model $entidad, CrmVendedor $nuevo, int $userId, ?Collection $eventos = null): Collection
+    public function moverAbiertas(Model $entidad, ?int $anteriorId, CrmVendedor $nuevo, int $userId, ?Collection $eventos = null): Collection
     {
+        if ($anteriorId === null || $anteriorId === (int) $nuevo->id) {
+            return new Collection;
+        }
+
         [$llave, $quien] = $entidad instanceof CrmCliente
             ? ['cliente_id', 'el cliente']
             : ['prospecto_id', 'el prospecto'];
@@ -44,7 +66,7 @@ class TraspasoCartera
             ->activas()
             ->where('empresa_id', $entidad->empresa_id)
             ->where($llave, $entidad->getKey())
-            ->where('vendedor_id', '!=', $nuevo->id)
+            ->where('vendedor_id', $anteriorId)
             ->with('vendedor:id,nombre')
             ->lockForUpdate()
             ->get();
@@ -70,7 +92,7 @@ class TraspasoCartera
             ->pendientes()
             ->where('empresa_id', $entidad->empresa_id)
             ->where('fecha_inicio', '>=', now())
-            ->where('vendedor_id', '!=', $nuevo->id)
+            ->where('vendedor_id', $anteriorId)
             ->where(fn ($q) => $q
                 ->where(fn ($directo) => $directo
                     ->where('entidad_type', $entidad::class)

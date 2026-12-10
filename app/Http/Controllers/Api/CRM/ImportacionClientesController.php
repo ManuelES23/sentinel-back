@@ -190,6 +190,7 @@ class ImportacionClientesController extends CrmBaseController
         foreach ($asignados as $op) {
             $movidas = $movidas->concat($this->traspaso->moverAbiertas(
                 $op['cliente'],
+                TraspasoCartera::vendedorAnterior($op['cliente']),
                 $vendedores[$op['datos']['vendedor_id']],
                 (int) Auth::id(),
                 $eventos,
