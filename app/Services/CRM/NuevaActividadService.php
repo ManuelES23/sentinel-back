@@ -116,11 +116,11 @@ class NuevaActividadService
 
     private function buscarEntidad(int $empresaId, array $datos): Model
     {
-        // El de fuera de la cartera responde el mismo 404.
-        $entidad = $this->visibilidad->entidadVisible(isset($datos['cliente_id'])
+        // Cualquier cliente o prospecto de la empresa, aunque sea de otro vendedor (spec 2026-12-10 §2).
+        $entidad = isset($datos['cliente_id'])
             ? CrmCliente::where('empresa_id', $empresaId)->find($datos['cliente_id'])
-            : CrmProspecto::where('empresa_id', $empresaId)->find($datos['prospecto_id']));
-        // La validación ya excluye lo inexistente o eliminado; aquí caen la cartera y una carrera.
+            : CrmProspecto::where('empresa_id', $empresaId)->find($datos['prospecto_id']);
+        // La validación ya excluye lo inexistente o eliminado; aquí cae una carrera.
         abort_unless($entidad, 404, IdiomaCrm::t('El cliente o prospecto no existe o fue eliminado.'));
 
         return $entidad;

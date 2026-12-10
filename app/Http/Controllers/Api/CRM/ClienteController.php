@@ -10,6 +10,7 @@ use App\Models\CRM\CrmProspecto;
 use App\Models\CRM\CrmVendedor;
 use App\Services\CRM\ActividadesDeFicha;
 use App\Services\CRM\TraspasoCartera;
+use App\Support\CRM\ParaElegirCartera;
 use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
@@ -74,6 +75,12 @@ class ClienteController extends CrmBaseController
             // y sin él MySQL puede repetir u omitir filas entre páginas.
             ->orderByDesc('created_at')
             ->orderByDesc('id');
+
+        // `elegir=1`: buscador de captura (spec 2026-12-10 §1). Trae todos los de la
+        // empresa, aunque sean de otro vendedor, con lo mínimo para elegir.
+        if ($request->boolean('elegir')) {
+            return $this->jsonPaginated(ParaElegirCartera::paginar($query, $this->perPage($request, 15)));
+        }
 
         // Cartera por vendedor: los filtros de arriba solo acotan dentro de lo visible.
         $this->cartera->alcance((int) $empresaId, 'cliente')->aplicar($query);
@@ -246,7 +253,7 @@ class ClienteController extends CrmBaseController
             if ($cliente->wasChanged('vendedor_id') && $cliente->vendedor_id !== null
                 && $this->cartera->activa((int) $cliente->empresa_id)) {
                 $nuevo = CrmVendedor::findOrFail($cliente->vendedor_id);
-                $movidas = $this->traspaso->moverAbiertas($cliente, $nuevo, (int) $request->user()->id, $eventos);
+                $movidas = $this->traspaso->moverAbiertas($cliente, TraspasoCartera::vendedorAnterior($cliente), $nuevo, (int) $request->user()->id, $eventos);
             }
         });
         $cliente->load(self::RELACIONES);
@@ -308,7 +315,7 @@ class ClienteController extends CrmBaseController
             ]);
 
             if ($this->cartera->activa((int) $cliente->empresa_id)) {
-                $movidas = $this->traspaso->moverAbiertas($cliente, $cliente->vendedor, (int) $request->user()->id, $eventos);
+                $movidas = $this->traspaso->moverAbiertas($cliente, TraspasoCartera::vendedorAnterior($cliente), $cliente->vendedor, (int) $request->user()->id, $eventos);
             }
         });
 
@@ -407,8 +414,9 @@ class ClienteController extends CrmBaseController
             }
 
             if ($this->cartera->activa($empresaId)) {
+                // Solo pendientes: sin dueño anterior no se mueve nada (spec 2026-12-10 §4).
                 foreach ($clientes as $cliente) {
-                    $movidas = $movidas->concat($this->traspaso->moverAbiertas($cliente, $vendedor, $userId, $eventos));
+                    $movidas = $movidas->concat($this->traspaso->moverAbiertas($cliente, null, $vendedor, $userId, $eventos));
                 }
             }
 

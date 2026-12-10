@@ -41,8 +41,8 @@ class AperturaOportunidadService
     public function abrir(int $empresaId, Model $entidad, array $datos, ?int $vendedorSolicitado): CrmOportunidad
     {
         abort_unless((int) $entidad->empresa_id === $empresaId, 404, IdiomaCrm::t('Registro no encontrado.'));
-        // Con la cartera repartida, lo no visible (ajeno o pendiente) se rechaza siempre.
-        $this->cartera->exigirVisible($entidad);
+        // Con la cartera repartida cualquier cliente o prospecto de la empresa se puede
+        // elegir para vender, aunque sea de otro vendedor (spec 2026-12-10 §2).
 
         if ($entidad instanceof CrmProspecto) {
             $this->exigirNoConvertido($empresaId, $entidad);
@@ -111,9 +111,10 @@ class AperturaOportunidadService
 
     /**
      * Dueño de la oportunidad. Sin `oportunidades.equipo` solo puede ser el
-     * vendedor activo de quien captura, y un cliente o prospecto de otro
-     * vendedor se bloquea. Con `equipo`: el pedido, si no el asignado a la
-     * entidad y, si no, quien captura.
+     * vendedor activo de quien captura; un cliente o prospecto de otro vendedor
+     * se bloquea, salvo con la cartera repartida (SBP), donde cualquiera le
+     * vende a cualquiera (spec 2026-12-10). Con `equipo`: el pedido, si no el
+     * asignado a la entidad y, si no, quien captura.
      */
     private function resolverVendedor(int $empresaId, Model $entidad, ?int $solicitado): int
     {
@@ -123,7 +124,7 @@ class AperturaOportunidadService
         if (! $this->visibilidad->veAlEquipo($empresaId)) {
             abort_unless($propio !== null, 403, IdiomaCrm::t(VisibilidadOportunidades::MENSAJE_SIN_VENDEDOR));
             abort_unless($solicitado === null || $solicitado === $propio, 403, IdiomaCrm::t('No puedes asignar la oportunidad a otro vendedor.'));
-            if ($asignado !== null && $asignado !== $propio) {
+            if ($asignado !== null && $asignado !== $propio && ! $this->cartera->activa($empresaId)) {
                 abort(403, $this->mensajeAjena($entidad, $asignado));
             }
 

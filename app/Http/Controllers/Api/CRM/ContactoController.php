@@ -6,6 +6,7 @@ use App\Events\CRM\ContactoUpdated;
 use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmContacto;
 use App\Models\CRM\CrmEmpresaExterna;
+use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmProspecto;
 use App\Services\CRM\ContactoActividadService;
 use App\Services\CRM\SeguimientoService;
@@ -139,17 +140,20 @@ class ContactoController extends CrmBaseController
             'entidad_id'   => 'required|integer',
         ]);
 
+        // Se ofrecen los contactos de cualquier cliente o prospecto de la empresa,
+        // aunque sea de otro vendedor: se le puede vender (spec 2026-12-10 §3). La
+        // oportunidad sigue su propia visibilidad.
         $clase = SeguimientoService::TIPOS_ENTIDAD[$datos['entidad_tipo']];
-        $entidad = $visibilidad->entidadVisible(
-            $clase::where('empresa_id', $empresaId)->find($datos['entidad_id'])
-        );
+        $entidad = $clase::where('empresa_id', $empresaId)->find($datos['entidad_id']);
+        if ($entidad instanceof CrmOportunidad) {
+            $entidad = $visibilidad->entidadVisible($entidad);
+        }
         abort_unless($entidad, 404, IdiomaCrm::t('La entidad relacionada no existe o no pertenece a la empresa.'));
 
         // Los contactos viven en la empresa de la actividad. La empresa externa
         // no es «empresa» en este sentido (no exige contacto): se responde
         // `empresa: null`, pero si tiene contactos se listan.
-        // Si esa empresa está fuera de la cartera se responde igual que sin empresa.
-        $empresa = $contactos->empresaVisibleDe($entidad);
+        $empresa = $contactos->empresaDe($entidad);
 
         $lista = $empresa
             ? CrmContacto::where('empresa_id', $empresaId)

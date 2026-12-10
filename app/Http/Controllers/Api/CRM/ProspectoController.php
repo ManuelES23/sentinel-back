@@ -15,6 +15,7 @@ use App\Models\CRM\CrmProspecto;
 use App\Models\CRM\CrmVendedor;
 use App\Services\CRM\SeguimientoService;
 use App\Services\CRM\TraspasoCartera;
+use App\Support\CRM\ParaElegirCartera;
 use App\Services\CRM\VendedorActualService;
 use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
@@ -61,7 +62,12 @@ class ProspectoController extends CrmBaseController
             ->with(self::RELACIONES);
 
         // Cartera por vendedor: los filtros de abajo solo acotan dentro de lo visible.
-        $this->cartera->alcance((int) $empresaId, 'prospecto')->aplicar($query);
+        // Con `elegir=1` (buscador de captura, spec 2026-12-10 §1) trae todos los de la
+        // empresa, aunque sean de otro vendedor, con lo mínimo para elegir.
+        $elegir = $request->boolean('elegir');
+        if (! $elegir) {
+            $this->cartera->alcance((int) $empresaId, 'prospecto')->aplicar($query);
+        }
 
         // Búsqueda por nombre / email / rfc
         $query->when($request->filled('search'), function ($q) use ($request) {
@@ -81,7 +87,12 @@ class ProspectoController extends CrmBaseController
         // Solo prospectos activos (excluye descartados) si se pide
         $query->when($request->boolean('activos'), fn ($q) => $q->activos());
 
-        $paginated = $query->orderByDesc('created_at')->paginate($this->perPage($request, 20));
+        $query->orderByDesc('created_at');
+        if ($elegir) {
+            return $this->jsonPaginated(ParaElegirCartera::paginar($query, $this->perPage($request, 20)));
+        }
+
+        $paginated = $query->paginate($this->perPage($request, 20));
 
         return $this->jsonPaginated($paginated);
     }
@@ -291,7 +302,7 @@ class ProspectoController extends CrmBaseController
             if ($prospecto->wasChanged('vendedor_id') && $prospecto->vendedor_id !== null
                 && $this->cartera->activa((int) $prospecto->empresa_id)) {
                 $nuevo = CrmVendedor::findOrFail($prospecto->vendedor_id);
-                $movidas = $this->traspaso->moverAbiertas($prospecto, $nuevo, (int) $request->user()->id, $eventos);
+                $movidas = $this->traspaso->moverAbiertas($prospecto, TraspasoCartera::vendedorAnterior($prospecto), $nuevo, (int) $request->user()->id, $eventos);
             }
         });
         $prospecto->load(self::RELACIONES);
@@ -444,7 +455,7 @@ class ProspectoController extends CrmBaseController
             ]);
 
             if ($this->cartera->activa((int) $prospecto->empresa_id)) {
-                $movidas = $this->traspaso->moverAbiertas($prospecto, $prospecto->vendedor, (int) $request->user()->id, $eventos);
+                $movidas = $this->traspaso->moverAbiertas($prospecto, TraspasoCartera::vendedorAnterior($prospecto), $prospecto->vendedor, (int) $request->user()->id, $eventos);
             }
         });
 

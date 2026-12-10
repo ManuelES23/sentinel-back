@@ -19,8 +19,10 @@ use Illuminate\Validation\ValidationException;
  * fuente), resuelve la «empresa de la actividad» (donde viven los contactos) y
  * valida o crea el contacto. Lo usan todos los endpoints de alta. No revisa
  * permisos: el permiso es el de la actividad que se registra y lo exige quien
- * llama. Sí aplica la cartera: los contactos siguen a su dueño, así que los de
- * una empresa que el usuario no ve ni se ofrecen, ni se exigen, ni se aceptan.
+ * llama. La cartera: sobre una OPORTUNIDAD (que quien llama ya validó como
+ * visible) se ofrecen, exigen y aceptan los contactos de su cliente aunque sea
+ * de otro vendedor (spec 2026-12-10 §3); directo sobre un cliente o prospecto
+ * fuera de la cartera, no.
  */
 class ContactoActividadService
 {
@@ -64,14 +66,14 @@ class ContactoActividadService
 
     /**
      * empresaDe(), o null si es un cliente o prospecto fuera de la cartera del
-     * usuario (una oportunidad suya, o su prospecto ya convertido, pueden apuntar
-     * a un cliente que hoy es de otro). Es la que se usa para OFRECER contactos.
+     * usuario. Desde una oportunidad visible siempre se devuelve: quien le vende
+     * a un cliente de otro vendedor habla con sus contactos (spec 2026-12-10 §3).
      */
     public function empresaVisibleDe(?Model $entidad): ?Model
     {
         $empresa = $this->empresaDe($entidad);
 
-        return $empresa && $this->cartera->esVisible($empresa) ? $empresa : null;
+        return $empresa && ($entidad instanceof CrmOportunidad || $this->cartera->esVisible($empresa)) ? $empresa : null;
     }
 
     /** ¿Esta actividad debe traer contacto? */
@@ -134,8 +136,10 @@ class ContactoActividadService
         if (! $empresa) {
             $this->fallar(IdiomaCrm::t(self::MENSAJE_SIN_ENTIDAD));
         }
-        // Escribir sobre un dueño fuera de la cartera: 404.
-        $this->cartera->exigirVisible($empresa);
+        // Escribir sobre un dueño fuera de la cartera: 404, salvo desde una oportunidad visible.
+        if (! $entidad instanceof CrmOportunidad) {
+            $this->cartera->exigirVisible($empresa);
+        }
 
         if ($contactoId !== null) {
             $pertenece = CrmContacto::where('id', $contactoId)

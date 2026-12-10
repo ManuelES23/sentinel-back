@@ -227,7 +227,11 @@ class CarteraTraspasoTest extends TestCase
             && $e->data['vendedor']['nombre'] === 'B');
     }
 
-    public function test_lote_pendientes_con_abiertas(): void
+    /**
+     * Un pendiente no tenía dueño: lo que alguien ya trabaja en él se queda con
+     * quien lo trabaja (spec 2026-12-10 §4).
+     */
+    public function test_lote_pendientes_no_mueve_lo_que_otros_trabajan(): void
     {
         $sinVendedor = $this->clienteDe(null, 'Pendiente Uno');
         $otroPendiente = $this->clienteDe(null, 'Pendiente Dos');
@@ -240,12 +244,31 @@ class CarteraTraspasoTest extends TestCase
 
         $this->asignarLote($sinVendedor, $otroPendiente, $this->cliente)->assertJsonPath('data.asignados', 2);
 
-        $this->assertVendedor($this->b, $o4, $o5);
-        $this->assertVendedor($this->a, $omitida);
-        $this->assertAgendaTraspasada($agenda);
-        $this->assertSame(['Pasó de A a B al reasignar el cliente'], $this->notasDe($o4));
-        Event::assertDispatchedTimes(OportunidadUpdated::class, 2);
-        Event::assertDispatchedTimes(AgendaUpdated::class, 1);
+        $this->assertVendedor($this->b, $sinVendedor, $otroPendiente);
+        $this->assertVendedor($this->a, $o4, $o5, $omitida, ...array_values($agenda));
+        $this->assertSame([], $this->notasDe($o4));
+        Event::assertNotDispatched(OportunidadUpdated::class);
+        Event::assertNotDispatched(AgendaUpdated::class);
+    }
+
+    /** Solo pasa lo del dueño anterior; lo que otro vendedor trabaja sobre el cliente se queda con él. */
+    public function test_reasignar_no_mueve_las_oportunidades_de_otro_vendedor(): void
+    {
+        $c = CrmVendedor::create(['empresa_id' => $this->enterprise->id, 'nombre' => 'C', 'activo' => true]);
+        foreach ([[$this->cliente, 'asignarCliente'], [$this->prospecto, 'asignarProspecto']] as [$entidad, $asignar]) {
+            $deA = $this->oportunidad($entidad, $this->a);
+            $deC = $this->oportunidad($entidad, $c);
+            $eventoDeC = $this->evento($deC);
+            $eventoDeC->update(['vendedor_id' => $c->id]);
+            $directoDeC = $this->evento($entidad);
+            $directoDeC->update(['vendedor_id' => $c->id]);
+
+            $this->{$asignar}();
+
+            $this->assertVendedor($this->b, $deA);
+            $this->assertVendedor($c, $deC, $eventoDeC, $directoDeC);
+            $this->assertSame([], $this->notasDe($deC));
+        }
     }
 
     public function test_reasignar_prospecto_mueve_abiertas(): void
@@ -385,7 +408,8 @@ class CarteraTraspasoTest extends TestCase
         $this->assertVendedor($this->a, $abierta, $evento);
     }
 
-    public function test_importar_que_asigna_vendedor_mueve_abiertas(): void
+    /** La importación solo asigna pendientes: no había dueño anterior, así que no mueve nada. */
+    public function test_importar_que_asigna_vendedor_no_mueve_lo_de_otros(): void
     {
         $this->interruptor(true);
         $sinVendedor = $this->clienteDe(null, 'Importado Uno');
@@ -395,11 +419,11 @@ class CarteraTraspasoTest extends TestCase
 
         $this->importarConVendedor($sinVendedor)->assertJsonPath('data.actualizados', 1);
 
-        $this->assertVendedor($this->b, $sinVendedor, $abierta);
-        $this->assertAgendaTraspasada($agenda);
-        $this->assertSame(['Pasó de A a B al reasignar el cliente'], $this->notasDe($abierta));
-        Event::assertDispatchedTimes(OportunidadUpdated::class, 1);
-        Event::assertDispatchedTimes(AgendaUpdated::class, 1);
+        $this->assertVendedor($this->b, $sinVendedor);
+        $this->assertVendedor($this->a, $abierta, ...array_values($agenda));
+        $this->assertSame([], $this->notasDe($abierta));
+        Event::assertNotDispatched(OportunidadUpdated::class);
+        Event::assertNotDispatched(AgendaUpdated::class);
     }
 
     // ── Interruptor apagado ───────────────────────────────────────────────

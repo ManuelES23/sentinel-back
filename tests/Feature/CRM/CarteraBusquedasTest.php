@@ -213,12 +213,17 @@ class CarteraBusquedasTest extends TestCase
         $this->api('DELETE', "contactos/{$this->contactos['c1']->id}")->assertOk();
     }
 
-    public function test_contactos_de_registro_ajeno_404(): void
+    /** Para capturar se ofrecen los contactos de cualquier cliente o prospecto (spec 2026-12-10 §3). */
+    public function test_contactos_de_registro_de_cualquier_cliente(): void
     {
-        $this->api('GET', "contactos/de-registro?entidad_tipo=cliente&entidad_id={$this->c2->id}")->assertNotFound();
-        $this->api('GET', "contactos/de-registro?entidad_tipo=prospecto&entidad_id={$this->p2->id}")->assertNotFound();
-        $this->api('GET', "contactos/de-registro?entidad_tipo=cliente&entidad_id={$this->c1->id}")
-            ->assertOk()->assertJsonPath('data.contactos.0.nombre', 'Contacto c1');
+        foreach ([['cliente', $this->c2, 'c2'], ['prospecto', $this->p2, 'p2'], ['cliente', $this->c1, 'c1']] as [$tipo, $duenio, $clave]) {
+            $this->api('GET', "contactos/de-registro?entidad_tipo={$tipo}&entidad_id={$duenio->id}")
+                ->assertOk()
+                ->assertJsonPath('data.empresa.id', $duenio->id)
+                ->assertJsonPath('data.contactos.0.nombre', "Contacto {$clave}");
+        }
+        $this->api('GET', "contactos/de-registro?entidad_tipo=cliente&entidad_id={$this->c3->id}")
+            ->assertOk()->assertJsonPath('data.empresa.id', $this->c3->id)->assertJsonCount(0, 'data.contactos');
     }
 
     // ── WhatsApp ──────────────────────────────────────────────────────────
@@ -349,62 +354,86 @@ class CarteraBusquedasTest extends TestCase
         $this->assertIds([$deOportunidad], $this->api('GET', "mi-dia/oportunidades/{$oportunidad->id}"), 'data.seguimiento');
     }
 
-    /** Mi día «nueva actividad» sobre un cliente o prospecto ajeno responde 404 (no 422). */
-    public function test_mi_dia_nueva_actividad_cliente_ajeno(): void
+    /** Mi día «nueva actividad» sobre un cliente o prospecto de otro vendedor abre la oportunidad a nombre propio. */
+    public function test_mi_dia_nueva_actividad_cliente_de_otro(): void
     {
-        $oportunidades = CrmOportunidad::count();
-
         foreach ([['cliente_id', $this->c2], ['cliente_id', $this->c3], ['prospecto_id', $this->p2]] as [$campo, $duenio]) {
-            $this->api('POST', 'mi-dia/actividades', [
+            $id = $this->api('POST', 'mi-dia/actividades', [
                 $campo => $duenio->id,
                 'actividad' => ['tipo' => 'nota', 'descripcion' => 'x', 'etiqueta_id' => $this->etiqueta->id],
-            ])->assertNotFound();
+            ])->assertCreated()->json('data.oportunidad.id');
+
+            $oportunidad = CrmOportunidad::findOrFail($id);
+            $this->assertSame($this->propio->id, $oportunidad->vendedor_id);
+            $this->assertSame($duenio->id, $oportunidad->{$campo});
         }
 
-        $this->assertSame($oportunidades, CrmOportunidad::count());
-        $this->assertSame(0, CrmActividad::count());
+        // El cliente sigue siendo de su dueño.
+        $this->assertSame($this->vendedor->id, $this->c2->fresh()->vendedor_id);
+        $this->assertNull($this->c3->fresh()->vendedor_id);
     }
 
     // ── Apertura de oportunidades ─────────────────────────────────────────
 
-    public function test_abrir_oportunidad_sobre_pendiente_bloqueado(): void
+    /** Cualquier cliente o prospecto de la empresa se puede elegir; la oportunidad queda a nombre propio. */
+    public function test_abrir_oportunidad_sobre_cliente_de_otro(): void
     {
-        foreach ([['cliente_id', $this->c3, 'Cliente'], ['cliente_id', $this->c2, 'Cliente'], ['prospecto_id', $this->p2, 'Prospecto']] as [$campo, $duenio, $nombre]) {
-            $this->api('POST', 'oportunidades/rapida', [$campo => $duenio->id])
-                ->assertNotFound()->assertJsonPath('message', "{$nombre} no encontrado");
-            $this->api('POST', 'oportunidades', [$campo => $duenio->id, 'vendedor_id' => $this->propio->id, 'nombre' => 'Intrusa'])
-                ->assertNotFound()->assertJsonPath('message', "{$nombre} no encontrado");
+        foreach ([['cliente_id', $this->c3], ['cliente_id', $this->c2], ['prospecto_id', $this->p2], ['cliente_id', $this->c1]] as [$campo, $duenio]) {
+            $rapida = $this->api('POST', 'oportunidades/rapida', [$campo => $duenio->id])->assertCreated();
+            $this->assertSame($this->propio->id, CrmOportunidad::findOrFail($rapida->json('data.id'))->vendedor_id);
+            $this->api('POST', 'oportunidades', [$campo => $duenio->id, 'vendedor_id' => $this->propio->id, 'nombre' => 'Mía'])
+                ->assertCreated();
         }
-        $this->assertSame(0, CrmOportunidad::count());
 
-        $this->api('POST', 'oportunidades/rapida', ['cliente_id' => $this->c1->id])->assertCreated();
-        $this->api('POST', 'oportunidades', ['cliente_id' => $this->c1->id, 'vendedor_id' => $this->propio->id, 'nombre' => 'Mía'])->assertCreated();
+        // Sin `oportunidades.equipo` sigue sin poder ponerla a nombre de otro vendedor.
+        $this->api('POST', 'oportunidades/rapida', ['cliente_id' => $this->c2->id, 'vendedor_id' => $this->vendedor->id])
+            ->assertForbidden();
+        $this->assertSame(8, CrmOportunidad::count());
     }
 
-    public function test_editar_oportunidad_no_la_mueve_a_un_cliente_ajeno(): void
+    public function test_editar_oportunidad_la_mueve_a_un_cliente_de_otro(): void
     {
         $oportunidad = $this->oportunidad($this->c1);
 
-        $this->api('PUT', "oportunidades/{$oportunidad->id}", ['cliente_id' => $this->c2->id])->assertNotFound();
-        $this->api('PUT', "oportunidades/{$oportunidad->id}", ['cliente_id' => null, 'prospecto_id' => $this->p2->id])->assertNotFound();
-        $this->assertSame($this->c1->id, $oportunidad->fresh()->cliente_id);
+        $this->api('PUT', "oportunidades/{$oportunidad->id}", ['cliente_id' => $this->c2->id])->assertOk();
+        $this->assertSame($this->c2->id, $oportunidad->fresh()->cliente_id);
+        $this->assertSame($this->propio->id, $oportunidad->fresh()->vendedor_id);
+    }
 
-        // El que ya tiene no se revisa, aunque hoy sea de otro vendedor.
-        $deOtro = $this->oportunidad($this->c2);
-        $this->api('PUT', "oportunidades/{$deOtro->id}", ['cliente_id' => $this->c2->id, 'notas' => 'x'])->assertOk();
+    /** El buscador de captura (`elegir=1`) trae todos, con lo mínimo; el listado sigue siendo la cartera. */
+    public function test_buscar_para_elegir_trae_los_de_otros(): void
+    {
+        $this->assertIds([$this->c1, $this->c2, $this->c3], $this->api('GET', 'clientes?elegir=1'));
+        $this->assertIds([$this->p1, $this->p2], $this->api('GET', 'prospectos?elegir=1'));
+        $this->assertIds([$this->c2], $this->api('GET', 'clientes?elegir=1&search=Ajena'));
+        $this->assertIds([$this->p2], $this->api('GET', 'prospectos?elegir=1&search=Ajeno'));
+
+        $fila = collect($this->api('GET', 'clientes?elegir=1')->json('data'))->firstWhere('id', $this->c2->id);
+        $this->assertEqualsCanonicalizing(['id', 'nombre', 'vendedor_id', 'vendedor'], array_keys($fila));
+        $this->assertSame(['id' => $this->vendedor->id, 'nombre' => $this->vendedor->nombre], $fila['vendedor']);
+        $fila = collect($this->api('GET', 'prospectos?elegir=1')->json('data'))->firstWhere('id', $this->p2->id);
+        $this->assertEqualsCanonicalizing(['id', 'nombre', 'vendedor_id', 'vendedor'], array_keys($fila));
+
+        // La pantalla de Clientes y la ficha siguen cerradas.
+        $this->assertIds([$this->c1], $this->api('GET', 'clientes'));
+        $this->assertIds([$this->p1], $this->api('GET', 'prospectos'));
+        $this->api('GET', "clientes/{$this->c2->id}")->assertNotFound();
+        $this->api('GET', "prospectos/{$this->p2->id}")->assertNotFound();
     }
 
     // ── Oportunidad propia sobre un cliente que ya no es del vendedor ─────
 
-    public function test_oportunidad_propia_no_expone_los_contactos_de_un_cliente_ajeno(): void
+    /** Su oportunidad sobre un cliente de otro: usa los contactos y el WhatsApp de ese cliente, no su historial. */
+    public function test_oportunidad_propia_sobre_cliente_de_otro_usa_sus_contactos(): void
     {
         CrmConfiguracionComercial::paraEmpresa($this->enterprise->id)->update(['prospecto_como_empresa' => true]);
         $oportunidad = $this->oportunidad($this->c2);
 
         $this->api('GET', "contactos/de-registro?entidad_tipo=oportunidad&entidad_id={$oportunidad->id}")
-            ->assertOk()->assertJsonPath('data.empresa', null)->assertJsonCount(0, 'data.contactos');
+            ->assertOk()->assertJsonPath('data.empresa.id', $this->c2->id)
+            ->assertJsonPath('data.contactos.0.nombre', 'Contacto c2');
         $this->api('GET', "whatsapp/destinatarios?entidad_tipo=oportunidad&entidad_id={$oportunidad->id}")
-            ->assertOk()->assertJsonCount(0, 'data.destinatarios');
+            ->assertOk()->assertJsonCount(2, 'data.destinatarios');
         $this->api('GET', "oportunidades/{$oportunidad->id}/compro-antes")->assertOk()->assertJsonCount(0, 'data');
 
         $registro = fn (array $extra) => $this->api('POST', 'seguimientos', [
@@ -412,22 +441,23 @@ class CarteraBusquedasTest extends TestCase
             'actividad' => ['tipo' => 'llamada', 'descripcion' => 'x', 'etiqueta_id' => $this->etiqueta->id],
         ] + $extra);
 
-        // Ni elegir ni crear contactos de ese cliente.
-        $total = CrmContacto::count();
-        $registro(['contacto_id' => $this->contactos['c2']->id])->assertNotFound();
-        $registro(['contacto_nuevo' => ['nombre' => 'Intruso']])->assertNotFound();
-        $this->assertSame($total, CrmContacto::count());
-
-        // Y como no puede elegirlos, no se le exigen: su oportunidad sigue trabajable.
-        $registro([])->assertCreated();
+        // Con quién habló es obligatorio, como en sus propios clientes.
+        $registro([])->assertStatus(422)->assertJsonValidationErrors(['contacto_id']);
+        $registro(['contacto_id' => $this->contactos['c2']->id])->assertCreated();
+        $registro(['contacto_nuevo' => ['nombre' => 'Compras Nueva']])->assertCreated();
+        $this->assertDatabaseHas('crm_contactos', [
+            'nombre' => 'Compras Nueva', 'entidad_type' => CrmCliente::class, 'entidad_id' => $this->c2->id,
+        ]);
+        // Un contacto de otro cliente no se acepta.
+        $registro(['contacto_id' => $this->contactos['c1']->id])->assertStatus(422)->assertJsonValidationErrors(['contacto_id']);
     }
 
-    public function test_prospecto_propio_convertido_a_cliente_ajeno_no_expone_sus_contactos(): void
+    public function test_prospecto_propio_convertido_a_cliente_de_otro(): void
     {
         $this->c2->update(['prospecto_id' => $this->p1->id]);
 
         $this->api('GET', "contactos/de-registro?entidad_tipo=prospecto&entidad_id={$this->p1->id}")
-            ->assertOk()->assertJsonPath('data.empresa', null)->assertJsonCount(0, 'data.contactos');
+            ->assertOk()->assertJsonPath('data.empresa.id', $this->c2->id)->assertJsonPath('data.contactos.0.nombre', 'Contacto c2');
         // Queda el teléfono del propio prospecto, no los contactos del cliente.
         $this->api('GET', "whatsapp/destinatarios?entidad_tipo=prospecto&entidad_id={$this->p1->id}")
             ->assertOk()->assertJsonCount(1, 'data.destinatarios')->assertJsonPath('data.destinatarios.0.clave', 'entidad');
