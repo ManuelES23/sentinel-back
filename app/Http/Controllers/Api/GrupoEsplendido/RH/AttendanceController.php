@@ -405,6 +405,7 @@ class AttendanceController extends Controller
         $updated = 0;
         $notMatched = 0;
         $invalidRows = 0;
+        $withoutTime = 0;
         $unmatchedKeys = [];
         $importedDates = [];
 
@@ -433,6 +434,19 @@ class AttendanceController extends Controller
                 continue;
             }
 
+            $status = $row['status'] ?? 'present';
+            // Sin ninguna hora legible y sin un estado que decir, la fila no
+            // aporta nada: guardarla dejaría un renglón en blanco.
+            if (! $checkIn && ! $checkOut && in_array($status, ['', 'present'], true)) {
+                $withoutTime++;
+                continue;
+            }
+
+            // Un archivo con menos marcaciones no borra la hora ya guardada.
+            $existing = AttendanceRecord::where('employee_id', $employee->id)->whereDate('date', $row['date'])->first();
+            $checkIn ??= $existing?->check_in;
+            $checkOut ??= $existing?->check_out;
+
             $payload = [
                 'check_in' => $checkIn,
                 'check_out' => $checkOut,
@@ -455,22 +469,19 @@ class AttendanceController extends Controller
                 'notes' => $row['notes'],
             ];
 
-            if ($checkIn && $checkOut) {
+            if ($checkIn && $checkOut && $checkOut->greaterThan($checkIn)) {
                 $payload['hours_worked'] = $checkIn->diffInMinutes($checkOut) / 60;
             }
 
-            $record = AttendanceRecord::updateOrCreate(
-                ['employee_id' => $employee->id, 'date' => $row['date']],
-                $payload
-            );
+            if ($existing) {
+                $existing->update($payload);
+                $updated++;
+            } else {
+                AttendanceRecord::create(['employee_id' => $employee->id, 'date' => $row['date']] + $payload);
+                $created++;
+            }
 
             $importedDates[$row['date']] = true;
-
-            if ($record->wasRecentlyCreated) {
-                $created++;
-            } else {
-                $updated++;
-            }
         }
 
         $dateList = array_keys($importedDates);
@@ -485,6 +496,7 @@ class AttendanceController extends Controller
                 'updated' => $updated,
                 'not_matched' => $notMatched,
                 'invalid_rows' => $invalidRows,
+                'without_time' => $withoutTime,
                 'unmatched_keys' => array_values(array_slice(array_keys($unmatchedKeys), 0, 50)),
                 'imported_dates' => $dateList,
                 'start_date' => $dateList[0] ?? null,

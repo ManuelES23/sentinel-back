@@ -96,8 +96,22 @@ class TurnoNocturnoTest extends TestCase
         app(AttendanceConsolidationService::class)->consolidate($entrada->fresh());
 
         $this->assertSame('2026-12-02 07:05', $this->hora($this->registro('2026-12-01')->check_out));
-        $this->assertNull($this->registro('2026-12-02')->check_out);
-        $this->assertNull($this->registro('2026-12-02')->hours_worked);
+        // El 2 se quedó sin checadas: no queda un renglón en blanco.
+        $this->assertNull($this->registro('2026-12-02'));
+    }
+
+    public function test_si_rh_le_puso_un_estado_el_registro_vacio_se_conserva(): void
+    {
+        $entrada = $this->checada(SfFieldCheck::TYPE_CHECK_IN, '2026-12-01 17:40:00', SfFieldCheck::STATUS_LOW_CONFIDENCE);
+        $this->checada(SfFieldCheck::TYPE_CHECK_OUT, '2026-12-02 07:05:00');
+        $this->registro('2026-12-02')->update(['status' => 'sick_leave']);
+
+        $entrada->update(['verification_status' => SfFieldCheck::STATUS_MANUALLY_APPROVED]);
+        app(AttendanceConsolidationService::class)->consolidate($entrada->fresh());
+
+        $registro = $this->registro('2026-12-02');
+        $this->assertSame('sick_leave', $registro->status);
+        $this->assertNull($registro->check_out);
     }
 
     public function test_la_salida_de_madrugada_sin_su_entrada_no_se_pega_a_la_entrada_de_la_tarde(): void
@@ -190,7 +204,7 @@ class TurnoNocturnoTest extends TestCase
             ->assertSuccessful();
 
         $this->assertSame('2026-12-02 07:05', $this->hora($this->registro('2026-12-01')->check_out));
-        $this->assertNull($this->registro('2026-12-02')->check_out);
+        $this->assertNull($this->registro('2026-12-02'));
 
         $this->artisan('checador-campo:reconsolidar')
             ->expectsOutputToContain('Se corrigieron 0 días')
