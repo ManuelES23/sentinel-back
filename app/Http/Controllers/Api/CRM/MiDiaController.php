@@ -66,7 +66,7 @@ class MiDiaController extends CrmBaseController
             }
 
             return $this->jsonSuccess(
-                ['vendedor' => null, 'puede_ver_equipo' => true, 'vendedores' => $lista, 'mi_mes' => null] + $this->miDia->vacio(),
+                ['vendedor' => null, 'puede_ver_equipo' => true, 'vendedores' => $lista, 'mi_mes' => null] + $this->miDia->vacio($empresaId),
             );
         }
 
