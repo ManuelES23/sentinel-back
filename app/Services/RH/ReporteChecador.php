@@ -177,6 +177,10 @@ class ReporteChecador
         $hoy = today()->toDateString();
         $entrada = $registro?->check_in;
         $salida = $registro?->check_out;
+        // Dos checadas en el mismo minuto (doble toque) son una sola: la entrada.
+        if ($entrada && $salida && $entrada->format('Y-m-d H:i') === $salida->format('Y-m-d H:i')) {
+            $salida = null;
+        }
         $sinChecadas = ! $entrada && ! $salida;
         $fueraDeContrato = ($ingreso && $fecha < $ingreso) || ($baja && $fecha > $baja);
         // El festivo no tapa otro motivo, ni la checada que le falte a quien sí trabajó.

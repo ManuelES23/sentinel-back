@@ -68,6 +68,27 @@ class SfReporteChecadorTest extends TestCase
         $this->assertSame(['NO CHECÓ', 'FESTIVO'], array_column($this->getJson($url)->json('data.empleados.0.dias'), 'entrada'));
     }
 
+    public function test_una_doble_checada_en_el_mismo_minuto_no_cuenta_como_salida(): void
+    {
+        $this->travelTo('2026-12-04 12:00:00');
+        [, $empresa] = $this->createAuthenticatedUserWithEnterprise();
+        $empleado = $this->createSfEmployee($empresa->id, ['hire_date' => '2025-01-01']);
+
+        SfAttendanceRecord::create([
+            'sf_employee_id' => $empleado->id,
+            'date' => '2026-12-01',
+            'check_in' => '2026-12-01 06:50:00',
+            'check_out' => '2026-12-01 06:50:40',
+            'status' => 'present',
+        ]);
+
+        $dia = $this->getJson(self::URL . "?desde=2026-12-01&hasta=2026-12-01&enterprise_id={$empresa->id}")
+            ->assertOk()
+            ->json('data.empleados.0.dias.0');
+
+        $this->assertSame(['fecha' => '2026-12-01', 'entrada' => '06:50', 'salida' => 'NO CHECÓ', 'horas' => '0:00'], $dia);
+    }
+
     public function test_exige_la_empresa(): void
     {
         $this->createAuthenticatedUserWithEnterprise();
