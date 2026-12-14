@@ -251,6 +251,7 @@ return [
     'El monto viene de la cotización :folio; para cambiarlo edita o crea una cotización.' => 'The amount comes from quote :folio; to change it, edit or create a quote.',
     'Debe indicar exactamente un prospecto o un cliente, no ambos ni ninguno.' => 'You must provide exactly one lead or one customer: one of the two, not both.',
     'Esta oportunidad ya está cerrada y su etapa no se puede volver a cambiar.' => "This deal is already closed and its stage can't be changed again.",
+    'Elige una etapa distinta a la actual.' => 'Choose a stage other than the current one.',
     'Solo se puede corregir una oportunidad ganada.' => 'Only a won deal can be corrected.',
     'Ya está cobrada; pide a gerencia que regrese el cobro antes de corregir.' => 'It is already collected; ask management to revert the collection before correcting.',
     'No se puede regresar una oportunidad a una etapa anterior.' => "A deal can't be moved back to an earlier stage.",
