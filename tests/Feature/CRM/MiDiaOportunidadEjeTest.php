@@ -4,6 +4,7 @@ namespace Tests\Feature\CRM;
 
 use App\Models\CRM\CrmAgenda;
 use App\Models\CRM\CrmCliente;
+use App\Models\CRM\CrmConfiguracionComercial;
 use App\Models\CRM\CrmCotizacion;
 use App\Models\CRM\CrmEmpresaExterna;
 use App\Models\CRM\CrmEtiquetaActividad;
@@ -343,7 +344,7 @@ class MiDiaOportunidadEjeTest extends TestCase
         $this->assertSame('por_cobrar', collect($ganada)->firstWhere('id', $porCobrar->id)['estado_cobro']);
     }
 
-    public function test_tablero_excluye_perdidas(): void
+    public function test_sin_cartera_el_tablero_excluye_perdidas(): void
     {
         $perdida = $this->oportunidad(['etapa' => 'cerrado_perdido']);
         $this->evento([], $perdida);
@@ -353,6 +354,56 @@ class MiDiaOportunidadEjeTest extends TestCase
         foreach ($json['data']['tablero'] as $columna) {
             $this->assertSame([], $columna['oportunidades']);
         }
+    }
+
+    private function encenderCartera(): void
+    {
+        CrmConfiguracionComercial::paraEmpresa($this->enterprise->id)->update(['clientes_por_vendedor' => true]);
+    }
+
+    public function test_con_cartera_el_tablero_trae_las_perdidas_propias_la_mas_reciente_primero(): void
+    {
+        $this->encenderCartera();
+        $vieja = $this->oportunidad(['etapa' => 'cerrado_perdido', 'fecha_cierre_real' => '2026-08-01', 'motivo_perdida' => 'Precio']);
+        $reciente = $this->oportunidad(['etapa' => 'cerrado_perdido', 'fecha_cierre_real' => '2026-09-10']);
+        $otro = CrmVendedor::create(['empresa_id' => $this->enterprise->id, 'nombre' => 'Otro', 'activo' => true]);
+        $this->oportunidad(['etapa' => 'cerrado_perdido', 'vendedor_id' => $otro->id]);
+
+        $tablero = $this->miDia()->assertOk()->json('data.tablero');
+
+        $this->assertSame(
+            ['prospecto', 'calificado', 'propuesta', 'negociacion', 'cerrado_ganado', 'cerrado_perdido'],
+            array_column($tablero, 'etapa'),
+        );
+        $perdidas = $tablero[5]['oportunidades'];
+        $this->assertSame([$reciente->id, $vieja->id], array_column($perdidas, 'id'));
+        $this->assertSame('Precio', $perdidas[1]['motivo_perdida']);
+        $this->assertNull($perdidas[1]['siguiente']);
+    }
+
+    public function test_con_cartera_las_perdidas_se_limitan_a_las_50_mas_recientes(): void
+    {
+        $this->encenderCartera();
+        $masVieja = $this->oportunidad(['etapa' => 'cerrado_perdido', 'fecha_cierre_real' => '2026-01-01']);
+        for ($i = 0; $i < 50; $i++) {
+            $this->oportunidad(['etapa' => 'cerrado_perdido', 'fecha_cierre_real' => '2026-09-01']);
+        }
+
+        $ids = array_column($this->miDia()->assertOk()->json('data.tablero.5.oportunidades'), 'id');
+
+        $this->assertCount(50, $ids);
+        $this->assertNotContains($masVieja->id, $ids);
+    }
+
+    public function test_con_cartera_el_tablero_vacio_de_gerencia_tambien_trae_la_columna(): void
+    {
+        $this->encenderCartera();
+        $this->propio->delete();
+        $this->otorgarPermisosCrm('mi-dia', 'mi-dia', ['equipo']);
+
+        $tablero = $this->miDia()->assertOk()->json('data.tablero');
+
+        $this->assertSame('cerrado_perdido', $tablero[5]['etapa']);
     }
 
     public function test_tablero_limita_cada_columna_a_50(): void

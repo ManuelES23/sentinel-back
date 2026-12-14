@@ -5,6 +5,7 @@ namespace App\Services\CRM;
 use App\Models\CRM\CrmActividad;
 use App\Models\CRM\CrmAgenda;
 use App\Models\CRM\CrmCliente;
+use App\Models\CRM\CrmConfiguracionComercial;
 use App\Models\CRM\CrmCotizacion;
 use App\Models\CRM\CrmEmpresaExterna;
 use App\Models\CRM\CrmOportunidad;
@@ -57,6 +58,19 @@ class MiDiaService
 
     public function __construct(private readonly VisibilidadCartera $cartera) {}
 
+    /**
+     * Con la cartera por vendedor el tablero suma las perdidas: desde ahí se
+     * abren y se reabren (RegresoEtapa). Sin ella no hay cómo reabrirlas.
+     *
+     * @return list<string>
+     */
+    private function etapasTablero(int $empresaId): array
+    {
+        return CrmConfiguracionComercial::clientesPorVendedor($empresaId)
+            ? [...self::ETAPAS_TABLERO, 'cerrado_perdido']
+            : self::ETAPAS_TABLERO;
+    }
+
     public function resumen(int $empresaId, CrmVendedor $vendedor, CarbonImmutable $ahora): array
     {
         // Los eventos de un cliente o prospecto fuera de la cartera no salen (ni cuentan).
@@ -94,7 +108,7 @@ class MiDiaService
     }
 
     /** Estructura sin datos, para gerencia que aún no elige vendedor. */
-    public function vacio(): array
+    public function vacio(int $empresaId): array
     {
         return [
             'oportunidad_eje' => true,
@@ -105,7 +119,7 @@ class MiDiaService
             'tratos_detenidos' => [],
             'cotizaciones_por_vencer' => [],
             'agenda' => ['vencidas' => [], 'hoy' => [], 'proximas' => []],
-            'tablero' => array_map(fn (string $etapa) => ['etapa' => $etapa, 'oportunidades' => []], self::ETAPAS_TABLERO),
+            'tablero' => array_map(fn (string $etapa) => ['etapa' => $etapa, 'oportunidades' => []], $this->etapasTablero($empresaId)),
             'por_cobrar' => ['cantidad' => 0, 'monto' => 0.0],
         ];
     }
@@ -219,7 +233,8 @@ class MiDiaService
 
     /**
      * Tablero por etapa y cobro pendiente del vendedor. Abiertas: todas. Ganada:
-     * solo con actividad pendiente o por cobrar. Nunca las perdidas.
+     * solo con actividad pendiente o por cobrar. Perdidas: solo con la cartera
+     * por vendedor, las más recientes primero.
      *
      * @return array{tablero: array, por_cobrar: array{cantidad: int, monto: float}}
      */
@@ -281,6 +296,10 @@ class MiDiaService
                 ->all(),
         ], self::ETAPAS_TABLERO);
 
+        if (in_array('cerrado_perdido', $this->etapasTablero($empresaId), true)) {
+            $tablero[] = ['etapa' => 'cerrado_perdido', 'oportunidades' => $this->perdidas($empresaId, $vendedorId)];
+        }
+
         $porCobrar = CrmOportunidad::query()
             ->where('empresa_id', $empresaId)
             ->where('vendedor_id', $vendedorId)
@@ -294,6 +313,21 @@ class MiDiaService
                 'monto' => (float) (clone $porCobrar)->sum('monto_esperado'),
             ],
         ];
+    }
+
+    /** Tarjetas de las perdidas del vendedor: ya no tienen siguiente actividad. */
+    private function perdidas(int $empresaId, int $vendedorId): array
+    {
+        return CrmOportunidad::with(self::CARGA_OPORTUNIDAD)
+            ->where('empresa_id', $empresaId)
+            ->where('vendedor_id', $vendedorId)
+            ->where('etapa', 'cerrado_perdido')
+            ->orderByDesc('fecha_cierre_real')
+            ->orderByDesc('id')
+            ->limit(self::LIMITE_POR_BLOQUE)
+            ->get()
+            ->map(fn (CrmOportunidad $op) => $this->oportunidadMiDia($op) + ['siguiente' => null])
+            ->all();
     }
 
     private function tratosDetenidos(int $empresaId, int $vendedorId, CarbonImmutable $ahora): array
