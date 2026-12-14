@@ -12,14 +12,15 @@ use App\Models\CRM\CrmCategoriaRechazo;
 use App\Models\CRM\CrmCliente;
 use App\Models\CRM\CrmConfiguracionComercial;
 use App\Models\CRM\CrmCotizacion;
+use App\Models\CRM\CrmCotizacionVersion;
 use App\Models\CRM\CrmMotivoRechazo;
 use App\Models\CRM\CrmOportunidad;
 use App\Models\CRM\CrmOportunidadAjuste;
 use App\Models\CRM\CrmOportunidadVenta;
 use App\Models\CRM\CrmProducto;
 use App\Models\CRM\CrmVendedor;
-use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
 use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\CreatesCrmFixtures;
@@ -95,6 +96,17 @@ class RegistrarVentaTest extends TestCase
         $this->withHeaders($this->crmHeaders())->patchJson("/api/crm/cotizaciones/{$id}/enviar")->assertOk();
 
         return CrmCotizacion::findOrFail($id);
+    }
+
+    private function borrador(float $descuento = 0): CrmCotizacion
+    {
+        $res = $this->withHeaders($this->crmHeaders())
+            ->postJson("/api/crm/oportunidades/{$this->oportunidad->id}/cotizaciones", [
+                'fecha_emision' => now()->toDateString(), 'descuento_global_pct' => $descuento,
+                'lineas' => $this->lineas(),
+            ])->assertCreated();
+
+        return CrmCotizacion::findOrFail($res->json('data.id'));
     }
 
     /** IDs de los renglones de la cotización por calibre: [8 => id, 9 => id, 10 => id]. */
@@ -507,20 +519,17 @@ class RegistrarVentaTest extends TestCase
         $this->assertSame('enviado', $b->fresh()->estado);
     }
 
-    public function test_solo_se_registra_una_enviada_o_una_aprobada_sin_venta(): void
+    public function test_solo_se_registra_una_borrador_enviada_o_aprobada_sin_venta(): void
     {
-        $this->withHeaders($this->crmHeaders());
-        $borrador = CrmCotizacion::findOrFail($this->enviada()->id);
-        $borrador->update(['estado' => 'borrador']);
         $rechazada = $this->enviada();
         $rechazada->update(['estado' => 'rechazado']);
         $superada = $this->enviada();
         $superada->update(['estado' => 'superado']);
 
-        foreach ([$borrador, $rechazada, $superada] as $c) {
+        foreach ([$rechazada, $superada] as $c) {
             $this->registrar($c, $this->soloElNueve($c))
                 ->assertStatus(422)
-                ->assertJsonPath('message', 'Solo una cotización enviada puede registrar lo vendido.');
+                ->assertJsonPath('message', 'Solo una cotización en borrador, enviada o aprobada puede registrar lo vendido.');
         }
 
         // Aprobada sin venta (aprobada antes de la bandera): sí se registra.
@@ -529,6 +538,64 @@ class RegistrarVentaTest extends TestCase
         $this->registrar($aprobada, $this->soloElNueve($aprobada))->assertOk();
         $this->assertSame('aprobado', $aprobada->fresh()->estado);
         $this->assertSame(1, CrmOportunidadVenta::count());
+    }
+
+    public function test_un_borrador_registra_lo_vendido_y_deja_su_version_uno(): void
+    {
+        $c = $this->borrador();
+        $this->assertSame(0, CrmCotizacionVersion::where('cotizacion_id', $c->id)->count());
+
+        $this->registrar($c, $this->soloElNueve($c))
+            ->assertOk()
+            ->assertJsonPath('data.oportunidad.etapa', 'cerrado_ganado')
+            ->assertJsonPath('data.cotizacion.estado', 'aprobado');
+
+        $versiones = CrmCotizacionVersion::where('cotizacion_id', $c->id)->get();
+        $this->assertCount(1, $versiones);
+        $this->assertSame(1, (int) $versiones[0]->numero);
+        $this->assertNull($versiones[0]->motivo);
+        $this->assertCount(3, $versiones[0]->renglones);
+        $this->assertSame(1, CrmOportunidadVenta::where('oportunidad_id', $this->oportunidad->id)->where('vigente', true)->count());
+    }
+
+    public function test_un_borrador_sin_vendidos_pierde_la_oportunidad(): void
+    {
+        $c = $this->borrador();
+        $id = $this->ids($c);
+
+        $this->registrar($c, ['renglones' => [
+            ['linea_id' => $id[8], 'vendido' => false, 'motivo_rechazo_id' => $this->motivoPrecio->id],
+            ['linea_id' => $id[9], 'vendido' => false, 'motivo_rechazo_id' => $this->motivoPrecio->id],
+            ['linea_id' => $id[10], 'vendido' => false, 'motivo_rechazo_id' => $this->motivoPrecio->id],
+        ]])->assertOk();
+
+        $this->assertSame('cerrado_perdido', $this->oportunidad->fresh()->etapa);
+        $this->assertSame('rechazado', $c->fresh()->estado);
+        $this->assertSame(1, CrmCotizacionVersion::where('cotizacion_id', $c->id)->count());
+    }
+
+    public function test_un_borrador_con_renglones_invalidos_no_deja_version_ni_cambia(): void
+    {
+        $c = $this->borrador();
+
+        $this->registrar($c, ['renglones' => []])->assertStatus(422);
+
+        $this->assertSame('borrador', $c->fresh()->estado);
+        $this->assertSame(0, CrmCotizacionVersion::where('cotizacion_id', $c->id)->count());
+        $this->assertSame(0, CrmOportunidadVenta::count());
+    }
+
+    public function test_una_ganada_a_mano_registra_desde_borrador_y_conserva_la_fecha(): void
+    {
+        $c = $this->borrador();
+        $fecha = now()->subDays(10)->startOfSecond();
+        $this->oportunidad->forceFill(['etapa' => 'cerrado_ganado', 'fecha_cierre_real' => $fecha, 'monto_esperado' => 1000])->save();
+
+        $this->registrar($c, $this->soloElNueve($c))->assertOk();
+
+        $op = $this->oportunidad->fresh();
+        $this->assertEquals(142500.00, (float) $op->monto_esperado);
+        $this->assertSame($fecha->toDateString(), Carbon::parse($op->fecha_cierre_real)->toDateString());
     }
 
     public function test_un_vendedor_sin_aprobar_ni_cerrar_registra_su_venta(): void
