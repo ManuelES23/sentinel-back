@@ -1124,6 +1124,13 @@ El celular del ingeniero se empareja UNA vez con usuario y contraseña de Sentin
 - Columnas `superseded_by_check_id` (FK a la misma tabla, `nullOnDelete`), `superseded_from_status`, `superseded_at` (migración `2026_12_05_100000`, por `--path`, repetible). `GET field-checks?verification_status=superseded` trae `supersededBy` con su empleado; `POST field-checks/{id}/regresar-a-revision` lo devuelve a su estado anterior (422 si no está `superseded`). `biometrics:purge` borra también sus fotos.
 - Despliegue: back con la migración por `--path` y `queue:restart`; luego, una vez, `php artisan checador-campo:depurar-intentos --dry-run` y sin `--dry-run` para lo acumulado (en local, 63 de los pendientes). Pruebas: `IntentosRepetidosTest`.
 
+## Checador de campo · Turnos que cruzan la medianoche (2026-12-14)
+
+- `AttendanceConsolidationService` arma cada registro como una JORNADA (misma convención que el importador de Excel): la entrada cuenta en su día; la salida, en el día de la última entrada resuelta de las `MAX_HORAS_TURNO` (16) anteriores. Sin esa entrada (quedó en revisión), si ese mismo día hay una entrada `MIN_HORAS_ENTRE_TURNOS` (6) o más después, la salida es del día anterior; si no, de su propio día. Así la salida de las 07:00 del velador cierra el turno de las 17:40 del día anterior (antes quedaba en el día de la salida: salida antes que la entrada y 0:00 horas).
+- `consolidate()` recalcula el día del chequeo y sus dos vecinos con `consolidarDia($empleado, $fecha, $empresa, $aplicar = true)` (devuelve si cambió). Un registro del campo (`source_device = field_biometric` sin `source_file`) se reemplaza completo, incluso a nulos; uno importado de Excel solo se llena con lo que haya y nunca se vacía.
+- `ReporteChecador`: una salida en el mismo minuto que la entrada (doble toque del reloj) no cuenta: sale «NO CHECÓ» y 0:00.
+- Despliegue: sin migración; `queue:restart` y una vez `php artisan checador-campo:reconsolidar --dry-run` y sin `--dry-run` (`--desde=AAAA-MM-DD` opcional; respeta lo importado de Excel). En local corrige 13 días, todos del velador. Pruebas: `TurnoNocturnoTest`.
+
 ## Comandos de desarrollo
 
 ```bash
