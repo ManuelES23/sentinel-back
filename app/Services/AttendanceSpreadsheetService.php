@@ -287,8 +287,16 @@ class AttendanceSpreadsheetService
             }
         }
 
+        // Excel en español escribe «4:02:00 p. m.»; Carbon ignora el «p. m.» y
+        // la leería como las 4 de la mañana.
+        $texto = preg_replace_callback(
+            '/\b([ap])\.?\s*m\.?(?=\s|$)/iu',
+            fn (array $m) => strtoupper($m[1]) . 'M',
+            trim((string) $value),
+        );
+
         try {
-            return Carbon::parse((string) $value)->format('H:i:s');
+            return Carbon::parse($texto)->format('H:i:s');
         } catch (\Throwable) {
             return null;
         }

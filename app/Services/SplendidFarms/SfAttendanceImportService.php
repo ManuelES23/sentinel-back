@@ -41,6 +41,8 @@ class SfAttendanceImportService
         $updated = 0;
         $notMatched = 0;
         $invalidRows = 0;
+        $withoutTime = 0;
+        $rowsWithoutTime = [];
         $unmatched = [];
         $importedDates = [];
 
@@ -66,10 +68,31 @@ class SfAttendanceImportService
                 continue;
             }
 
+            $status = in_array($row['status'], self::VALID_STATUSES, true) ? $row['status'] : 'present';
+
+            // Sin ninguna hora legible (p. ej. "--") y sin un estado que decir,
+            // la fila no aporta nada: guardarla dejaría un renglón en blanco.
+            if (! $checkIn && ! $checkOut && $status === 'present') {
+                $withoutTime++;
+                if (count($rowsWithoutTime) < 200) {
+                    $rowsWithoutTime[] = ['key' => $rawKey, 'date' => $row['date'], 'name' => $row['name'] ?? null];
+                }
+                continue;
+            }
+
+            $existing = SfAttendanceRecord::where('sf_employee_id', $employee->id)
+                ->whereDate('date', $row['date'])
+                ->first();
+
+            // Un archivo con menos marcaciones (exportado a media jornada) no
+            // borra la hora que ya estaba guardada.
+            $checkIn ??= $existing?->check_in;
+            $checkOut ??= $existing?->check_out;
+
             $payload = [
                 'check_in' => $checkIn,
                 'check_out' => $checkOut,
-                'status' => in_array($row['status'], self::VALID_STATUSES, true) ? $row['status'] : 'present',
+                'status' => $status,
                 'source_file' => $sourceFile,
                 'source_device' => $row['device'],
                 // El export «Transaction» pone "--" en Remarks cuando no hay nada.
@@ -77,16 +100,17 @@ class SfAttendanceImportService
                 'imported_by_user_id' => $userId,
             ];
 
-            if ($checkIn && $checkOut) {
+            if ($checkIn && $checkOut && $checkOut->greaterThan($checkIn)) {
                 $payload['hours_worked'] = $checkIn->diffInMinutes($checkOut) / 60;
             }
 
-            $record = SfAttendanceRecord::updateOrCreate(
-                ['sf_employee_id' => $employee->id, 'date' => $row['date']],
-                $payload
-            );
-
-            $record->wasRecentlyCreated ? $created++ : $updated++;
+            if ($existing) {
+                $existing->update($payload);
+                $updated++;
+            } else {
+                SfAttendanceRecord::create(['sf_employee_id' => $employee->id, 'date' => $row['date']] + $payload);
+                $created++;
+            }
             $importedDates[$row['date']] = true;
         }
 
@@ -99,6 +123,9 @@ class SfAttendanceImportService
             'updated' => $updated,
             'not_matched' => $notMatched,
             'invalid_rows' => $invalidRows,
+            // Empleado-día sin ninguna hora legible: no se guardan (con nombre y fecha para revisarlos).
+            'without_time' => $withoutTime,
+            'rows_without_time' => $rowsWithoutTime,
             'unmatched_keys' => array_slice(array_keys($unmatched), 0, 50),
             // Con nombre del checador y días, para saber a quién capturarle la clave.
             'unmatched_employees' => array_slice(array_values($unmatched), 0, 200),

@@ -174,4 +174,76 @@ class SfAttendanceImportTest extends TestCase
 
         $this->assertSame(1, SfAttendanceRecord::where('sf_employee_id', $employee->id)->count());
     }
+
+    public function test_una_fila_sin_ninguna_hora_no_crea_un_registro_en_blanco(): void
+    {
+        [, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
+        $employee = $this->createSfEmployee($enterprise->id, ['checker_key' => '153', 'first_name' => 'ROSA', 'last_name' => 'PEREZ']);
+
+        $this->post(self::URL, [
+            'file' => $this->transactionFile([
+                ['0000000153', '2026-11-02', '--'],
+                ['0000000153', '2026-11-03', '06:44'],
+            ]),
+            'enterprise_id' => $enterprise->id,
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.created', 1)
+            ->assertJsonPath('data.without_time', 1)
+            ->assertJsonPath('data.rows_without_time', [['key' => '0000000153', 'date' => '2026-11-02', 'name' => 'NOMBRE APELLIDO']]);
+
+        $this->assertSame(['2026-11-03'], SfAttendanceRecord::where('sf_employee_id', $employee->id)->get()->map(fn ($r) => $r->date->toDateString())->all());
+    }
+
+    public function test_reimportar_con_menos_marcaciones_no_borra_la_salida_ya_guardada(): void
+    {
+        [, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
+        $employee = $this->createSfEmployee($enterprise->id, ['checker_key' => '153']);
+
+        foreach ([[['0000000153', '2026-11-02', '06:44'], ['0000000153', '2026-11-02', '16:02']], [['0000000153', '2026-11-02', '06:44']]] as $marcaciones) {
+            $this->post(self::URL, ['file' => $this->transactionFile($marcaciones), 'enterprise_id' => $enterprise->id], ['Accept' => 'application/json'])
+                ->assertOk();
+        }
+
+        $record = SfAttendanceRecord::where('sf_employee_id', $employee->id)->sole();
+        $this->assertSame('06:44', $record->check_in->format('H:i'));
+        $this->assertSame('16:02', $record->check_out->format('H:i'));
+        $this->assertEqualsWithDelta(9.3, (float) $record->hours_worked, 0.01);
+    }
+
+    public function test_lee_la_hora_de_la_tarde_escrita_con_p_m(): void
+    {
+        [, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
+        $employee = $this->createSfEmployee($enterprise->id, ['checker_key' => '153']);
+
+        $this->post(self::URL, [
+            'file' => $this->transactionFile([['0000000153', '2026-11-02', '6:44:00 a. m.'], ['0000000153', '2026-11-02', '4:02:00 p. m.']]),
+            'enterprise_id' => $enterprise->id,
+        ], ['Accept' => 'application/json'])->assertOk();
+
+        $record = SfAttendanceRecord::where('sf_employee_id', $employee->id)->sole();
+        $this->assertSame('06:44', $record->check_in->format('H:i'));
+        $this->assertSame('16:02', $record->check_out->format('H:i'));
+    }
+
+    public function test_el_comando_quita_los_registros_en_blanco_ya_guardados(): void
+    {
+        [, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
+        $employee = $this->createSfEmployee($enterprise->id);
+        $base = ['sf_employee_id' => $employee->id, 'status' => 'present', 'source_file' => 'Transaction.xlsx'];
+        SfAttendanceRecord::create(['date' => '2026-11-02'] + $base);
+        SfAttendanceRecord::create(['date' => '2026-11-03', 'check_in' => '2026-11-03 07:00:00'] + $base);
+        SfAttendanceRecord::create(['date' => '2026-11-04', 'status' => 'sick_leave'] + $base);
+        SfAttendanceRecord::create(['date' => '2026-11-05', 'notes' => 'Llegó con permiso'] + $base);
+
+        $this->artisan('asistencia-sf:quitar-vacios', ['--dry-run' => true])
+            ->expectsOutputToContain('Se quitarían 1 registros')
+            ->assertSuccessful();
+        $this->assertSame(4, SfAttendanceRecord::count());
+
+        $this->artisan('asistencia-sf:quitar-vacios')
+            ->expectsOutputToContain('Se quitaron 1 registros')
+            ->assertSuccessful();
+        $this->assertSame(['2026-11-03', '2026-11-04', '2026-11-05'], SfAttendanceRecord::orderBy('date')->get()->map(fn ($r) => $r->date->toDateString())->all());
+    }
 }

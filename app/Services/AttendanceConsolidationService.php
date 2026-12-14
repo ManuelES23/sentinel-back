@@ -66,6 +66,19 @@ class AttendanceConsolidationService
             return false;
         }
 
+        // Se quedó sin ninguna checada (su salida pasó al día anterior): un
+        // renglón en blanco no dice nada, se borra. Si RH le puso un estado
+        // («no vino») o una nota, se conserva y solo se vacían las horas.
+        if (! $checkIn && ! $checkOut && in_array($existingRecord->status, ['present', 'late'], true)
+            && blank($existingRecord->notes)) {
+            if ($aplicar) {
+                $existingRecord->delete();
+                $this->broadcastUpdate($existingRecord, $enterpriseId, false, 'deleted');
+            }
+
+            return true;
+        }
+
         $payload = ['source_device' => self::ORIGEN_CAMPO];
 
         // No degradar una clasificación de RH ("el empleado no vino": absent,
@@ -194,7 +207,7 @@ class AttendanceConsolidationService
      * corrupto/borrado), no se rompe la consolidación por esto — solo se omite
      * el broadcast, la asistencia ya quedó guardada correctamente arriba.
      */
-    private function broadcastUpdate(SfAttendanceRecord $record, int $enterpriseId, bool $wasCreated): void
+    private function broadcastUpdate(SfAttendanceRecord $record, int $enterpriseId, bool $wasCreated, ?string $accion = null): void
     {
         $enterpriseSlug = Enterprise::find($enterpriseId)?->slug;
         if (! $enterpriseSlug) {
@@ -204,7 +217,7 @@ class AttendanceConsolidationService
         $record->load('employee:id,code,checker_key,first_name,last_name,second_last_name');
 
         broadcast(new SfAttendanceRecordUpdated(
-            $wasCreated ? 'created' : 'updated',
+            $accion ?? ($wasCreated ? 'created' : 'updated'),
             $record->toArray(),
             $enterpriseSlug,
             'administration',
