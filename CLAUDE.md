@@ -1130,6 +1130,14 @@ El celular del ingeniero se empareja UNA vez con usuario y contraseña de Sentin
 - `consolidate()` recalcula el día del chequeo y sus dos vecinos con `consolidarDia($empleado, $fecha, $empresa, $aplicar = true)` (devuelve si cambió). Un registro del campo (`source_device = field_biometric` sin `source_file`) se reemplaza completo, incluso a nulos; uno importado de Excel solo se llena con lo que haya y nunca se vacía.
 - `ReporteChecador`: una salida en el mismo minuto que la entrada (doble toque del reloj) no cuenta: sale «NO CHECÓ» y 0:00.
 - Despliegue: sin migración; `queue:restart` y una vez `php artisan checador-campo:reconsolidar --dry-run` y sin `--dry-run` (`--desde=AAAA-MM-DD` opcional; respeta lo importado de Excel). En local corrige 13 días, todos del velador. Pruebas: `TurnoNocturnoTest`.
+- Un registro del campo que se queda sin entrada ni salida (su salida pasó al día anterior) se BORRA si está `present|late` y sin nota (evento `sf-attendance-record.updated` con acción `deleted`, que el front quita de la lista); con un estado de RH o una nota se conserva y solo se vacían las horas.
+
+## Asistencia · Importar Excel sin renglones en blanco (2026-12-14)
+
+- `SfAttendanceImportService` (SF) y `AttendanceController::importExcel` (RH GE): una fila de empleado-día sin ninguna hora legible (p. ej. `--`) y sin un estado distinto de `present` NO se guarda (antes dejaba un registro «presente» sin entrada ni salida). Se cuenta en `without_time` (SF también lista `rows_without_time` `[{key, date, name}]`, hasta 200; el modal lo muestra).
+- Un archivo con menos marcaciones (exportado a media jornada) ya no borra la hora guardada: la que falta se toma del registro existente. Ambos actualizan el registro hallado con `whereDate` en lugar de `updateOrCreate` por fecha exacta.
+- `AttendanceSpreadsheetService::parseTime` entiende «a. m.»/«p. m.» de Excel en español (antes «4:02:00 p. m.» se leía como 04:02).
+- Despliegue: sin migración; una vez `php artisan asistencia-sf:quitar-vacios --dry-run` y sin `--dry-run` (borra los de SF sin entrada ni salida, `present|late` y sin nota; los que tienen estado de RH o nota se quedan). En local: 0. Pruebas: `SfAttendanceImportTest`, `ImportarAsistenciaSinHoraTest`.
 
 ## Comandos de desarrollo
 
