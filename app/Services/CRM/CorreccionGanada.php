@@ -85,7 +85,7 @@ class CorreccionGanada
                 'vendedor_id' => $oportunidad->vendedor_id,
                 'descripcion' => sprintf(
                     'Corregida: no se vendió. Motivo: %s. Estaba ganada por %s %s.',
-                    $this->textoDelMotivo($oportunidad),
+                    self::textoDelMotivo($oportunidad),
                     number_format((float) $oportunidad->monto_esperado, 2),
                     CrmConfiguracionComercial::monedaDe((int) $oportunidad->empresa_id),
                 ),
@@ -98,7 +98,7 @@ class CorreccionGanada
     }
 
     /** «Calidad › Madurez · comentario» con catálogo; el texto capturado sin él. */
-    private function textoDelMotivo(CrmOportunidad $oportunidad): string
+    public static function textoDelMotivo(CrmOportunidad $oportunidad): string
     {
         $partes = [];
         if ($oportunidad->motivo_rechazo_id !== null) {

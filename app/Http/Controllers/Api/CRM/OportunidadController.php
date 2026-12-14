@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\CRM;
 
 use App\Events\CRM\ActividadUpdated;
+use App\Events\CRM\CotizacionUpdated;
 use App\Events\CRM\OportunidadUpdated;
 use App\Models\CRM\CrmActividad;
 use App\Models\CRM\CrmAgenda;
@@ -18,6 +19,7 @@ use App\Services\CRM\CorreccionGanada;
 use App\Services\CRM\DashboardResumenService;
 use App\Services\CRM\EmbudoService;
 use App\Services\CRM\OportunidadProductosService;
+use App\Services\CRM\RegresoEtapa;
 use App\Services\CRM\VisibilidadCartera;
 use App\Services\CRM\VisibilidadOportunidades;
 use App\Support\CRM\IdiomaCrm;
@@ -608,6 +610,47 @@ class OportunidadController extends CrmBaseController
 
         $this->difundir(new OportunidadUpdated('updated', $oportunidad->toArray()));
         $this->difundirEventos('completed', $eventos);
+        $nota->load(ActividadController::RELACIONES);
+        $nota->entidad_tipo = 'oportunidad';
+        $this->difundir(new ActividadUpdated('created', $nota->toArray()));
+
+        return $this->jsonSuccess($oportunidad, IdiomaCrm::t('Etapa actualizada correctamente'));
+    }
+
+    /**
+     * PATCH /crm/oportunidades/{oportunidad}/regresar-etapa -- corregir una
+     * etapa equivocada, también reabrir una ganada o perdida (spec 2026-12-13,
+     * solo con la cartera por vendedor encendida).
+     */
+    public function regresarEtapa(Request $request, CrmOportunidad $oportunidad, RegresoEtapa $regreso): JsonResponse
+    {
+        $this->verificarEmpresa($oportunidad);
+        $empresaId = (int) $oportunidad->empresa_id;
+        abort_unless(CrmConfiguracionComercial::clientesPorVendedor($empresaId), 404, IdiomaCrm::t('Oportunidad no encontrada'));
+        // Deshacer una ganada pide lo mismo que ganarla.
+        if ($oportunidad->etapa === 'cerrado_ganado') {
+            $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'oportunidades', 'oportunidades', 'cerrar', 'No tienes permiso para cerrar oportunidades.');
+        } else {
+            $this->exigirPermisoSubmodulo($this->getEmpresaId(), 'oportunidades', 'oportunidades', 'editar', 'No tienes permiso para editar oportunidades.');
+        }
+        $this->visibilidad->exigirVisible($empresaId, $oportunidad, VisibilidadOportunidades::MENSAJE_MODIFICAR_AJENA);
+
+        $datos = $request->validate(
+            [
+                'etapa' => ['required', Rule::in(RegresoEtapa::DESTINOS)],
+                'motivo' => 'required|string|max:1000',
+            ],
+            ['motivo.required' => IdiomaCrm::t('Escribe el motivo del cambio.')],
+        );
+
+        ['oportunidad' => $oportunidad, 'cotizaciones' => $cotizaciones, 'nota' => $nota]
+            = $regreso->regresar($oportunidad, $datos['etapa'], $datos['motivo']);
+        $oportunidad->load(self::RELACIONES)->conMontoOrigen();
+
+        $this->difundir(new OportunidadUpdated('updated', $oportunidad->toArray()));
+        foreach ($cotizaciones as $cotizacion) {
+            $this->difundir(new CotizacionUpdated('updated', $cotizacion->toArray()));
+        }
         $nota->load(ActividadController::RELACIONES);
         $nota->entidad_tipo = 'oportunidad';
         $this->difundir(new ActividadUpdated('created', $nota->toArray()));
