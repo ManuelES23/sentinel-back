@@ -288,7 +288,7 @@ return [
     // Registrar lo vendido
     'La oportunidad está cerrada como perdida; no se puede registrar lo vendido.' => "The deal is closed as lost; you can't record what was sold.",
     'Esta venta ya tiene ajustes; anúlalos antes de registrar otra.' => 'This sale already has adjustments; void them before recording another one.',
-    'Solo una cotización enviada puede registrar lo vendido.' => 'Only a sent quote can have its sale recorded.',
+    'Solo una cotización en borrador, enviada o aprobada puede registrar lo vendido.' => 'Only a draft, sent or approved quote can have its sale recorded.',
     'Indica el resultado de cada renglón de la cotización.' => 'Enter the result for each line of the quote.',
     'Elige por qué no se vendió.' => 'Choose why it was not sold.',
     'Las cajas deben ser un número entero mayor a cero.' => 'Boxes must be a whole number greater than zero.',

@@ -30,7 +30,7 @@ class VentaOportunidadService
 
     public const MENSAJE_CON_AJUSTES = 'Esta venta ya tiene ajustes; anúlalos antes de registrar otra.';
 
-    public const MENSAJE_ESTADO = 'Solo una cotización enviada puede registrar lo vendido.';
+    public const MENSAJE_ESTADO = 'Solo una cotización en borrador, enviada o aprobada puede registrar lo vendido.';
 
     public const MENSAJE_SIN_RESULTADO = 'Indica el resultado de cada renglón de la cotización.';
 
@@ -49,6 +49,8 @@ class VentaOportunidadService
     private const MENSAJE_YA_GANADA = 'La oportunidad ya está ganada; deja al menos un renglón vendido.';
 
     private const CAJAS_MAXIMAS = 2000000000;
+
+    public function __construct(private readonly VersionesCotizacion $versiones) {}
 
     /**
      * @param  mixed  $renglones  `[{linea_id, vendido, cantidad?, precio?, motivo_rechazo_id?, nota?}]` tal cual llegó
@@ -76,7 +78,7 @@ class VentaOportunidadService
             if ($vigente !== null && (int) $vigente->cotizacion_id === (int) $actual->id) {
                 throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_YA_REGISTRADA));
             }
-            if (! in_array($actual->estado, ['enviado', 'aprobado'], true)) {
+            if (! in_array($actual->estado, ['borrador', 'enviado', 'aprobado'], true)) {
                 throw new VentaNoRegistrableException(IdiomaCrm::t(self::MENSAJE_ESTADO));
             }
             if ($vigente !== null && $this->tieneAjustesVigentes($vigente)) {
@@ -96,6 +98,12 @@ class VentaOportunidadService
             $monto = $this->calcularMonto($vendidos, $descuento);
             if ($monto === null) {
                 throw ValidationException::withMessages(['renglones' => IdiomaCrm::t(self::MENSAJE_MONTO)]);
+            }
+
+            // Un borrador que se vende sin haberse enviado guarda aquí su versión 1,
+            // para que lo cotizado quede fotografiado igual que al enviar.
+            if ($actual->estado === 'borrador') {
+                $this->versiones->registrar($actual, null, $userId);
             }
 
             if ($vigente !== null) {
