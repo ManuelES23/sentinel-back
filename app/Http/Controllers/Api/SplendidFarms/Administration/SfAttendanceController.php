@@ -50,8 +50,16 @@ class SfAttendanceController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $request->validate(['enterprise_id' => 'nullable|integer']);
+        if ($request->enterprise_id) {
+            $this->authorizeEnterpriseAccess($request, (int) $request->enterprise_id);
+        }
+        $conAcceso = $this->enterpriseIdsWithAccess($request);
+
         $query = SfAttendanceRecord::query()
             ->with('employee:id,code,checker_key,first_name,last_name,second_last_name')
+            // Con o sin enterprise_id, solo las empresas del usuario (con los dados de baja).
+            ->whereHas('employee', fn ($sq) => $sq->withTrashed()->whereIn('enterprise_id', $conAcceso))
             ->when($request->enterprise_id, function ($q, $enterpriseId) {
                 $q->whereHas('employee', fn($sq) => $sq->where('enterprise_id', $enterpriseId));
             })
@@ -128,6 +136,7 @@ class SfAttendanceController extends Controller
             'file' => 'required|file|max:10240',
             'enterprise_id' => 'required|exists:enterprises,id',
         ]);
+        $this->authorizeEnterpriseAccess($request, (int) $validated['enterprise_id']);
 
         $file = $request->file('file');
         $allowedExtensions = ['xlsx', 'xls', 'csv', 'txt', 'ods'];
@@ -167,6 +176,7 @@ class SfAttendanceController extends Controller
             'end_date' => 'required|date|after_or_equal:start_date',
             'enterprise_id' => 'required|exists:enterprises,id',
         ]);
+        $this->authorizeEnterpriseAccess($request, (int) $validated['enterprise_id']);
 
         $rows = $this->payrollCalculator->rows(
             (int) $validated['enterprise_id'],
@@ -199,6 +209,7 @@ class SfAttendanceController extends Controller
             'enterprise_id' => 'required|exists:enterprises,id',
             'date' => 'required|date_format:Y-m-d',
         ]);
+        $this->authorizeEnterpriseAccess($request, (int) $validated['enterprise_id']);
 
         return response()->json([
             'success' => true,
@@ -218,6 +229,7 @@ class SfAttendanceController extends Controller
             'employee_ids.*' => 'integer',
             'sf_position_id' => 'nullable|integer',
         ]);
+        $this->authorizeEnterpriseAccess($request, (int) $validated['enterprise_id']);
 
         $rows = $this->dailyPositions->assign(
             (int) $validated['enterprise_id'],
@@ -243,6 +255,7 @@ class SfAttendanceController extends Controller
             'enterprise_id' => 'required|exists:enterprises,id',
             'date' => 'required|date_format:Y-m-d',
         ]);
+        $this->authorizeEnterpriseAccess($request, (int) $validated['enterprise_id']);
 
         $result = $this->dailyPositions->copyPrevious(
             (int) $validated['enterprise_id'],
