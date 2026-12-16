@@ -550,6 +550,22 @@ class VentaRezagaBinsTest extends TestCase
             ->assertJsonPath('data.detalles.0.rezaga.cantidad_bins', 2);
     }
 
+    public function test_rezaga_clasificada_solo_por_su_bin_trae_la_clase_en_el_detalle(): void
+    {
+        // Sin subtipo, la clase sale del bin: la pantalla necesita verla igual que el back.
+        $rezaga = $this->crearRezagaBins($this->crearProcesoBins(10), ['subtipo_rezaga' => null]);
+
+        $resp = $this->postJson(self::URL, $this->cuerpoVenta([
+            'precio_bin' => null,
+            'precios_bin' => ['hoja' => 90],
+            'detalles' => [['rezaga_id' => $rezaga->id, 'bins' => 1]],
+        ]))->assertCreated();
+
+        $resp->assertJsonPath('data.detalles.0.rezaga.tipo_carga.clase_rezaga', 'hoja');
+        $this->getJson(self::URL)->assertOk()
+            ->assertJsonPath('data.0.detalles.0.rezaga.tipo_carga.clase_rezaga', 'hoja');
+    }
+
     public function test_venta_en_kg_no_trae_subtipo_ni_tipo_de_carga_en_el_detalle(): void
     {
         $base = $this->crearRecepcionConProduccion($this->productorPrincipal, 'MANGO-SUBTIPO');

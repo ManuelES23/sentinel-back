@@ -48,7 +48,11 @@ class SalidaRezagaEmpaqueDetalle extends Model
         $relaciones = parent::relationsToArray();
 
         if ($this->getAttribute('bins') === null && isset($relaciones['rezaga']) && is_array($relaciones['rezaga'])) {
-            unset($relaciones['rezaga']['subtipo_rezaga'], $relaciones['rezaga']['tipo_carga_id']);
+            unset(
+                $relaciones['rezaga']['subtipo_rezaga'],
+                $relaciones['rezaga']['tipo_carga_id'],
+                $relaciones['rezaga']['tipo_carga'],
+            );
         }
 
         return $relaciones;

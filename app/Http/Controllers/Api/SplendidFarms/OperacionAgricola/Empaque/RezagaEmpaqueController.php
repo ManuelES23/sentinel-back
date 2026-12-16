@@ -26,7 +26,7 @@ class RezagaEmpaqueController extends Controller
         'proceso.recepcion.variedad:id,nombre',
         'proceso.recepcion.salidaCampo:id,variedad_id,folio_salida,cantidad',
         'proceso.recepcion.salidaCampo.variedad:id,nombre',
-        'tipoCarga:id,nombre,peso_estimado_kg,categoria_caja',
+        'tipoCarga:id,nombre,peso_estimado_kg,categoria_caja,clase_rezaga',
         'ventaDetalles:id,rezaga_id,peso_kg,bins',
         'creador:id,name',
     ];
