@@ -7,6 +7,7 @@ use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Models\TimeClockCheck;
 use App\Models\UserEnterpriseAccess;
+use App\Support\AccesoFotosAsistencia;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -149,6 +150,11 @@ class TimeClockCheckController extends Controller
         // Con los dados de baja: el reporte de checador los sigue mostrando.
         $employee = Employee::withTrashed()->findOrFail($timeClockCheck->employee_id);
         $this->authorizeEnterpriseAccess($request, (int) $employee->enterprise_id);
+        abort_unless(
+            AccesoFotosAsistencia::permite($request->user(), 'rh', (int) $employee->enterprise_id),
+            403,
+            'No tienes permiso de Asistencia para ver las fotos.'
+        );
 
         if (! $timeClockCheck->evidence_photo_path || ! Storage::disk('local')->exists($timeClockCheck->evidence_photo_path)) {
             abort(404, 'La foto de evidencia ya no está disponible.');

@@ -35,6 +35,7 @@ class SfAttendanceController extends Controller
     public function checkerReport(Request $request, ReporteChecador $reporte): JsonResponse
     {
         $datos = ReporteChecador::validar($request, ['enterprise_id' => 'required|integer|exists:enterprises,id']);
+        $this->authorizeEnterpriseAccess($request, (int) $datos['enterprise_id']);
 
         return response()->json([
             'success' => true,
