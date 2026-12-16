@@ -140,6 +140,8 @@ class OtrosConveniosImportacionTest extends TestCase
         ]], $r['otros_convenios']);
         $this->assertSame(2, $r['resumen']['en_otro_convenio']);
         $this->assertSame(2, $r['resumen']['ignoradas_otro']);
+        // Son de un grupo sin marcar: no se apartan, solo no se toman.
+        $this->assertSame(0, $r['resumen']['apartadas']);
         $this->assertSame(1, $r['resumen']['incluidas']);
         $this->assertTrue($r['puede_importar']);
         $this->assertSame([], array_values(array_filter(array_keys($r['otros_convenios'][0]), fn ($k) => str_starts_with($k, '_'))));
@@ -186,11 +188,90 @@ class OtrosConveniosImportacionTest extends TestCase
             'filas' => $r['otros_convenios'][0]['filas'], 'cajas' => $r['otros_convenios'][0]['cajas'],
             'desde' => $r['otros_convenios'][0]['desde'], 'hasta' => $r['otros_convenios'][0]['hasta'],
         ]);
-        $this->assertSame(['ignoradas_otro' => 1, 'en_otro_convenio' => 1, 'incluidas' => 1], [
+        $this->assertSame(['ignoradas_otro' => 1, 'en_otro_convenio' => 1, 'apartadas' => 1, 'incluidas' => 1], [
             'ignoradas_otro' => $r['resumen']['ignoradas_otro'],
             'en_otro_convenio' => $r['resumen']['en_otro_convenio'],
+            'apartadas' => $r['resumen']['apartadas'],
             'incluidas' => $r['resumen']['incluidas'],
         ]);
+    }
+
+    public function test_un_documento_que_conserva_una_fila_aqui_no_aparta_ninguna(): void
+    {
+        $this->convenio->update(['fecha_inicio' => '2026-11-10']);
+        $anterior = $this->otro(['productor_id' => $this->tavari->id, 'fecha_inicio' => '2026-10-15', 'fecha_fin' => '2026-11-09']);
+
+        $r = $this->armar([
+            // El mismo documento dentro y fuera de las fechas: se queda completo y sale el error de siempre.
+            $this->fila(['fecha' => '2026-11-06', 'documento' => 'TAV-001-FL']),
+            $this->fila(['fecha' => '2026-11-12', 'documento' => 'tav-001-fl']),
+            // Sin documento se decide fila por fila: esta se aparta.
+            $this->fila(['fecha' => '2026-11-05', 'documento' => null, 'cantidad' => '7']),
+        ]);
+
+        $this->assertCount(1, $r['recepciones']);
+        $this->assertSame('error', $r['recepciones'][0]['estado']);
+        $this->assertStringContainsString('varias fechas', implode(' ', $r['recepciones'][0]['errores']));
+        $this->assertFalse($r['puede_importar']);
+        // Solo la fila sin documento sale en el otro convenio.
+        $this->assertSame([$anterior->id], array_column($r['otros_convenios'], 'convenio_id'));
+        $this->assertSame([1], array_column($r['otros_convenios'], 'filas'));
+        $this->assertSame([7], array_column($r['otros_convenios'], 'cajas'));
+        $this->assertSame(1, $r['resumen']['apartadas']);
+        $this->assertSame(1, $r['resumen']['en_otro_convenio']);
+        $this->assertSame(2, $r['resumen']['incluidas']);
+    }
+
+    public function test_un_grupo_sin_reconocer_marcado_fuera_de_fechas_se_aparta(): void
+    {
+        $this->convenio->update(['fecha_inicio' => '2026-11-10']);
+        $anterior = $this->otro(['productor_id' => $this->tavari->id, 'fecha_inicio' => '2026-10-15', 'fecha_fin' => '2026-11-09']);
+        $grupo = 'tavari peru|mangoes|kent';
+
+        $r = $this->armar([
+            $this->fila(['productor' => 'Tavari Peru', 'fecha' => '2026-11-06', 'documento' => 'TP-1']),
+            $this->fila(['productor' => 'Tavari Peru', 'fecha' => '2026-11-12', 'documento' => 'TP-2']),
+        ], ['grupos' => [$grupo]]);
+
+        $this->assertSame('sin_reconocer', collect($r['grupos'])->firstWhere('clave', $grupo)['estado']);
+        $this->assertSame(['TP-2'], array_column($r['recepciones'], 'ticket'));
+        $this->assertSame([$anterior->id], array_column($r['otros_convenios'], 'convenio_id'));
+        $this->assertSame(1, $r['resumen']['apartadas']);
+        $this->assertTrue($r['puede_importar']);
+    }
+
+    public function test_un_grupo_de_otro_por_equivalencia_guardada_sale_en_el_convenio_de_ese_productor(): void
+    {
+        $otro = $this->otro();
+        DB::table('abs_equivalencias_importacion')->insert([
+            'enterprise_id' => $this->sbp->id, 'tipo' => 'productor', 'ambito_id' => null,
+            'texto' => 'Empacadora Sur SA', 'clave' => 'empacadora sur sa', 'destino_id' => $this->empaque->id,
+        ]);
+
+        $r = $this->armar([$this->fila(), $this->fila(['productor' => 'Empacadora Sur SA', 'documento' => 'ES-1'])]);
+
+        $grupo = collect($r['grupos'])->firstWhere('clave', 'empacadora sur sa|mangoes|kent');
+        $this->assertSame(['de_otro', true, false], [$grupo['estado'], $grupo['corregible'], $grupo['marcado']]);
+        $this->assertSame([$otro->id], array_column($r['otros_convenios'], 'convenio_id'));
+        $this->assertSame(['Empacadora del Norte'], array_column($r['otros_convenios'], 'productor'));
+        $this->assertSame(0, $r['resumen']['apartadas']);
+    }
+
+    public function test_un_convenio_de_otra_empresa_no_se_lista(): void
+    {
+        $this->crearConvenio($this->otra, [
+            'productor_id' => $this->empaque->id,
+            'cultivo_id' => $this->kent->cultivo_id,
+            'variedad_id' => $this->kent->id,
+            'fecha_inicio' => '2026-11-01',
+            'fecha_fin' => '2026-11-30',
+            'metas' => [],
+        ]);
+
+        $r = $this->armar([$this->fila(), $this->delEmpaque()]);
+
+        $this->assertSame([], $r['otros_convenios']);
+        $this->assertSame(0, $r['resumen']['en_otro_convenio']);
     }
 
     public function test_sin_otro_convenio_que_la_cubra_sigue_el_error_de_fecha(): void

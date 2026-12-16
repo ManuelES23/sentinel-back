@@ -87,6 +87,8 @@ class PreviaImportacionConvenio
             'ignoradas_otro' => count($filas) - count($incluidas),
             // Filas distintas que salen en `otros_convenios` (una fila cubierta por dos cuenta una vez).
             'en_otro_convenio' => $otros['en_otro_convenio'],
+            // Filas de grupos marcados que se apartaron a otro convenio (ya cuentan en `ignoradas_otro`).
+            'apartadas' => count($otros['apartadas']),
             'incluidas' => count($incluidas),
             'nuevas' => count($nuevas),
             'ya_registradas' => $porEstado['ya_registrada'] ?? 0,

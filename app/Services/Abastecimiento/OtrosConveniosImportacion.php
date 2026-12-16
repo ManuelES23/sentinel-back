@@ -9,7 +9,8 @@ use App\Models\Abastecimiento\Convenio;
  * que su grupo resuelve y una vigencia que cubre la fecha. Sirve para ir a importarlas allá con el
  * mismo archivo. Las filas de grupos marcados dentro de la vigencia de este convenio son de aquí y no
  * se buscan; las de grupos marcados fuera de ella que otro convenio cubre se apartan (no entran a
- * ninguna recepción de este). Una sola consulta, y ninguna si no hay nada que buscar.
+ * ninguna recepción de este), salvo que su documento conserve otra fila aquí. Una sola consulta, y
+ * ninguna si no hay nada que buscar.
  */
 class OtrosConveniosImportacion
 {
@@ -57,20 +58,36 @@ class OtrosConveniosImportacion
             $porPar["{$c->productor_id}|{$c->variedad_id}"][] = $c;
         }
 
-        $listadas = [];
-        $apartadas = [];
-        $porConvenio = [];
-        foreach ($candidatas as $f) {
+        // Índice de la candidata => convenios que cubren su fecha.
+        $cubren = [];
+        foreach ($candidatas as $i => $f) {
             $par = $resueltos[$f['grupo']];
             foreach ($porPar["{$par['productor_id']}|{$par['variedad_id']}"] ?? [] as $c) {
-                if ($f['fecha'] < $c->fecha_inicio || $f['fecha'] > $c->fecha_fin) {
-                    continue;
+                if ($f['fecha'] >= $c->fecha_inicio && $f['fecha'] <= $c->fecha_fin) {
+                    $cubren[$i][] = $c;
                 }
+            }
+        }
+
+        $apartadas = [];
+        foreach ($cubren as $i => $deEsa) {
+            if (isset($marcados[$candidatas[$i]['grupo']])) {
+                $apartadas[$candidatas[$i]['fila']] = true;
+            }
+        }
+        $apartadas = $this->sinDocumentosQueSeQuedan($filas, $marcados, $apartadas);
+
+        $listadas = [];
+        $porConvenio = [];
+        foreach ($cubren as $i => $deEsa) {
+            $f = $candidatas[$i];
+            // Una fila marcada que no se aparta se queda aquí (con su error): no se lista allá.
+            if (isset($marcados[$f['grupo']]) && ! isset($apartadas[$f['fila']])) {
+                continue;
+            }
+            $listadas[$f['fila']] = true;
+            foreach ($deEsa as $c) {
                 $porConvenio[$c->id][] = $f;
-                $listadas[$f['fila']] = true;
-                if (isset($marcados[$f['grupo']])) {
-                    $apartadas[$f['fila']] = true;
-                }
             }
         }
 
@@ -82,6 +99,34 @@ class OtrosConveniosImportacion
         }
 
         return ['otros_convenios' => $otros, 'apartadas' => $apartadas, 'en_otro_convenio' => count($listadas)];
+    }
+
+    /**
+     * Un documento que conserva alguna fila en este convenio no aparta ninguna: todas se quedan, para que
+     * salga el error de siempre («trae varias fechas» o fecha fuera) y no se parta en dos convenios. Las
+     * filas sin documento se deciden una por una.
+     *
+     * @param  array<int, true>  $apartadas
+     * @return array<int, true>
+     */
+    private function sinDocumentosQueSeQuedan(array $filas, array $marcados, array $apartadas): array
+    {
+        if ($apartadas === []) {
+            return [];
+        }
+        $seQuedan = [];
+        foreach ($filas as $f) {
+            if (isset($marcados[$f['grupo']]) && ! isset($apartadas[$f['fila']]) && $f['ticket_clave'] !== null) {
+                $seQuedan[$f['ticket_clave']] = true;
+            }
+        }
+        foreach ($filas as $f) {
+            if (isset($apartadas[$f['fila']]) && $f['ticket_clave'] !== null && isset($seQuedan[$f['ticket_clave']])) {
+                unset($apartadas[$f['fila']]);
+            }
+        }
+
+        return $apartadas;
     }
 
     /**
