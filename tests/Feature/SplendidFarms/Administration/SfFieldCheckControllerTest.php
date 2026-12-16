@@ -684,7 +684,7 @@ class SfFieldCheckControllerTest extends TestCase
     {
         Storage::fake('local');
         [$user, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
-        $this->otorgarPermisoEn($user, $enterprise, 'administration', 'personal', 'revision-asistencia', 'view');
+        $this->asignarPantalla($user, $enterprise, 'administration', 'personal', 'revision-asistencia');
         $path = 'private/sf-field-checks-evidence/' . uniqid() . '.jpg';
         Storage::disk('local')->put($path, 'fake-jpeg-bytes');
         $check = $this->makeCheckDirectly(null, $user->id, [
@@ -720,7 +720,7 @@ class SfFieldCheckControllerTest extends TestCase
     public function test_evidence_photo_returns_404_when_already_purged(): void
     {
         [$user, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
-        $this->otorgarPermisoEn($user, $enterprise, 'administration', 'personal', 'revision-asistencia', 'view');
+        $this->asignarPantalla($user, $enterprise, 'administration', 'personal', 'revision-asistencia');
         $check = $this->makeCheckDirectly(null, $user->id, [
             'enterprise_id' => $enterprise->id,
             'verification_status' => 'no_template',

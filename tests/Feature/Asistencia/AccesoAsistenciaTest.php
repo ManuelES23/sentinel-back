@@ -4,10 +4,8 @@ namespace Tests\Feature\Asistencia;
 
 use App\Models\Enterprise;
 use App\Models\SfFieldCheck;
-use App\Models\Submodule;
 use App\Models\TimeClockCheck;
 use App\Models\User;
-use App\Models\UserSubmoduleAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -86,22 +84,16 @@ class AccesoAsistenciaTest extends TestCase
             : [$this->corporativo, 'rh', 'asistencia'];
     }
 
-    private function permiso(string $ambito, string $submodulo, string $slug = 'view', ?Enterprise $empresa = null): void
+    private function permiso(string $ambito, string $submodulo, string $slug = 'view'): void
     {
-        [$deLaPantalla, $app, $modulo] = $this->arbol($ambito);
-        $this->otorgarPermisoEn($this->user, $empresa ?? $deLaPantalla, $app, $modulo, $submodulo, $slug);
+        [$empresa, $app, $modulo] = $this->arbol($ambito);
+        $this->otorgarPermisoEn($this->user, $empresa, $app, $modulo, $submodulo, $slug);
     }
 
-    /** La pantalla asignada en el menú, sin permiso de ver (así está Revisión de Checador de RH). */
-    private function pantalla(string $ambito, string $submodulo, bool $activa = true): void
+    private function pantalla(string $ambito, string $submodulo, bool $activa = true, ?Enterprise $empresa = null): void
     {
-        $this->permiso($ambito, $submodulo, 'create');
-        UserSubmoduleAccess::create([
-            'user_id' => $this->user->id,
-            'submodule_id' => Submodule::where('slug', $submodulo)->value('id'),
-            'is_active' => $activa,
-            'granted_at' => now(),
-        ]);
+        [$deLaPantalla, $app, $modulo] = $this->arbol($ambito);
+        $this->asignarPantalla($this->user, $empresa ?? $deLaPantalla, $app, $modulo, $submodulo, $activa);
     }
 
     private function assertVeLaFoto(string $ambito, SfFieldCheck|TimeClockCheck $check): void
@@ -152,14 +144,6 @@ class AccesoAsistenciaTest extends TestCase
     }
 
     #[DataProvider('pantallasConFotos')]
-    public function test_con_permiso_de_ver_la_pantalla_ve_las_fotos(string $ambito, string $submodulo): void
-    {
-        $this->permiso($ambito, $submodulo);
-
-        $this->assertVeLaFoto($ambito, $this->checada($ambito));
-    }
-
-    #[DataProvider('pantallasConFotos')]
     public function test_con_la_pantalla_asignada_ve_las_fotos(string $ambito, string $submodulo): void
     {
         $this->pantalla($ambito, $submodulo);
@@ -175,11 +159,20 @@ class AccesoAsistenciaTest extends TestCase
         $this->assertNoVeLaFoto($ambito, $this->checada($ambito));
     }
 
-    #[DataProvider('ambitos')]
-    public function test_el_permiso_de_otra_pantalla_o_de_otra_empresa_no_abre_las_fotos(string $ambito): void
+    /** Quitar la pantalla en el modal no borra los permisos: no deben bastar. */
+    #[DataProvider('pantallasConFotos')]
+    public function test_el_permiso_de_ver_sin_la_pantalla_no_abre_las_fotos(string $ambito, string $submodulo): void
     {
-        $this->permiso($ambito, $ambito === 'sf' ? 'empleados' : 'checador-fijo');
-        $this->permiso($ambito, $ambito === 'sf' ? 'asistencia' : 'registros', 'view', $this->otraEmpresa('ajena'));
+        $this->permiso($ambito, $submodulo);
+
+        $this->assertNoVeLaFoto($ambito, $this->checada($ambito));
+    }
+
+    #[DataProvider('ambitos')]
+    public function test_otra_pantalla_o_la_de_otra_empresa_no_abre_las_fotos(string $ambito): void
+    {
+        $this->pantalla($ambito, $ambito === 'sf' ? 'empleados' : 'checador-fijo');
+        $this->pantalla($ambito, $ambito === 'sf' ? 'asistencia' : 'registros', true, $this->otraEmpresa('ajena'));
 
         $this->assertNoVeLaFoto($ambito, $this->checada($ambito));
     }

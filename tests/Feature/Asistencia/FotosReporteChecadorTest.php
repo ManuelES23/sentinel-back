@@ -46,14 +46,14 @@ class FotosReporteChecadorTest extends TestCase
         $this->permisoDeAsistencia();
     }
 
-    /** Ver las dos pantallas de Asistencia: el permiso de RH vive en la empresa corporativa. */
+    /** Las dos pantallas de Asistencia: la de RH vive en la empresa corporativa. */
     private function permisoDeAsistencia(): void
     {
         $corporativo = Enterprise::create([
             'name' => 'Grupo Esplendido', 'slug' => 'grupoesplendido', 'description' => 'x', 'is_active' => true,
         ]);
-        $this->otorgarPermisoEn($this->user, $this->empresa, 'administration', 'personal', 'asistencia', 'view');
-        $this->otorgarPermisoEn($this->user, $corporativo, 'rh', 'asistencia', 'registros', 'view');
+        $this->asignarPantalla($this->user, $this->empresa, 'administration', 'personal', 'asistencia');
+        $this->asignarPantalla($this->user, $corporativo, 'rh', 'asistencia', 'registros');
     }
 
     // ── Fixtures ─────────────────────────────────────────

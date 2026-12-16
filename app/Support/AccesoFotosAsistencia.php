@@ -9,8 +9,9 @@ use App\Services\RH\AprobadorVacaciones;
 
 /**
  * Quién puede ver las fotos del biométrico, además de tener acceso a la empresa:
- * quien tiene una de las pantallas que las muestran (Asistencia o Revisión),
- * por tenerla asignada en el menú o por el permiso de verla.
+ * quien tiene asignada en su menú (user_submodule_access, lo mismo que mira el
+ * front) una de las pantallas que las muestran: Asistencia o Revisión. No bastan
+ * los permisos sueltos: quitar la pantalla en el modal no los borra.
  */
 final class AccesoFotosAsistencia
 {
@@ -45,7 +46,7 @@ final class AccesoFotosAsistencia
                 ->where('is_active', true)
                 ->exists();
 
-            if ($asignada || PermisoSubmodulo::tiene($user->id, $empresaId, $aplicacion, $modulo, $slug, 'view')) {
+            if ($asignada) {
                 return true;
             }
         }

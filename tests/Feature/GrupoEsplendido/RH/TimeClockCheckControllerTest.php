@@ -309,7 +309,7 @@ class TimeClockCheckControllerTest extends TestCase
         $corporativo = Enterprise::create([
             'name' => 'Grupo Esplendido', 'slug' => 'grupoesplendido', 'description' => 'x', 'is_active' => true,
         ]);
-        $this->otorgarPermisoEn($user, $corporativo, 'rh', 'asistencia', 'registros', 'view');
+        $this->asignarPantalla($user, $corporativo, 'rh', 'asistencia', 'registros');
         $check = $this->checadaConFotoDeBaja($enterprise->id);
 
         $response = $this->get("/api/grupoesplendido/rh/asistencia/checador/{$check->id}/evidence-photo");
