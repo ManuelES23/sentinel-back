@@ -14,10 +14,14 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class SalidaRezagaEmpaqueController extends Controller
 {
+    /** Nombres en pantalla de las clases de rezaga (`fresco` se rotula «Producto»). */
+    private const NOMBRES_CLASE = ['hoja' => 'Hoja', 'fresco' => 'Producto', 'cuarto_frio' => 'Cuarto frío'];
+
     private ?int $submoduleId = null;
 
     private array $eagerLoad = [
@@ -441,7 +445,12 @@ class SalidaRezagaEmpaqueController extends Controller
             'tipo_salida' => 'required|in:venta,regalia,desecho',
             'fecha_venta' => 'required|date',
             'comprador' => 'required_if:tipo_salida,venta|nullable|string|max:200',
-            'precio_bin' => 'required_if:tipo_salida,venta|nullable|numeric|min:0|max:9999999.99',
+            // Un solo precio para todo (front anterior) o uno por clase en `precios_bin`.
+            'precio_bin' => [
+                Rule::requiredIf(fn () => $request->input('tipo_salida') === 'venta' && !$request->filled('precios_bin')),
+                'nullable', 'numeric', 'min:0', 'max:9999999.99',
+            ],
+            ...$this->reglasPreciosPorClase(),
             'autorizado_por' => 'required|string|max:150',
             'solicitado_por' => 'required|string|max:150',
             'chofer' => 'required|string|max:150',
@@ -456,14 +465,16 @@ class SalidaRezagaEmpaqueController extends Controller
         $validated['status'] = $validated['status'] ?? 'pendiente';
         $validated['created_by'] = $request->user()->id;
 
-        $precioBin = round((float) ($validated['precio_bin'] ?? 0), 2);
+        $precios = $validated['precios_bin'] ?? [];
+        $precioUnico = $validated['precio_bin'] ?? null;
         if ($validated['tipo_salida'] !== 'venta') {
-            $precioBin = 0.0;
+            $precios = [];
+            $precioUnico = 0;
             $validated['comprador'] = $validated['comprador'] ?? '';
         }
 
         $detallesSolicitados = $validated['detalles'];
-        unset($validated['detalles']);
+        unset($validated['detalles'], $validated['precios_bin'], $validated['precio_bin']);
 
         $ids = collect($detallesSolicitados)->pluck('rezaga_id');
         if ($ids->count() !== $ids->unique()->count()) {
@@ -477,7 +488,7 @@ class SalidaRezagaEmpaqueController extends Controller
 
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
             try {
-                $salida = DB::transaction(function () use ($validated, $precioBin, $detallesSolicitados) {
+                $salida = DB::transaction(function () use ($validated, $precios, $precioUnico, $detallesSolicitados) {
                     $rezagaPendiente = RezagaEmpaque::query()
                         ->with('tipoCarga:id,clase_rezaga')
                         ->where('temporada_id', $validated['temporada_id'])
@@ -492,7 +503,7 @@ class SalidaRezagaEmpaqueController extends Controller
 
                     // Se calcula y valida todo antes de escribir algo.
                     $renglones = [];
-                    $clases = [];
+                    $sinPrecio = [];
                     foreach ($detallesSolicitados as $det) {
                         $rezaga = $rezagaPendiente->get((int) $det['rezaga_id']);
                         if (!$rezaga) {
@@ -509,7 +520,10 @@ class SalidaRezagaEmpaqueController extends Controller
                                 'detalles' => "La rezaga {$rezaga->folio_rezaga} no tiene un tipo de rezaga válido para venderse en bins.",
                             ]);
                         }
-                        $clases[$clase] = true;
+                        $precio = $this->precioDeClase($precios, $precioUnico, $clase);
+                        if ($precio === null) {
+                            $sinPrecio["precios_bin.{$clase}"] = 'Captura el precio por bin de ' . self::NOMBRES_CLASE[$clase] . '.';
+                        }
 
                         $bins = (int) $det['bins'];
                         $binsDisponibles = (int) $rezaga->cantidad_bins;
@@ -527,6 +541,8 @@ class SalidaRezagaEmpaqueController extends Controller
                         $renglones[] = [
                             'rezaga' => $rezaga,
                             'bins' => $bins,
+                            'precio' => $precio,
+                            'monto' => round($bins * (float) $precio, 2),
                             'peso_kg' => $pesoKg,
                             'restante_bins' => $restanteBins,
                             // Se resta (no se re-multiplica) para que vendido + restante = original al centavo.
@@ -534,20 +550,18 @@ class SalidaRezagaEmpaqueController extends Controller
                         ];
                     }
 
-                    if (count($clases) > 1) {
-                        throw ValidationException::withMessages([
-                            'detalles' => 'Una venta lleva un solo tipo de rezaga.',
-                        ]);
+                    if ($sinPrecio) {
+                        throw ValidationException::withMessages($sinPrecio);
                     }
 
                     $totalBins = (int) collect($renglones)->sum('bins');
                     $payload = $validated;
                     $payload['folio_venta'] = $this->generarFolio($validated);
                     $payload['total_bins'] = $totalBins;
-                    $payload['precio_bin'] = $precioBin;
+                    $payload['precio_bin'] = $this->precioComun(array_column($renglones, 'precio'));
                     $payload['total_peso_kg'] = round((float) collect($renglones)->sum('peso_kg'), 2);
                     $payload['precio_kg'] = 0;
-                    $payload['monto_total'] = round($totalBins * $precioBin, 2);
+                    $payload['monto_total'] = round(array_sum(array_column($renglones, 'monto')), 2);
 
                     $salida = SalidaRezagaEmpaque::create($payload);
 
@@ -556,10 +570,10 @@ class SalidaRezagaEmpaqueController extends Controller
                             'venta_rezaga_id' => $salida->id,
                             'rezaga_id' => $r['rezaga']->id,
                             'bins' => $r['bins'],
-                            'precio_bin' => $precioBin,
+                            'precio_bin' => $r['precio'],
                             'peso_kg' => $r['peso_kg'],
                             'precio_kg' => 0,
-                            'monto' => round($r['bins'] * $precioBin, 2),
+                            'monto' => $r['monto'],
                         ]);
 
                         if ($r['restante_bins'] > 0) {
@@ -599,8 +613,9 @@ class SalidaRezagaEmpaqueController extends Controller
     }
 
     /**
-     * Edición de una venta capturada en bins: el precio por bin recalcula los
-     * montos de la cabecera y de cada renglón; los bins y kg vendidos no cambian.
+     * Edición de una venta capturada en bins: los precios por bin (uno por clase
+     * de rezaga) recalculan los montos de la cabecera y de cada renglón; los bins
+     * y kg vendidos no cambian.
      */
     private function updateEnBins(Request $request, SalidaRezagaEmpaque $salidaRezaga): JsonResponse
     {
@@ -609,6 +624,7 @@ class SalidaRezagaEmpaqueController extends Controller
             'comprador' => 'nullable|string|max:200',
             'fecha_venta' => 'sometimes|date',
             'precio_bin' => 'sometimes|numeric|min:0|max:9999999.99',
+            ...$this->reglasPreciosPorClase(),
             'autorizado_por' => 'sometimes|string|max:150',
             'solicitado_por' => 'sometimes|string|max:150',
             'chofer' => 'sometimes|string|max:150',
@@ -617,36 +633,67 @@ class SalidaRezagaEmpaqueController extends Controller
             'observaciones' => 'nullable|string',
         ]);
 
+        $precios = $validated['precios_bin'] ?? [];
+        $precioUnico = $validated['precio_bin'] ?? null;
+        unset($validated['precios_bin'], $validated['precio_bin']);
+
         // Una venta en bins nunca cobra por kg.
         $validated['precio_kg'] = 0;
 
-        $recalcular = false;
-        $precioBin = null;
-        if (($validated['tipo_salida'] ?? $salidaRezaga->tipo_salida) !== 'venta') {
-            $validated['comprador'] = $validated['comprador'] ?? '';
-            $validated['precio_bin'] = 0;
-            $validated['monto_total'] = 0;
-            $precioBin = 0.0;
-            $recalcular = true;
-        } elseif (array_key_exists('precio_bin', $validated)) {
-            $precioBin = round((float) $validated['precio_bin'], 2);
-            $validated['precio_bin'] = $precioBin;
-            $validated['monto_total'] = round(((int) $salidaRezaga->total_bins) * $precioBin, 2);
-            $recalcular = true;
-        }
+        $esVenta = ($validated['tipo_salida'] ?? $salidaRezaga->tipo_salida) === 'venta';
+        $eraVenta = $salidaRezaga->tipo_salida === 'venta';
+        $recalcular = !$esVenta || !$eraVenta || $precios || $precioUnico !== null;
 
-        DB::transaction(function () use ($salidaRezaga, $validated, $recalcular, $precioBin) {
-            $salidaRezaga->update($validated);
+        DB::transaction(function () use ($salidaRezaga, $validated, $precios, $precioUnico, $esVenta, $eraVenta, $recalcular) {
+            if (!$recalcular) {
+                $salidaRezaga->update($validated);
 
-            if ($recalcular) {
-                foreach ($salidaRezaga->detalles as $det) {
-                    $det->update([
-                        'precio_bin' => $precioBin,
-                        'precio_kg' => 0,
-                        'monto' => round(((int) $det->bins) * $precioBin, 2),
-                    ]);
-                }
+                return;
             }
+
+            $detalles = $salidaRezaga->detalles()->with('rezaga.tipoCarga')->get();
+
+            if (!$esVenta) {
+                $validated['comprador'] = $validated['comprador'] ?? '';
+                $precios = [];
+                $precioUnico = 0;
+            } elseif (!$precios && $precioUnico !== null && $eraVenta
+                && $this->precioComun($detalles->map(fn ($d) => (float) $d->precio_bin)->all()) === null) {
+                // Una pantalla anterior manda un solo precio: no debe igualar los de cada tipo.
+                throw ValidationException::withMessages([
+                    'precio_bin' => 'Esta venta tiene precios distintos por tipo; recarga la página para editarla.',
+                ]);
+            }
+
+            // Se calculan y validan todos los precios antes de escribir.
+            $nuevos = [];
+            $sinPrecio = [];
+            foreach ($detalles as $det) {
+                $clase = $det->rezaga?->claseRezagaEfectiva();
+                $precio = $this->precioDeClase($precios, $precioUnico, $clase)
+                    ?? ($eraVenta ? (float) $det->precio_bin : null);
+                if ($precio === null) {
+                    $campo = isset(self::NOMBRES_CLASE[$clase]) ? "precios_bin.{$clase}" : 'precio_bin';
+                    $sinPrecio[$campo] = 'Captura el precio por bin'
+                        . (isset(self::NOMBRES_CLASE[$clase]) ? ' de ' . self::NOMBRES_CLASE[$clase] : '') . '.';
+                }
+                $nuevos[] = [$det, $precio];
+            }
+            if ($sinPrecio) {
+                throw ValidationException::withMessages($sinPrecio);
+            }
+
+            $montoTotal = 0.0;
+            foreach ($nuevos as [$det, $precio]) {
+                $monto = round(((int) $det->bins) * $precio, 2);
+                $montoTotal += $monto;
+                $det->update(['precio_bin' => $precio, 'precio_kg' => 0, 'monto' => $monto]);
+            }
+
+            $salidaRezaga->update($validated + [
+                'precio_bin' => $this->precioComun(array_column($nuevos, 1)),
+                'monto_total' => round($montoTotal, 2),
+            ]);
         });
 
         $salidaRezaga->load($this->eagerLoad);
@@ -657,6 +704,32 @@ class SalidaRezagaEmpaqueController extends Controller
             'message' => 'Salida de rezaga actualizada',
             'data' => $salidaRezaga,
         ]);
+    }
+
+    private function reglasPreciosPorClase(): array
+    {
+        $reglas = ['precios_bin' => 'nullable|array'];
+        foreach (TipoCarga::CLASES_REZAGA as $clase) {
+            $reglas["precios_bin.{$clase}"] = 'nullable|numeric|min:0|max:9999999.99';
+        }
+
+        return $reglas;
+    }
+
+    /** El precio de la clase o, si no llegó, el precio único; null si no hay ninguno. */
+    private function precioDeClase(array $precios, mixed $precioUnico, ?string $clase): ?float
+    {
+        $precio = ($precios[$clase ?? ''] ?? null) ?? $precioUnico;
+
+        return $precio === null ? null : round((float) $precio, 2);
+    }
+
+    /** El precio por bin que comparten todos los renglones, o null si difieren. */
+    private function precioComun(array $precios): ?float
+    {
+        $distintos = array_unique(array_map(fn ($p) => number_format((float) $p, 2, '.', ''), $precios));
+
+        return count($distintos) === 1 ? (float) reset($distintos) : null;
     }
 
     private function generarFolio(array $data): string

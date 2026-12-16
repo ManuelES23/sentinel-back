@@ -282,18 +282,17 @@ class ClaseRezagaIndependienteTest extends TestCase
             'detalles' => $detalles,
         ]);
 
-        // Una sola clase por venta.
+        // Las dos clases pueden ir en la misma venta.
         $venta([
             ['rezaga_id' => $hoja->id, 'bins' => 1],
             ['rezaga_id' => $fresco->id, 'bins' => 1],
-        ])->assertStatus(422)->assertJsonPath('errors.detalles.0', 'Una venta lleva un solo tipo de rezaga.');
-        $this->assertSame(0, SalidaRezagaEmpaque::count());
+        ])->assertCreated();
 
         $venta([['rezaga_id' => $hoja->id, 'bins' => 3]])->assertCreated();
 
         $hoja->refresh();
-        $this->assertSame(1, (int) $hoja->cantidad_bins);
-        $this->assertSame(400.0, (float) $hoja->cantidad_kg);
+        $this->assertSame(0, (int) $hoja->cantidad_bins);
+        $this->assertSame(0.0, (float) $hoja->cantidad_kg);
     }
 
     public function test_mango_sin_interruptor_no_cambia_y_ignora_la_clase(): void

@@ -13,7 +13,7 @@ use Tests\TestCase;
 
 /**
  * Venta de rezaga en bins: el kg de cada renglón sale de la propia rezaga,
- * una venta lleva una sola clase, nada se escribe si algo no cuadra, borrar
+ * una venta mezcla clases con un precio por clase, nada se escribe si algo no cuadra, borrar
  * devuelve exacto y una temporada sin el interruptor sigue igual que hoy.
  */
 class VentaRezagaBinsTest extends TestCase
@@ -165,30 +165,162 @@ class VentaRezagaBinsTest extends TestCase
         $this->assertSame(0, SalidaRezagaEmpaqueDetalle::count());
     }
 
-    public function test_venta_mezcla_clases(): void
+    /** @return array{0: RezagaEmpaque, 1: RezagaEmpaque, 2: RezagaEmpaque} hoja 3/450, producto 2/600 y cuarto frío 2/500 */
+    private function rezagasDeTresTipos(): array
     {
         $proceso = $this->crearProcesoBins(10);
-        $hoja = $this->crearRezagaBins($proceso, ['cantidad_bins' => 3, 'cantidad_kg' => 450]);
-        $fresco = $this->crearRezagaBins($proceso, [
-            'subtipo_rezaga' => 'producto',
-            'tipo_carga_id' => $this->binFresco->id,
-            'cantidad_bins' => 2,
-            'cantidad_kg' => 600,
-        ]);
 
-        $this->postJson(self::URL, $this->cuerpoVenta([
+        return [
+            $this->crearRezagaBins($proceso, ['cantidad_bins' => 3, 'cantidad_kg' => 450]),
+            $this->crearRezagaBins($proceso, [
+                'subtipo_rezaga' => 'producto',
+                'tipo_carga_id' => $this->binFresco->id,
+                'cantidad_bins' => 2,
+                'cantidad_kg' => 600,
+            ]),
+            $this->crearRezagaBins($proceso, [
+                'tipo_rezaga' => 'cuarto_frio',
+                'subtipo_rezaga' => 'producto',
+                'tipo_carga_id' => $this->binCuartoFrio->id,
+                'cantidad_bins' => 2,
+                'cantidad_kg' => 500,
+            ]),
+        ];
+    }
+
+    /** Hoja 100 (2 bins), producto 150 (1 bin) y cuarto frío 80 (1 bin) = 430. */
+    private function ventaMezclada(array $extra = []): \Illuminate\Testing\TestResponse
+    {
+        [$hoja, $producto, $frio] = $this->rezagasDeTresTipos();
+
+        return $this->postJson(self::URL, $this->cuerpoVenta(array_merge([
+            'precio_bin' => null,
+            'precios_bin' => ['hoja' => 100, 'fresco' => 150, 'cuarto_frio' => 80],
             'detalles' => [
-                ['rezaga_id' => $hoja->id, 'bins' => 1],
-                ['rezaga_id' => $fresco->id, 'bins' => 1],
+                ['rezaga_id' => $hoja->id, 'bins' => 2],
+                ['rezaga_id' => $producto->id, 'bins' => 1],
+                ['rezaga_id' => $frio->id, 'bins' => 1],
             ],
-        ]))
-            ->assertStatus(422)
-            ->assertJsonPath('errors.detalles.0', 'Una venta lleva un solo tipo de rezaga.');
+        ], $extra)));
+    }
 
-        $this->assertSame([3, 450.0, 'pendiente'], $this->estadoRezaga($hoja));
-        $this->assertSame([2, 600.0, 'pendiente'], $this->estadoRezaga($fresco));
+    private function columnaDetalles(\Illuminate\Testing\TestResponse $resp, string $campo): array
+    {
+        return collect($resp->json('data.detalles'))->pluck($campo)->map(fn ($v) => (float) $v)->all();
+    }
+
+    public function test_venta_mezclada_cobra_el_precio_de_cada_tipo(): void
+    {
+        $resp = $this->ventaMezclada()->assertCreated();
+
+        $this->assertSame(4, (int) $resp->json('data.total_bins'));
+        $this->assertEquals(430, $resp->json('data.monto_total'));
+        $this->assertArrayNotHasKey('precio_bin', $resp->json('data'));
+        $this->assertEquals([100, 150, 80], $this->columnaDetalles($resp, 'precio_bin'));
+        $this->assertEquals([200, 150, 80], $this->columnaDetalles($resp, 'monto'));
+    }
+
+    public function test_venta_mezclada_sin_el_precio_de_un_tipo_no_escribe_nada(): void
+    {
+        $resp = $this->ventaMezclada(['precios_bin' => ['hoja' => 100, 'cuarto_frio' => 80]])->assertStatus(422);
+
+        $this->assertSame(
+            ['precios_bin.fresco' => ['Captura el precio por bin de Producto.']],
+            $resp->json('errors'),
+        );
         $this->assertSame(0, SalidaRezagaEmpaque::count());
         $this->assertSame(0, SalidaRezagaEmpaqueDetalle::count());
+        $this->assertSame(0, RezagaEmpaque::where('status', '!=', 'pendiente')->count());
+    }
+
+    public function test_venta_mezclada_con_un_solo_precio_bin_lo_aplica_a_todos(): void
+    {
+        $resp = $this->ventaMezclada(['precio_bin' => 100, 'precios_bin' => null])->assertCreated();
+
+        $this->assertEquals(400, $resp->json('data.monto_total'));
+        $this->assertEquals(100, $resp->json('data.precio_bin'));
+    }
+
+    public function test_venta_mezclada_acepta_precio_cero_en_un_tipo(): void
+    {
+        $resp = $this->ventaMezclada(['precios_bin' => ['hoja' => 0, 'fresco' => 150, 'cuarto_frio' => 80]])
+            ->assertCreated();
+
+        $this->assertEquals(230, $resp->json('data.monto_total'));
+        $this->assertArrayNotHasKey('precio_bin', $resp->json('data'));
+    }
+
+    public function test_precios_por_tipo_negativos_o_enormes_dan_422(): void
+    {
+        foreach ([-1, 99999999999] as $precio) {
+            $this->ventaMezclada(['precios_bin' => ['hoja' => $precio, 'fresco' => 150, 'cuarto_frio' => 80]])
+                ->assertStatus(422)->assertJsonValidationErrors(['precios_bin.hoja']);
+        }
+
+        $this->assertSame(0, SalidaRezagaEmpaque::count());
+    }
+
+    public function test_desecho_mezclado_no_cobra(): void
+    {
+        $resp = $this->ventaMezclada(['tipo_salida' => 'desecho', 'comprador' => null])->assertCreated();
+
+        $this->assertEquals(0, $resp->json('data.monto_total'));
+        $this->assertEquals(0, $resp->json('data.precio_bin'));
+        $this->assertSame(4, (int) $resp->json('data.total_bins'));
+    }
+
+    public function test_update_precios_por_tipo_recalcula(): void
+    {
+        $id = $this->ventaMezclada()->assertCreated()->json('data.id');
+
+        $resp = $this->putJson(self::URL.'/'.$id, [
+            'precios_bin' => ['hoja' => 110, 'fresco' => 150, 'cuarto_frio' => 90],
+        ])->assertOk();
+
+        $this->assertEquals(460, $resp->json('data.monto_total'));
+        $this->assertArrayNotHasKey('precio_bin', $resp->json('data'));
+        $this->assertEquals([110, 150, 90], $this->columnaDetalles($resp, 'precio_bin'));
+
+        // Igualar los tres deja un solo precio en el encabezado.
+        $resp = $this->putJson(self::URL.'/'.$id, [
+            'precios_bin' => ['hoja' => 100, 'fresco' => 100, 'cuarto_frio' => 100],
+        ])->assertOk();
+
+        $this->assertEquals(100, $resp->json('data.precio_bin'));
+        $this->assertEquals(400, $resp->json('data.monto_total'));
+    }
+
+    public function test_update_solo_precio_bin_no_iguala_precios_distintos(): void
+    {
+        $id = $this->ventaMezclada()->assertCreated()->json('data.id');
+
+        $this->putJson(self::URL.'/'.$id, ['precio_bin' => 100, 'chofer' => 'Otro'])
+            ->assertStatus(422)->assertJsonValidationErrors(['precio_bin']);
+
+        $this->assertEquals(430, SalidaRezagaEmpaque::find($id)->monto_total);
+        $this->assertSame('Juan Pérez', SalidaRezagaEmpaque::find($id)->chofer);
+
+        // Sin tocar precios sí se edita.
+        $this->putJson(self::URL.'/'.$id, ['chofer' => 'Otro'])->assertOk()->assertJsonPath('data.chofer', 'Otro');
+        $this->assertEquals(430, SalidaRezagaEmpaque::find($id)->monto_total);
+    }
+
+    public function test_update_de_regalia_a_venta_exige_el_precio_de_cada_tipo(): void
+    {
+        $id = $this->ventaMezclada(['tipo_salida' => 'regalia', 'comprador' => null])->assertCreated()->json('data.id');
+
+        $this->putJson(self::URL.'/'.$id, ['tipo_salida' => 'venta', 'comprador' => 'Forrajera'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['precios_bin.hoja', 'precios_bin.fresco', 'precios_bin.cuarto_frio']);
+        $this->assertSame('regalia', SalidaRezagaEmpaque::find($id)->tipo_salida);
+
+        $resp = $this->putJson(self::URL.'/'.$id, [
+            'tipo_salida' => 'venta',
+            'comprador' => 'Forrajera',
+            'precios_bin' => ['hoja' => 100, 'fresco' => 150, 'cuarto_frio' => 80],
+        ])->assertOk();
+
+        $this->assertEquals(430, $resp->json('data.monto_total'));
     }
 
     public function test_rezaga_sin_bin_ligado_no_se_vende(): void
