@@ -12,13 +12,15 @@ use Carbon\CarbonPeriod;
  * Días de un rango que se descuentan del saldo de vacaciones: los que el
  * empleado trabajaría según su horario y que no son festivo para él (EmpresaDeFestivos).
  * El domingo no se trabaja: nunca se descuenta, aunque el horario lo marque
- * (el «Mexicano» lo trae para el checador). Horario: el propio; si no tiene, el
- * predeterminado de su empresa (enterprise_work_schedule.is_default); si no
- * hay, lunes a sábado.
+ * (el «Mexicano» lo trae para el checador). Horario: el de HorarioEmpleado; si
+ * no hay, lunes a sábado.
  */
 class WorkingDaysCalculator
 {
-    public function __construct(private EmpresaDeFestivos $empresaDeFestivos) {}
+    public function __construct(
+        private EmpresaDeFestivos $empresaDeFestivos,
+        private HorarioEmpleado $horarioEmpleado,
+    ) {}
 
     /** @return array{descontables: list<string>, excluidos: list<array{fecha: string, motivo: string}>} */
     public function calcular(Employee $empleado, Carbon $inicio, Carbon $fin): array
@@ -31,7 +33,7 @@ class WorkingDaysCalculator
             return $resultado;
         }
 
-        $horario = $this->horarioDe($empleado);
+        $horario = $this->horarioEmpleado->de($empleado);
         // Los festivos de su empresa, de la que esta sigue o de su excepción (EmpresaDeFestivos).
         $festivos = Holiday::paraEmpresa($this->empresaDeFestivos->deEmpleado($empleado))
             ->whereBetween('date', [$inicio->format('Y-m-d'), $fin->format('Y-m-d')])
@@ -52,18 +54,6 @@ class WorkingDaysCalculator
         }
 
         return $resultado;
-    }
-
-    private function horarioDe(Employee $empleado): ?WorkSchedule
-    {
-        if ($empleado->work_schedule_id && ($propio = WorkSchedule::find($empleado->work_schedule_id))) {
-            return $propio;
-        }
-
-        return WorkSchedule::whereHas('enterprises', fn ($q) => $q
-            ->where('enterprises.id', $empleado->enterprise_id)
-            ->where('enterprise_work_schedule.is_default', true))
-            ->first();
     }
 
     private function trabaja(?WorkSchedule $horario, Carbon $dia): bool
