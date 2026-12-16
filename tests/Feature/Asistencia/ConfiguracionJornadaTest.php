@@ -166,7 +166,8 @@ class ConfiguracionJornadaTest extends TestCase
 
         $this->putJson(self::SF, $this->cuerpo($empresa, ['grupos' => [['id' => $ajeno->id, 'comida_minutos' => 30]]]))
             ->assertUnprocessable()
-            ->assertJsonValidationErrors('grupos.0.id');
+            ->assertJsonValidationErrors('grupos.0.id')
+            ->assertJsonPath('message', 'El grupo de puesto no pertenece a esta empresa.');
 
         $this->assertDatabaseCount('asistencia_jornada_configs', 0);
         $this->assertDatabaseCount('asistencia_jornada_grupos', 0);
@@ -184,7 +185,9 @@ class ConfiguracionJornadaTest extends TestCase
             'jornada_minutos' => 0,
             'dias_jornada' => [1, 1, 8],
             'grupos' => [['id' => $a->id, 'comida_minutos' => 241], ['id' => $a->id, 'comida_minutos' => 10]],
-        ]))->assertUnprocessable()->assertJsonValidationErrors([
+        ]))->assertUnprocessable()
+            ->assertJsonPath('message', 'El campo comida general debe estar entre 0 y 240.')
+            ->assertJsonValidationErrors([
             'comida_minutos', 'umbral_comida_minutos', 'jornada_minutos',
             'dias_jornada.0', 'dias_jornada.2', 'grupos.0.id', 'grupos.0.comida_minutos',
         ]);
@@ -194,6 +197,60 @@ class ConfiguracionJornadaTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.config.comida_minutos', null)
             ->assertJsonPath('data.config.dias_jornada', []);
+    }
+
+    public function test_los_errores_422_salen_en_espanol(): void
+    {
+        [$user, $empresa] = $this->createAuthenticatedUserWithEnterprise();
+        $this->permisoSf($user, $empresa);
+        $ajeno = $this->grupo(Enterprise::create($this->datosEmpresa('ajena')), 'A');
+        $propio = $this->grupo($empresa, 'A');
+
+        $errores = fn (array $cuerpo) => array_map(
+            fn (array $mensajes) => $mensajes[0],
+            $this->putJson(self::SF, $cuerpo)->assertUnprocessable()->json('errors')
+        );
+
+        $this->assertSame(
+            ['enterprise_id' => 'El campo empresa es obligatorio.'],
+            $errores([])
+        );
+        $this->assertSame(
+            ['enterprise_id' => 'La empresa no existe.'],
+            $errores(['enterprise_id' => 999999])
+        );
+        $this->assertSame([
+            'comida_minutos' => 'Falta el campo comida general.',
+            'umbral_comida_minutos' => 'El campo umbral de comida es obligatorio.',
+            'jornada_minutos' => 'El campo jornada es obligatorio.',
+            'dias_jornada' => 'Falta el campo días de la jornada.',
+        ], $errores(['enterprise_id' => $empresa->id]));
+        $this->assertSame([
+            'comida_minutos' => 'El campo comida general debe ser un número entero.',
+            'dias_jornada' => 'El campo días de la jornada debe ser una lista.',
+            'grupos' => 'El campo grupos de puesto debe ser una lista.',
+        ], $errores($this->cuerpo($empresa, ['comida_minutos' => 'x', 'dias_jornada' => 'x', 'grupos' => 'x'])));
+        $this->assertSame([
+            'umbral_comida_minutos' => 'El campo umbral de comida debe estar entre 0 y 1440.',
+            'dias_jornada.0' => 'El campo día de la jornada está repetido.',
+            'dias_jornada.1' => 'El campo día de la jornada está repetido.',
+            'grupos.0.id' => 'El grupo de puesto no pertenece a esta empresa.',
+            'grupos.1.id' => 'El campo grupo de puesto está repetido.',
+            'grupos.2.id' => 'El campo grupo de puesto está repetido.',
+            'grupos.1.comida_minutos' => 'El campo comida del grupo debe estar entre 0 y 240.',
+        ], $errores($this->cuerpo($empresa, [
+            'umbral_comida_minutos' => -1,
+            'dias_jornada' => [1, 1],
+            'grupos' => [
+                ['id' => $ajeno->id],
+                ['id' => $propio->id, 'comida_minutos' => 999],
+                ['id' => $propio->id],
+            ],
+        ])));
+
+        // El resumen tampoco agrega «(and N more errors)».
+        $this->putJson(self::SF, ['enterprise_id' => $empresa->id])
+            ->assertJsonPath('message', 'Falta el campo comida general.');
     }
 
     public function test_rh_lista_solo_empresas_con_acceso_y_exige_acceso_a_la_pedida(): void

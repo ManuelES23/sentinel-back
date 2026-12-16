@@ -13,7 +13,9 @@ use App\Support\PermisoSubmodulo;
 use App\Traits\AuthorizesEnterpriseAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Configuración de jornada de las dos pantallas de Asistencia. El ámbito (`sf`
@@ -23,6 +25,31 @@ use Illuminate\Validation\Rule;
 class ConfiguracionJornadaController extends Controller
 {
     use AuthorizesEnterpriseAccess;
+
+    /** APP_LOCALE es `en` y no hay lang/es: los 422 de esta pantalla traen su texto. */
+    private const MENSAJES = [
+        'required' => 'El campo :attribute es obligatorio.',
+        'present' => 'Falta el campo :attribute.',
+        'integer' => 'El campo :attribute debe ser un número entero.',
+        'array' => 'El campo :attribute debe ser una lista.',
+        'between' => 'El campo :attribute debe estar entre :min y :max.',
+        'distinct' => 'El campo :attribute está repetido.',
+        'exists' => 'El campo :attribute no es válido.',
+        'enterprise_id.exists' => 'La empresa no existe.',
+        'grupos.*.id.exists' => 'El grupo de puesto no pertenece a esta empresa.',
+    ];
+
+    private const ATRIBUTOS = [
+        'enterprise_id' => 'empresa',
+        'comida_minutos' => 'comida general',
+        'umbral_comida_minutos' => 'umbral de comida',
+        'jornada_minutos' => 'jornada',
+        'dias_jornada' => 'días de la jornada',
+        'dias_jornada.*' => 'día de la jornada',
+        'grupos' => 'grupos de puesto',
+        'grupos.*.id' => 'grupo de puesto',
+        'grupos.*.comida_minutos' => 'comida del grupo',
+    ];
 
     public function __construct(private ConfiguracionJornada $configuracion)
     {
@@ -67,15 +94,33 @@ class ConfiguracionJornadaController extends Controller
             ];
         }
 
-        $this->configuracion->guardar($empresaId, $ambito, $request->validate($reglas));
+        $this->configuracion->guardar($empresaId, $ambito, $this->validar($request, $reglas));
 
         return $this->responder($request->user(), $empresaId, $ambito);
+    }
+
+    /**
+     * Valida con textos en español. La respuesta se arma aquí porque el resumen
+     * de Laravel agrega «(and N more errors)»: `message` es el primer error.
+     */
+    private function validar(Request $request, array $reglas): array
+    {
+        $validador = Validator::make($request->all(), $reglas, self::MENSAJES, self::ATRIBUTOS);
+
+        if ($validador->fails()) {
+            throw new ValidationException($validador, response()->json([
+                'message' => $validador->errors()->first(),
+                'errors' => $validador->errors(),
+            ], 422));
+        }
+
+        return $validador->validated();
     }
 
     /** Valida `enterprise_id` y el acceso activo del usuario a esa empresa. */
     private function empresaPedida(Request $request): int
     {
-        $empresaId = (int) $request->validate([
+        $empresaId = (int) $this->validar($request, [
             'enterprise_id' => 'required|integer|exists:enterprises,id',
         ])['enterprise_id'];
 
