@@ -27,8 +27,11 @@ class GruposImportacion
      * @param  list<array<string, mixed>>  $filas  de FilasImportacion::preparar
      * @param  list<string>|null  $elegidos  claves marcadas por el usuario; nulo = las del convenio
      * @param  list<string>  $corregir  claves cuyo emparejamiento guardado pidió cambiar; entran aunque no estén marcadas
-     * @return array{grupos: list<array<string, mixed>>, marcados: array<string, true>, equivalencias: list<array<string, mixed>>, antes: array<string, list<string>>}
-     *         `antes`: por cada grupo corregido, los nombres con los que estaba emparejado
+     * @return array{grupos: list<array<string, mixed>>, marcados: array<string, true>, equivalencias: list<array<string, mixed>>, antes: array<string, list<string>>, resueltos: array<string, array{productor_id: int, variedad_id: int}>}
+     *         `antes`: por cada grupo corregido, los nombres con los que estaba emparejado.
+     *         `resueltos`: productor y variedad de cada grupo para buscarlo en otros convenios (los del convenio si
+     *         está marcado; si no, a los que resuelve, también los de otro solo por nombre). Sin los grupos con
+     *         algún lado sin resolver. No se responde al cliente.
      */
     public function armar(array $filas, ?array $elegidos, array $corregir = []): array
     {
@@ -48,6 +51,7 @@ class GruposImportacion
         $marcados = [];
         $recordar = [];
         $antes = [];
+        $resueltos = [];
 
         foreach (collect($filas)->groupBy('grupo') as $clave => $delGrupo) {
             $clave = (string) $clave;
@@ -105,6 +109,12 @@ class GruposImportacion
             }
 
             if ($marcado) {
+                $resueltos[$clave] = ['productor_id' => (int) $this->convenio->productor_id, 'variedad_id' => (int) $this->convenio->variedad_id];
+            } elseif ($ladoProductor['destino'] !== null && $ladoVariedad['destino'] !== null) {
+                $resueltos[$clave] = ['productor_id' => $ladoProductor['destino'], 'variedad_id' => $ladoVariedad['destino']];
+            }
+
+            if ($marcado) {
                 $marcados[$clave] = true;
                 if ($textoProductor !== null) {
                     $this->recordar($recordar, 'productor', $textoProductor, $this->convenio->productor_id);
@@ -129,7 +139,10 @@ class GruposImportacion
             ];
         }
 
-        return ['grupos' => $grupos, 'marcados' => $marcados, 'equivalencias' => array_values($recordar), 'antes' => $antes];
+        return [
+            'grupos' => $grupos, 'marcados' => $marcados, 'equivalencias' => array_values($recordar),
+            'antes' => $antes, 'resueltos' => $resueltos,
+        ];
     }
 
     /**
@@ -141,7 +154,8 @@ class GruposImportacion
      * @param  array<int, string>  $existentes  id => nombre de los registros vivos
      * @param  list<int>  $porNombre  con los que se resuelve
      * @param  list<int>  $enCatalogo  los de ese nombre en toda la empresa (en variedades, de cualquier cultivo)
-     * @return array{id: ?int, otro: ?string, otro_por_nombre: bool}
+     * @return array{id: ?int, otro: ?string, otro_por_nombre: bool, destino: ?int}
+     *         `destino`: el registro al que apunta (el resuelto o, si no resuelve, el de otro por nombre)
      */
     private function lado(?int $equivalencia, array $existentes, array $porNombre, array $enCatalogo, int $delConvenio): array
     {
@@ -154,6 +168,7 @@ class GruposImportacion
             'id' => $id,
             'otro' => $otro === null || $otro === $delConvenio ? null : ($existentes[$otro] ?? "#{$otro}"),
             'otro_por_nombre' => $otroPorNombre,
+            'destino' => $otro,
         ];
     }
 
@@ -180,8 +195,8 @@ class GruposImportacion
      * Es corregible un grupo de otro cuando ningún lado es de otro por nombre: cada lado que apunta a
      * otro registro lo hace solo por una equivalencia guardada.
      *
-     * @param  array{id: ?int, otro: ?string, otro_por_nombre: bool}  $productor
-     * @param  array{id: ?int, otro: ?string, otro_por_nombre: bool}  $variedad
+     * @param  array{id: ?int, otro: ?string, otro_por_nombre: bool, destino: ?int}  $productor
+     * @param  array{id: ?int, otro: ?string, otro_por_nombre: bool, destino: ?int}  $variedad
      * @return array{0: string, 1: ?string, 2: bool} [estado, motivo, corregible]
      */
     private function estado(array $productor, array $variedad): array

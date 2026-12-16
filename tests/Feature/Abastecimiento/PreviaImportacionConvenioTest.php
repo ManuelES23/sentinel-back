@@ -196,7 +196,7 @@ class PreviaImportacionConvenioTest extends TestCase
         $this->assertSame(80, $otro['cajas']);
 
         $this->assertSame([
-            'filas' => 7, 'ignoradas_tipo' => 3, 'ignoradas_otro' => 2, 'incluidas' => 2, 'nuevas' => 1,
+            'filas' => 7, 'ignoradas_tipo' => 3, 'ignoradas_otro' => 2, 'en_otro_convenio' => 0, 'apartadas' => 0, 'incluidas' => 2, 'nuevas' => 1,
             'ya_registradas' => 0, 'con_error' => 0, 'calibres_pendientes' => 0, 'cajas_nuevas' => 385,
         ], $r['resumen']);
         $this->assertSame(['Calibre 10', 'Calibre 12'], array_column($r['calibres'], 'texto'));

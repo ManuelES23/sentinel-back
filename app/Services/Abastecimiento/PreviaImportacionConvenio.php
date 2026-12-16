@@ -10,7 +10,8 @@ use Illuminate\Validation\ValidationException;
 /**
  * Vista previa de la importación del Excel de recepción a UN convenio. No escribe nada.
  * Reparte el trabajo: FilasImportacion (cada renglón), GruposImportacion (qué es del convenio),
- * CalibresImportacion (emparejar calibres) y RecepcionesImportacion (agrupar y validar).
+ * OtrosConveniosImportacion (filas de otro convenio), CalibresImportacion (emparejar calibres) y
+ * RecepcionesImportacion (agrupar y validar).
  * El número de consultas no depende de cuántas filas o recepciones traiga el archivo.
  */
 class PreviaImportacionConvenio
@@ -22,7 +23,10 @@ class PreviaImportacionConvenio
     /** Avisos que se listan uno por uno de cada tipo; el resto se resume en una línea. */
     private const MAX_AVISOS = 5;
 
-    public function __construct(private EquivalenciasImportacion $equivalencias) {}
+    public function __construct(
+        private EquivalenciasImportacion $equivalencias,
+        private OtrosConveniosImportacion $otrosConvenios,
+    ) {}
 
     /**
      * @param  array{filas: list<array<string, mixed>>, ignoradas_tipo: int, tiene_calibre: bool}  $lectura  de LectorExcelRecepcion::leer
@@ -51,7 +55,12 @@ class PreviaImportacionConvenio
         $filas = FilasImportacion::preparar($lectura['filas'], $usaCalibres);
         $grupos = (new GruposImportacion($convenio, $guardadas))
             ->armar($filas, $elecciones['grupos'] ?? null, $elecciones['corregir'] ?? []);
-        $incluidas = array_values(array_filter($filas, fn (array $f) => isset($grupos['marcados'][$f['grupo']])));
+        // Las filas marcadas fuera de la vigencia que otro convenio cubre se apartan: son de allá (§6.5).
+        $otros = $this->otrosConvenios->buscar($convenio, $filas, $grupos['resueltos'], $grupos['marcados']);
+        $incluidas = array_values(array_filter(
+            $filas,
+            fn (array $f) => isset($grupos['marcados'][$f['grupo']]) && ! isset($otros['apartadas'][$f['fila']]),
+        ));
 
         // En un convenio sin calibres no hay nada que emparejar (y cualquier elección es ajena a él).
         $calibres = (new CalibresImportacion($convenio->variedad_id, $pactados, $guardadas['calibre'][$convenio->variedad_id] ?? []))
@@ -74,8 +83,12 @@ class PreviaImportacionConvenio
         $resumen = [
             'filas' => count($filas) + $lectura['ignoradas_tipo'],
             'ignoradas_tipo' => $lectura['ignoradas_tipo'],
-            // Todo grupo sin marcar: de otro o sin reconocer.
+            // Todo grupo sin marcar (de otro o sin reconocer) y las filas apartadas a otro convenio.
             'ignoradas_otro' => count($filas) - count($incluidas),
+            // Filas distintas que salen en `otros_convenios` (una fila cubierta por dos cuenta una vez).
+            'en_otro_convenio' => $otros['en_otro_convenio'],
+            // Filas de grupos marcados que se apartaron a otro convenio (ya cuentan en `ignoradas_otro`).
+            'apartadas' => count($otros['apartadas']),
             'incluidas' => count($incluidas),
             'nuevas' => count($nuevas),
             'ya_registradas' => $porEstado['ya_registrada'] ?? 0,
@@ -98,6 +111,7 @@ class PreviaImportacionConvenio
             'tipo_carga_id' => $tipo,
             'recepciones' => $recepciones,
             'errores_filas' => $erroresFilas,
+            'otros_convenios' => $otros['otros_convenios'],
             'resumen' => $resumen,
             'advertencias' => array_merge(
                 $this->cambiosDeEmparejamiento($grupos['grupos'], $grupos['antes']),
