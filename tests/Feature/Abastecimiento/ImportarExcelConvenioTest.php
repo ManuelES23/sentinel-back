@@ -252,7 +252,7 @@ class ImportarExcelConvenioTest extends TestCase
             ->assertJsonPath('data.recepciones.0.ticket', 'TAV-001-FL');
         $this->assertSame([
             'convenio', 'grupos', 'calibres', 'opciones_calibre', 'tipos_carga', 'tipo_carga_id', 'recepciones',
-            'errores_filas', 'resumen', 'advertencias', 'pendientes', 'puede_importar',
+            'errores_filas', 'otros_convenios', 'resumen', 'advertencias', 'pendientes', 'puede_importar',
         ], array_keys($r->json('data')));
         $this->assertSame($antes, $this->huella());
         Event::assertNotDispatched(AbastecimientoUpdated::class);
@@ -698,5 +698,30 @@ class ImportarExcelConvenioTest extends TestCase
 
             return true;
         });
+    }
+
+    public function test_las_filas_fuera_de_fechas_de_otro_convenio_se_apartan_tambien_al_importar(): void
+    {
+        $this->convenio->update(['fecha_inicio' => '2026-11-03']);
+        $anterior = $this->crearConvenio($this->sbp, $this->datosConvenio([
+            'fecha_inicio' => '2026-10-20', 'fecha_fin' => '2026-11-02', 'metas' => [],
+        ]));
+        $filas = [
+            $this->renglon('TAV-001-FL', '10´s', 100, '11/2/2026'),
+            $this->renglon('TAV-002-FL', '10´s', 30, '11/5/2026'),
+        ];
+
+        $this->previa($filas, $this->elecciones())->assertOk()
+            ->assertJsonPath('data.puede_importar', true)
+            ->assertJsonPath('data.resumen.en_otro_convenio', 1)
+            ->assertJsonPath('data.otros_convenios.0.convenio_id', $anterior->id)
+            ->assertJsonPath('data.otros_convenios.0.folio', $anterior->folio)
+            ->assertJsonPath('data.otros_convenios.0.cajas', 100)
+            ->assertJsonPath('data.otros_convenios.0.importable', true);
+
+        $this->importar($filas, $this->elecciones())->assertCreated()
+            ->assertJsonPath('data.importadas', 1);
+        $this->assertSame(['TAV-002-FL'], Recepcion::where('convenio_id', $this->convenio->id)->pluck('ticket_proveedor')->all());
+        $this->assertSame(0, Recepcion::where('ticket_proveedor', 'TAV-001-FL')->count());
     }
 }
