@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\CreatesSfPersonalFixtures;
 use Tests\TestCase;
 
@@ -115,8 +116,9 @@ class SfAttendanceImportTest extends TestCase
 
     public function test_no_carga_empleados_de_otra_empresa(): void
     {
-        [, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
+        [$user, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
         [, $otra] = $this->createAuthenticatedUserWithEnterprise();
+        Sanctum::actingAs($user);
         $ajeno = $this->createSfEmployee($otra->id, ['checker_key' => '77']);
 
         $this->post(self::URL, [
