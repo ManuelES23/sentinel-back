@@ -18,6 +18,7 @@ use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\CreatesRhFixtures;
 use Tests\Concerns\CreatesSfPersonalFixtures;
+use Tests\Concerns\OtorgaPermisos;
 use Tests\TestCase;
 
 /** Fotos del biométrico en el reporte de checador (RH y SF) y sus miniaturas. */
@@ -25,6 +26,7 @@ class FotosReporteChecadorTest extends TestCase
 {
     use CreatesRhFixtures;
     use CreatesSfPersonalFixtures;
+    use OtorgaPermisos;
     use RefreshDatabase;
 
     private const SF = '/api/splendidfarms/administration/personal/asistencia';
@@ -41,6 +43,17 @@ class FotosReporteChecadorTest extends TestCase
         $this->travelTo('2026-12-04 12:00:00');
         Storage::fake('local');
         [$this->user, $this->empresa] = $this->createAuthenticatedUserWithEnterprise();
+        $this->permisoDeAsistencia();
+    }
+
+    /** Ver las dos pantallas de Asistencia: el permiso de RH vive en la empresa corporativa. */
+    private function permisoDeAsistencia(): void
+    {
+        $corporativo = Enterprise::create([
+            'name' => 'Grupo Esplendido', 'slug' => 'grupoesplendido', 'description' => 'x', 'is_active' => true,
+        ]);
+        $this->otorgarPermisoEn($this->user, $this->empresa, 'administration', 'personal', 'asistencia', 'view');
+        $this->otorgarPermisoEn($this->user, $corporativo, 'rh', 'asistencia', 'registros', 'view');
     }
 
     // ── Fixtures ─────────────────────────────────────────
@@ -286,7 +299,7 @@ class FotosReporteChecadorTest extends TestCase
         $this->registro($empleado, '2026-12-01', '2026-12-01 07:00:00', null);
         $check = $this->checada($empleado, 'check_in', '2026-12-01 07:00:00');
 
-        $this->assertSame(['id' => null, 'estado' => 'sin_acceso'], $this->dia($empleado, '2026-12-01')['foto_entrada']);
+        $this->getJson($this->urlReporte('sf', '2026-12-01', '2026-12-01', $ajena))->assertForbidden();
         $this->assertSame([['id' => $check->id, 'uri' => null]], $this->miniaturas('sf', [$check->id]));
     }
 
@@ -298,7 +311,11 @@ class FotosReporteChecadorTest extends TestCase
         $check = $this->checada($empleado, 'check_in', '2026-12-01 07:00:00');
         UserEnterpriseAccess::where('user_id', $this->user->id)->update(['is_active' => false]);
 
-        $this->assertSame('sin_acceso', $this->dia($empleado, '2026-12-01')['foto_entrada']['estado']);
+        if ($ambito === 'sf') {
+            $this->getJson($this->urlReporte('sf', '2026-12-01', '2026-12-01'))->assertForbidden();
+        } else {
+            $this->assertSame('sin_acceso', $this->dia($empleado, '2026-12-01')['foto_entrada']['estado']);
+        }
         $this->assertSame([['id' => $check->id, 'uri' => null]], $this->miniaturas($ambito, [$check->id]));
     }
 

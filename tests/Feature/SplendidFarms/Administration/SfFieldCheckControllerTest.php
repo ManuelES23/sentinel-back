@@ -10,11 +10,12 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\CreatesSfPersonalFixtures;
+use Tests\Concerns\OtorgaPermisos;
 use Tests\TestCase;
 
 class SfFieldCheckControllerTest extends TestCase
 {
-    use RefreshDatabase, CreatesSfPersonalFixtures;
+    use RefreshDatabase, CreatesSfPersonalFixtures, OtorgaPermisos;
 
     /**
      * Requiere que el test que la llama haya invocado Storage::fake('local') PRIMERO —
@@ -683,6 +684,7 @@ class SfFieldCheckControllerTest extends TestCase
     {
         Storage::fake('local');
         [$user, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
+        $this->otorgarPermisoEn($user, $enterprise, 'administration', 'personal', 'revision-asistencia', 'view');
         $path = 'private/sf-field-checks-evidence/' . uniqid() . '.jpg';
         Storage::disk('local')->put($path, 'fake-jpeg-bytes');
         $check = $this->makeCheckDirectly(null, $user->id, [
@@ -718,6 +720,7 @@ class SfFieldCheckControllerTest extends TestCase
     public function test_evidence_photo_returns_404_when_already_purged(): void
     {
         [$user, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
+        $this->otorgarPermisoEn($user, $enterprise, 'administration', 'personal', 'revision-asistencia', 'view');
         $check = $this->makeCheckDirectly(null, $user->id, [
             'enterprise_id' => $enterprise->id,
             'verification_status' => 'no_template',

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\SplendidFarms\Administration;
 use App\Http\Controllers\Controller;
 use App\Models\SfFieldCheck;
 use App\Services\AttendanceConsolidationService;
+use App\Support\AccesoFotosAsistencia;
 use App\Services\SplendidFarms\ChecadorCampo\PaqueteCuadrillaSf;
 use App\Services\SplendidFarms\ChecadorCampo\DepuradorIntentosCampo;
 use App\Services\SplendidFarms\ChecadorCampo\RegistradorChequeosCampo;
@@ -211,6 +212,11 @@ class SfFieldCheckController extends Controller
     public function evidencePhoto(Request $request, SfFieldCheck $fieldCheck)
     {
         $this->authorizeEnterpriseAccess($request, (int) $fieldCheck->enterprise_id);
+        abort_unless(
+            AccesoFotosAsistencia::permite($request->user(), 'sf', (int) $fieldCheck->enterprise_id),
+            403,
+            'No tienes permiso de Asistencia para ver las fotos.'
+        );
 
         if (! $fieldCheck->evidence_photo_path || ! Storage::disk('local')->exists($fieldCheck->evidence_photo_path)) {
             abort(404, 'La foto de evidencia ya no está disponible.');

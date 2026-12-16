@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Asistencia;
 use App\Http\Controllers\Controller;
 use App\Services\RH\FotosChecadas;
 use App\Services\ThumbnailService;
+use App\Support\AccesoFotosAsistencia;
 use App\Traits\AuthorizesEnterpriseAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -38,7 +39,11 @@ class MiniaturasChecadasController extends Controller
         string $ambito,
     ): JsonResponse {
         $ids = $this->ids($request);
-        $rutas = $fotos->rutas($ambito, $ids, $this->enterpriseIdsWithAccess($request));
+        $empresas = array_values(array_filter(
+            $this->enterpriseIdsWithAccess($request),
+            fn ($empresaId) => AccesoFotosAsistencia::permite($request->user(), $ambito, (int) $empresaId),
+        ));
+        $rutas = $fotos->rutas($ambito, $ids, $empresas);
 
         return response()->json([
             'success' => true,

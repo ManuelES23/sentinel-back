@@ -12,11 +12,12 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesRhFixtures;
+use Tests\Concerns\OtorgaPermisos;
 use Tests\TestCase;
 
 class TimeClockCheckControllerTest extends TestCase
 {
-    use RefreshDatabase, CreatesRhFixtures;
+    use RefreshDatabase, CreatesRhFixtures, OtorgaPermisos;
 
     protected function tearDown(): void
     {
@@ -304,7 +305,11 @@ class TimeClockCheckControllerTest extends TestCase
 
     public function test_evidence_photo_of_a_deleted_employee_is_served(): void
     {
-        [, $enterprise] = $this->createAuthenticatedRhUser();
+        [$user, $enterprise] = $this->createAuthenticatedRhUser();
+        $corporativo = Enterprise::create([
+            'name' => 'Grupo Esplendido', 'slug' => 'grupoesplendido', 'description' => 'x', 'is_active' => true,
+        ]);
+        $this->otorgarPermisoEn($user, $corporativo, 'rh', 'asistencia', 'registros', 'view');
         $check = $this->checadaConFotoDeBaja($enterprise->id);
 
         $response = $this->get("/api/grupoesplendido/rh/asistencia/checador/{$check->id}/evidence-photo");

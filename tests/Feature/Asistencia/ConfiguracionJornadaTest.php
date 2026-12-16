@@ -2,28 +2,25 @@
 
 namespace Tests\Feature\Asistencia;
 
-use App\Models\Application;
 use App\Models\AsistenciaJornadaConfig;
 use App\Models\Enterprise;
-use App\Models\Module;
 use App\Models\SfPositionGroup;
-use App\Models\Submodule;
-use App\Models\SubmodulePermissionType;
 use App\Models\User;
 use App\Models\UserEnterpriseAccess;
-use App\Models\UserSubmodulePermission;
 use App\Services\RH\ConfiguracionJornada;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\CreatesRhFixtures;
 use Tests\Concerns\CreatesSfPersonalFixtures;
+use Tests\Concerns\OtorgaPermisos;
 use Tests\TestCase;
 
 class ConfiguracionJornadaTest extends TestCase
 {
     use CreatesRhFixtures;
     use CreatesSfPersonalFixtures;
+    use OtorgaPermisos;
     use RefreshDatabase;
 
     private const SF = '/api/splendidfarms/administration/personal/asistencia/configuracion-jornada';
@@ -372,27 +369,5 @@ class ConfiguracionJornadaTest extends TestCase
     private function permisoSf(User $user, Enterprise $empresa): void
     {
         $this->otorgarPermisoEn($user, $empresa, 'administration', 'personal', 'asistencia', 'edit');
-    }
-
-    /** Equivalente de CreatesComprasFixtures::otorgarPermiso con la empresa explícita. */
-    private function otorgarPermisoEn(User $user, Enterprise $empresa, string $app, string $modulo, string $sub, string $slug): void
-    {
-        $aplicacion = Application::firstOrCreate(
-            ['enterprise_id' => $empresa->id, 'slug' => $app],
-            ['name' => Str::headline($app), 'path' => "/{$empresa->slug}/$app", 'description' => $app],
-        );
-        $mod = Module::firstOrCreate(['application_id' => $aplicacion->id, 'slug' => $modulo], ['name' => Str::headline($modulo)]);
-        $submodulo = Submodule::firstOrCreate(['module_id' => $mod->id, 'slug' => $sub], ['name' => Str::headline($sub)]);
-        $tipo = SubmodulePermissionType::firstOrCreate(
-            ['submodule_id' => $submodulo->id, 'slug' => $slug],
-            ['name' => Str::headline($slug), 'is_active' => true],
-        );
-
-        UserSubmodulePermission::create([
-            'user_id' => $user->id,
-            'submodule_id' => $submodulo->id,
-            'permission_type_id' => $tipo->id,
-            'is_granted' => true,
-        ]);
     }
 }
