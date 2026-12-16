@@ -7,12 +7,15 @@ use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Services\AttendanceSpreadsheetService;
 use App\Services\RH\ReporteChecador;
+use App\Traits\AuthorizesEnterpriseAccess;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class AttendanceController extends Controller
 {
+    use AuthorizesEnterpriseAccess;
+
     public function __construct(private readonly AttendanceSpreadsheetService $spreadsheetService)
     {
     }
@@ -351,7 +354,11 @@ class AttendanceController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => $reporte->grupoEsplendido($datos['desde'], $datos['hasta']),
+            'data' => $reporte->grupoEsplendido(
+                $datos['desde'],
+                $datos['hasta'],
+                $this->enterpriseIdsWithAccess($request),
+            ),
         ]);
     }
 

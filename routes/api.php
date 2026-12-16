@@ -465,6 +465,7 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::get('reporte-checador', [App\Http\Controllers\Api\SplendidFarms\Administration\SfAttendanceController::class, 'checkerReport']);
                     Route::get('configuracion-jornada', [App\Http\Controllers\Api\Asistencia\ConfiguracionJornadaController::class, 'mostrar'])->defaults('ambito', 'sf');
                     Route::put('configuracion-jornada', [App\Http\Controllers\Api\Asistencia\ConfiguracionJornadaController::class, 'guardar'])->defaults('ambito', 'sf');
+                    Route::get('fotos-miniatura', App\Http\Controllers\Api\Asistencia\MiniaturasChecadasController::class)->defaults('ambito', 'sf');
                     Route::post('importar-excel', [App\Http\Controllers\Api\SplendidFarms\Administration\SfAttendanceController::class, 'importExcel']);
                     Route::get('nomina-resumen', [App\Http\Controllers\Api\SplendidFarms\Administration\SfAttendanceController::class, 'payrollSummary']);
                     Route::get('puestos-del-dia', [App\Http\Controllers\Api\SplendidFarms\Administration\SfAttendanceController::class, 'dailyPositions']);
@@ -1106,6 +1107,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::get('reporte-checador', [App\Http\Controllers\Api\GrupoEsplendido\RH\AttendanceController::class, 'checkerReport']);
                 Route::get('configuracion-jornada', [App\Http\Controllers\Api\Asistencia\ConfiguracionJornadaController::class, 'mostrar'])->defaults('ambito', 'rh');
                 Route::put('configuracion-jornada', [App\Http\Controllers\Api\Asistencia\ConfiguracionJornadaController::class, 'guardar'])->defaults('ambito', 'rh');
+                Route::get('fotos-miniatura', App\Http\Controllers\Api\Asistencia\MiniaturasChecadasController::class)->defaults('ambito', 'rh');
                 Route::post('importar-excel', [App\Http\Controllers\Api\GrupoEsplendido\RH\AttendanceController::class, 'importExcel']);
                 Route::get('nomina-resumen', [App\Http\Controllers\Api\GrupoEsplendido\RH\AttendanceController::class, 'payrollSummary']);
             });

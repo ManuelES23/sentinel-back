@@ -52,7 +52,7 @@ class SfReporteChecadorTest extends TestCase
         $this->assertSame('SELECCIÓN', $empleados[0]['puesto']);
         $this->assertSame('temporary', $empleados[0]['tipo']);
         $this->assertSame(
-            ['fecha' => '2026-12-01', 'entrada' => '06:30', 'salida' => '15:45', 'horas' => '9:15', 'extra' => '1:15'],
+            ['fecha' => '2026-12-01', 'entrada' => '06:30', 'salida' => '15:45', 'horas' => '9:15', 'extra' => '1:15', 'foto_entrada' => null, 'foto_salida' => null],
             $empleados[0]['dias'][1],
         );
     }
@@ -93,7 +93,7 @@ class SfReporteChecadorTest extends TestCase
             ->json('data.empleados.0.dias.0');
 
         $this->assertSame(
-            ['fecha' => '2026-12-01', 'entrada' => '06:50', 'salida' => 'NO CHECÓ', 'horas' => '0:00', 'extra' => '0:00'],
+            ['fecha' => '2026-12-01', 'entrada' => '06:50', 'salida' => 'NO CHECÓ', 'horas' => '0:00', 'extra' => '0:00', 'foto_entrada' => null, 'foto_salida' => null],
             $dia,
         );
     }
