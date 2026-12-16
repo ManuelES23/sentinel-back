@@ -1301,3 +1301,24 @@ Un tráiler puede empezar a cargar en el empaque A y terminar en B, y sale como 
 - **Dashboard de Empaque** con `entity_id`: embarques por el empaque que cierra; pallets y kg por el empaque de carga del renglón.
 - **Orden de bloqueo** (todo el módulo): primero la fila del pre-embarque, luego los pallets en id ascendente.
 - **Deploy**: 1 migración por `--path` (`database/migrations/2026_12_07_200000_add_carga_por_empaque_to_embarques.php`) ANTES de publicar el front.
+
+## Asistencia · Reporte con fotos y horas extra (2026-12-16)
+
+Amplía la pestaña «Reporte» de Asistencia SF y RH: columnas «Horas extra» y «Foto» y «Configuración de jornada». Spec y plan: `docs/superpowers/{specs/2026-12-16-asistencia-reporte-fotos-horas-extra-design.md,plans/2026-12-16-asistencia-reporte-fotos-horas-extra.md}` del repo externo. Solo es del reporte: no escribe `attendance_records.overtime_hours` ni toca la nómina.
+
+- **Cálculo** (`Services/RH/JornadaAsistencia`, en minutos, sin segundos): horas = salida − entrada − comida (la comida solo se resta si el bruto es **estrictamente mayor** que el umbral; salir justo en el umbral cuenta más horas que un minuto después: así es la regla aprobada). Extra = horas − jornada, nunca negativo. Sin las dos checadas no hay extra.
+- **Jornada**: domingo y festivo (`EmpresaDeFestivos`) = 0 (todo es extra). RH: duración del horario del día menos la comida (`HorarioEmpleado`: propio → predeterminado de su empresa; también lo usa `WorkingDaysCalculator`); día vacío en el horario = 0; sin horario (lunes a sábado) = celda «SIN HORARIO». SF: jornada fija configurable (8 h, lunes a sábado).
+- **Comida**: RH, la general de la empresa del empleado. SF, la del grupo del puesto **de ese día** (`sf_position_assignments`; si no hay, el puesto del alta, solo en permanentes); grupo sin fila o sin puesto = la general; 0 = sin comida. La columna «Puesto» sigue siendo el del alta.
+- **Sin configuración guardada**: comida vacía (las horas salen como antes), umbral 6 h, 8 h lunes a sábado. Cambiarla recalcula también días pasados.
+- **Tablas** (migración `2026_12_16_100000`): `asistencia_jornada_configs` (única por `enterprise_id` + `ambito` `sf|rh`) y `asistencia_jornada_grupos` (comida por `sf_position_group_id`). Las dos con `Loggable`. Al guardar en SF con `grupos`, se borra la comida de todo grupo ausente o en null (también la de los desactivados, que la pantalla no manda).
+- **Endpoints**, iguales bajo `splendidfarms/administration/personal/asistencia` y `grupoesplendido/rh/asistencia` (el ámbito lo fija la ruta):
+  - `GET|PUT configuracion-jornada` (`enterprise_id`) → `data {config, grupos (SF) | empresas (RH), puede_editar}`.
+  - `GET fotos-miniatura?ids=1,2` (máx. 100, ids de `sf_field_checks` o `time_clock_checks`) → `data [{id, uri|null}]`, JPEG de 96 px como data URI.
+  - `GET reporte-checador` agrega por día `extra`, `foto_entrada`, `foto_salida` (`null` = sin foto, o `{id, estado: disponible|vencida|sin_acceso}`). La foto grande usa los `evidence-photo` de siempre (el de RH ahora también abre la de un empleado dado de baja).
+- **Qué foto** (`FotosChecadas`): solo checadas `verified|manually_approved`; la del mismo minuto que la hora mostrada y, si no hay, la primera entrada / última salida del día de esa hora. «vencida» = sin archivo y más vieja que `BIOMETRICS_EVIDENCE_RETENTION_DAYS` (90).
+- **Acceso** (todo con `auth:sanctum` y `user_enterprise_access.is_active`; no mira `expires_at`):
+  - Fotos: SF por la empresa de la checada, RH por la del empleado. Sin acceso: «sin_acceso» en el reporte y `uri: null` en miniaturas (igual que un id inexistente). Las miniaturas no piden permiso de submódulo ni tienen throttle (pendiente de decidir).
+  - Configuración: leer exige acceso a la empresa; guardar, además, superadmin o `asistencia.edit` (SF, en esa empresa) / `rh/asistencia/registros.edit` (RH, **en la empresa corporativa** `grupoesplendido`). El superadmin también necesita la fila de acceso.
+  - Las filas y horas del reporte no cambiaron de acceso: el de RH lista todas las empresas y el de SF no verifica acceso a la `enterprise_id` pedida.
+- **Despliegue (manual): back antes que el front.** `git pull` → `php artisan migrate --path=database/migrations/2026_12_16_100000_create_asistencia_jornada_tables.php` **justo después** (sin la tabla, `reporte-checador` da 500) → `php artisan optimize:clear`. Requiere GD (sin ella las miniaturas dan 500 y la celda dice «sin foto»). Sin colas. Detalle: `docs/superpowers/plans/2026-12-16-asistencia-reporte-fotos-horas-extra-deploy.md` del repo externo.
+- **Pruebas**: `tests/Unit/RH/JornadaAsistenciaTest`, `tests/Feature/Asistencia/{ConfiguracionJornadaTest,FotosReporteChecadorTest}`, `tests/Feature/GrupoEsplendido/RH/{ReporteChecadorTest,HorarioEmpleadoTest,TimeClockCheckControllerTest}`, `tests/Feature/SplendidFarms/Administration/SfReporteChecadorTest`. Correr por carpetas (la suite completa se queda sin memoria).
