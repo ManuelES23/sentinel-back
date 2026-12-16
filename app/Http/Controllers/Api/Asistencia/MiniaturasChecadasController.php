@@ -46,7 +46,7 @@ class MiniaturasChecadasController extends Controller
                 'id' => $id,
                 'uri' => isset($rutas[$id]) ? $miniaturas->makeThumbnailDataUri($rutas[$id], self::LADO) : null,
             ], $ids),
-        ]);
+        ])->header('Cache-Control', 'no-store, private');
     }
 
     /** @return int[] los de `?ids=1,2,3`, sin repetidos */

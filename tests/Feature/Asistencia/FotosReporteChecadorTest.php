@@ -316,6 +316,10 @@ class FotosReporteChecadorTest extends TestCase
 
         $data = $this->miniaturas($ambito, [$dos->id, $uno->id, $deBaja->id]);
 
+        // Biometría: ni el navegador ni un intermediario deben guardarlas.
+        $this->getJson(($ambito === 'sf' ? self::SF : self::RH) . '/fotos-miniatura?ids=' . $uno->id)
+            ->assertHeader('Cache-Control', 'no-store, private');
+
         $this->assertSame([$dos->id, $uno->id, $deBaja->id], array_column($data, 'id'));
         foreach ($data as $foto) {
             $this->assertStringStartsWith('data:image/jpeg;base64,', (string) $foto['uri']);
