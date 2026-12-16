@@ -9,6 +9,7 @@ use App\Models\TimeClockCheck;
 use App\Models\UserEnterpriseAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Concerns\CreatesRhFixtures;
 use Tests\TestCase;
@@ -284,5 +285,42 @@ class TimeClockCheckControllerTest extends TestCase
             ->first();
         $this->assertNotNull($record);
         $this->assertTrue($record->check_in->equalTo($pastCheckedAt));
+    }
+
+    /** @return TimeClockCheck checada con foto de un empleado ya dado de baja (borrado lógico) */
+    private function checadaConFotoDeBaja(int $enterpriseId): TimeClockCheck
+    {
+        Storage::fake('local');
+        Storage::disk('local')->put('evidencias/baja.jpg', 'jpeg-de-prueba');
+        $employee = $this->createEmployee($enterpriseId);
+        $check = $this->makeCheckDirectly($employee->id, [
+            'verification_status' => TimeClockCheck::STATUS_VERIFIED,
+            'evidence_photo_path' => 'evidencias/baja.jpg',
+        ]);
+        $employee->delete();
+
+        return $check;
+    }
+
+    public function test_evidence_photo_of_a_deleted_employee_is_served(): void
+    {
+        [, $enterprise] = $this->createAuthenticatedRhUser();
+        $check = $this->checadaConFotoDeBaja($enterprise->id);
+
+        $response = $this->get("/api/grupoesplendido/rh/asistencia/checador/{$check->id}/evidence-photo");
+
+        $response->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->assertSame('jpeg-de-prueba', $response->streamedContent());
+    }
+
+    public function test_evidence_photo_of_a_deleted_employee_requires_enterprise_access(): void
+    {
+        [$user] = $this->createAuthenticatedRhUser();
+        [, $otherEnterprise] = $this->createAuthenticatedRhUser();
+        $check = $this->checadaConFotoDeBaja($otherEnterprise->id);
+        \Laravel\Sanctum\Sanctum::actingAs($user);
+
+        $this->getJson("/api/grupoesplendido/rh/asistencia/checador/{$check->id}/evidence-photo")
+            ->assertForbidden();
     }
 }

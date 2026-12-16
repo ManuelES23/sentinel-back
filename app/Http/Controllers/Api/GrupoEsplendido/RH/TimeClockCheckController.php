@@ -146,7 +146,8 @@ class TimeClockCheckController extends Controller
      */
     public function evidencePhoto(Request $request, TimeClockCheck $timeClockCheck)
     {
-        $employee = Employee::findOrFail($timeClockCheck->employee_id);
+        // Con los dados de baja: el reporte de checador los sigue mostrando.
+        $employee = Employee::withTrashed()->findOrFail($timeClockCheck->employee_id);
         $this->authorizeEnterpriseAccess($request, (int) $employee->enterprise_id);
 
         if (! $timeClockCheck->evidence_photo_path || ! Storage::disk('local')->exists($timeClockCheck->evidence_photo_path)) {

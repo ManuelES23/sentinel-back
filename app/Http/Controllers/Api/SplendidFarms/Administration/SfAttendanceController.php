@@ -11,12 +11,15 @@ use App\Services\RH\ReporteChecador;
 use App\Services\SplendidFarms\SfAttendanceImportService;
 use App\Services\SplendidFarms\SfDailyPositionService;
 use App\Services\SplendidFarms\SfPayrollCalculator;
+use App\Traits\AuthorizesEnterpriseAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class SfAttendanceController extends Controller
 {
+    use AuthorizesEnterpriseAccess;
+
     public function __construct(
         private readonly AttendanceSpreadsheetService $spreadsheetService,
         private readonly SfAttendanceImportService $importService,
@@ -35,7 +38,12 @@ class SfAttendanceController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => $reporte->splendidFarms($datos['desde'], $datos['hasta'], (int) $datos['enterprise_id']),
+            'data' => $reporte->splendidFarms(
+                $datos['desde'],
+                $datos['hasta'],
+                (int) $datos['enterprise_id'],
+                $this->enterpriseIdsWithAccess($request),
+            ),
         ]);
     }
 

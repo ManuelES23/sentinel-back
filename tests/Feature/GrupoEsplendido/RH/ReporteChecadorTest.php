@@ -8,7 +8,10 @@ use App\Models\EmployeeIncident;
 use App\Models\Enterprise;
 use App\Models\Holiday;
 use App\Models\IncidentType;
+use App\Models\WorkSchedule;
+use App\Services\RH\ConfiguracionJornada;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\Concerns\CreatesRhFixtures;
 use Tests\TestCase;
 
@@ -243,6 +246,131 @@ class ReporteChecadorTest extends TestCase
         $celdas = $this->celdas($conExcepcion);
         $this->assertSame('NO CHECÓ', $celdas['2026-11-30']['entrada']);
         $this->assertSame('FESTIVO', $celdas['2026-12-01']['entrada']);
+    }
+
+    /** Horario de lunes a domingo 08:00–18:00. */
+    private function horario(): WorkSchedule
+    {
+        $dias = [];
+        foreach (WorkSchedule::DAYS as $dia) {
+            $dias[$dia . '_start'] = '08:00';
+            $dias[$dia . '_end'] = '18:00';
+        }
+
+        return WorkSchedule::create(['name' => 'Corrido', 'is_active' => true] + $dias);
+    }
+
+    private function comida(int $minutos): void
+    {
+        app(ConfiguracionJornada::class)->guardar($this->empresaId, 'rh', [
+            'comida_minutos' => $minutos,
+            'umbral_comida_minutos' => 360,
+            'jornada_minutos' => 480,
+            'dias_jornada' => [1, 2, 3, 4, 5, 6],
+        ]);
+    }
+
+    // Domingo 29 de noviembre a viernes 4.
+    private const CON_DOMINGO = '?desde=2026-11-29&hasta=2026-12-04';
+
+    public function test_horas_descuentan_comida_y_calculan_extra_contra_el_horario(): void
+    {
+        $this->comida(60);
+        $empleado = $this->empleado(['work_schedule_id' => $this->horario()->id]);
+        $this->registro($empleado, '2026-11-30', '08:00', '19:30');
+
+        $celda = $this->celdas($empleado)['2026-11-30'];
+        $this->assertSame('10:30', $celda['horas']);
+        $this->assertSame('1:30', $celda['extra']);
+    }
+
+    public function test_domingo_y_festivo_todo_es_extra(): void
+    {
+        $this->comida(60);
+        $empleado = $this->empleado(['work_schedule_id' => $this->horario()->id]);
+        $this->festivo('2026-12-01', $this->empresaId);
+        $this->registro($empleado, '2026-11-29', '09:00', '13:00');
+        $this->registro($empleado, '2026-12-01', '09:00', '13:00');
+
+        $celdas = $this->celdas($empleado, self::CON_DOMINGO);
+        $this->assertSame('4:00', $celdas['2026-11-29']['extra']);
+        $this->assertSame('4:00', $celdas['2026-12-01']['extra']);
+    }
+
+    public function test_sin_horario_dice_sin_horario(): void
+    {
+        $empleado = $this->empleado();
+        $this->registro($empleado, '2026-11-29', '09:00', '13:00');
+        $this->registro($empleado, '2026-12-01', '09:00', '13:00');
+        $this->registro($empleado, '2026-12-04', '08:00', null); // hoy, sin salida todavía
+
+        $celdas = $this->celdas($empleado, '?desde=2026-11-29&hasta=2026-12-05');
+        $this->assertSame('SIN HORARIO', $celdas['2026-12-01']['extra']);
+        $this->assertSame('4:00', $celdas['2026-11-29']['extra']);
+        $this->assertSame('0:00', $celdas['2026-12-02']['extra']); // no checó
+        $this->assertSame('', $celdas['2026-12-04']['extra']);
+        $this->assertSame('', $celdas['2026-12-05']['extra']);
+    }
+
+    public function test_usa_el_horario_predeterminado_y_la_comida_de_la_empresa_de_cada_quien(): void
+    {
+        $this->comida(60);
+        $this->horario()->enterprises()->attach($this->empresaId, ['is_default' => true]);
+        $propio = $this->empleado();
+        $sinNada = $this->createEmployee($this->otraEmpresa('sin-configuracion')->id, ['hire_date' => '2025-01-01']);
+        $this->registro($propio, '2026-11-30', '08:00', '19:30');
+        $this->registro($sinNada, '2026-11-30', '08:00', '19:30');
+
+        $this->assertSame(['10:30', '1:30'], array_values(array_intersect_key(
+            $this->celdas($propio)['2026-11-30'],
+            ['horas' => 0, 'extra' => 0],
+        )));
+        $this->assertSame(['11:30', 'SIN HORARIO'], array_values(array_intersect_key(
+            $this->celdas($sinNada)['2026-11-30'],
+            ['horas' => 0, 'extra' => 0],
+        )));
+    }
+
+    public function test_sin_configuracion_las_horas_no_cambian(): void
+    {
+        $empleado = $this->empleado(['work_schedule_id' => $this->horario()->id]);
+        $this->registro($empleado, '2026-11-30', '08:00', '17:00');
+
+        $this->assertSame('9:00', $this->celdas($empleado)['2026-11-30']['horas']);
+    }
+
+    public function test_doble_toque_sin_extra(): void
+    {
+        $empleado = $this->empleado(['work_schedule_id' => $this->horario()->id]);
+        $this->registro($empleado, '2026-12-01', '08:00:00', '2026-12-01 08:00:40');
+
+        $celda = $this->celdas($empleado)['2026-12-01'];
+        $this->assertSame('0:00', $celda['horas']);
+        $this->assertSame('0:00', $celda['extra']);
+    }
+
+    public function test_las_consultas_no_crecen_con_los_empleados(): void
+    {
+        $this->comida(60);
+        $this->horario()->enterprises()->attach($this->empresaId, ['is_default' => true]);
+        $this->registro($this->empleado(), '2026-11-30', '08:00', '17:00');
+        $conUno = $this->consultasDelReporte();
+
+        foreach (range(1, 3) as $i) {
+            $this->registro($this->empleado(), '2026-11-30', '08:00', '17:00');
+        }
+
+        $this->assertSame($conUno, $this->consultasDelReporte());
+    }
+
+    private function consultasDelReporte(): int
+    {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->getJson(self::URL . self::RANGO)->assertOk();
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
     }
 
     public function test_rechaza_rango_invalido(): void
