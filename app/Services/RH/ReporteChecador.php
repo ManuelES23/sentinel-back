@@ -9,6 +9,9 @@ use App\Models\Holiday;
 use App\Models\IncidentType;
 use App\Models\SfAttendanceRecord;
 use App\Models\SfEmployee;
+use App\Models\SfPositionAssignment;
+use App\Services\SplendidFarms\SfDailyPositionService;
+use App\Services\SplendidFarms\SfPayrollCalculator;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Closure;
@@ -19,14 +22,18 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Reporte de checador: una fila por empleado y, por día, entrada, salida y horas.
- * Las celdas salen ya formateadas (el front solo las dibuja e imprime).
- * Horas = salida − entrada, sin descontar comida.
+ * Reporte de checador: una fila por empleado y, por día, entrada, salida, horas y
+ * horas extra. Las celdas salen ya formateadas (el front solo las dibuja e imprime).
+ * Cada día trae además las fotos del biométrico de la entrada y la salida (FotosChecadas).
+ * Horas = salida − entrada, menos la comida configurada; extra = lo que pase de la
+ * jornada del día (ver JornadaAsistencia).
  * Un día sin checadas que es festivo en el catálogo (EmpresaDeFestivos) dice FESTIVO.
  */
 class ReporteChecador
 {
     private const NO_CHECO = 'NO CHECÓ';
+
+    private const SIN_HORARIO = 'SIN HORARIO';
 
     private const MAX_DIAS = 31;
 
@@ -37,7 +44,13 @@ class ReporteChecador
         'personal_leave' => 'PERMISO',
     ];
 
-    public function __construct(private EmpresaDeFestivos $empresaDeFestivos) {}
+    public function __construct(
+        private EmpresaDeFestivos $empresaDeFestivos,
+        private ConfiguracionJornada $configuracion,
+        private HorarioEmpleado $horarios,
+        private SfDailyPositionService $puestos,
+        private FotosChecadas $fotos,
+    ) {}
 
     /** @return array{desde: string, hasta: string} más lo que pidan $reglas */
     public static function validar(Request $request, array $reglas = []): array
@@ -54,45 +67,59 @@ class ReporteChecador
         return $datos;
     }
 
-    /** Empleados de RH (todas las empresas). */
-    public function grupoEsplendido(string $desde, string $hasta): array
+    /**
+     * Empleados de RH (todas las empresas). Las fotos solo salen de las empresas
+     * de $empresasConAcceso.
+     */
+    public function grupoEsplendido(string $desde, string $hasta, array $empresasConAcceso): array
     {
         return $this->armar(
-            $desde,
-            $hasta,
-            Employee::query()->with(['enterprise:id,name', 'department:id,name', 'position:id,name']),
-            AttendanceRecord::query(),
-            'employee_id',
-            fn (Employee $e) => [
+            desde: $desde,
+            hasta: $hasta,
+            empleados: Employee::query()->with(['enterprise:id,name', 'department:id,name', 'position:id,name']),
+            registros: AttendanceRecord::query(),
+            llave: 'employee_id',
+            ficha: fn (Employee $e) => [
                 'departamento' => $e->department?->name ?? '',
                 'puesto' => $e->position?->name ?? '',
                 'empresa' => $e->enterprise?->name ?? '',
                 'tipo' => '',
             ],
-            fn (Employee $e) => $this->empresaDeFestivos->origen($e),
-            fn (array $ids) => $this->motivosDeIncidencias($ids, $desde, $hasta),
+            origenFestivos: fn (Employee $e) => $this->empresaDeFestivos->origen($e),
+            jornadas: fn (Collection $lista) => $this->jornadasDeRh($lista),
+            fotos: fn (Collection $marcas, Collection $lista) => $this->fotos->paraRh($marcas, $lista, $empresasConAcceso),
+            motivosPorDia: fn (array $ids) => $this->motivosDeIncidencias($ids, $desde, $hasta),
         );
     }
 
-    /** Personal de Splendid Farms de una empresa. El puesto es el fijo del alta. */
-    public function splendidFarms(string $desde, string $hasta, int $enterpriseId): array
+    /** Personal de Splendid Farms de una empresa. La columna puesto es la del alta. */
+    public function splendidFarms(string $desde, string $hasta, int $enterpriseId, array $empresasConAcceso): array
     {
         return $this->armar(
-            $desde,
-            $hasta,
-            SfEmployee::query()->where('enterprise_id', $enterpriseId),
-            SfAttendanceRecord::query(),
-            'sf_employee_id',
-            fn (SfEmployee $e) => [
+            desde: $desde,
+            hasta: $hasta,
+            empleados: SfEmployee::query()->where('enterprise_id', $enterpriseId),
+            registros: SfAttendanceRecord::query(),
+            llave: 'sf_employee_id',
+            ficha: fn (SfEmployee $e) => [
                 'departamento' => $e->department ?? '',
                 'puesto' => $e->position ?? '',
                 'empresa' => '',
                 'tipo' => $e->employee_type ?? '',
             ],
-            fn () => $enterpriseId,
+            origenFestivos: fn () => $enterpriseId,
+            jornadas: fn (Collection $lista) => $this->jornadasDeSf($lista, $enterpriseId, $desde, $hasta),
+            fotos: fn (Collection $marcas) => $this->fotos->paraSf($marcas, $empresasConAcceso),
         );
     }
 
+    /**
+     * $jornadas recibe la lista de empleados, carga de una vez lo que necesite y
+     * devuelve fn (object $empleado, string $fecha, bool $festivo):
+     * array{comida: ?int, umbral: int, jornada: ?int}, sin consultar más.
+     * $fotos recibe los registros del rango y los empleados y devuelve
+     * [empleado][fecha] => ['entrada' => ?array, 'salida' => ?array].
+     */
     private function armar(
         string $desde,
         string $hasta,
@@ -101,6 +128,8 @@ class ReporteChecador
         string $llave,
         Closure $ficha,
         Closure $origenFestivos,
+        Closure $jornadas,
+        Closure $fotos,
         ?Closure $motivosPorDia = null,
     ): array {
         $fechas = array_map(
@@ -108,12 +137,12 @@ class ReporteChecador
             iterator_to_array(CarbonPeriod::create($desde, $hasta), false),
         );
 
-        $porEmpleado = $registros
+        $delRango = $registros
             ->whereIn($llave, (clone $empleados)->withTrashed()->select('id'))
             ->whereDate('date', '>=', $desde)
             ->whereDate('date', '<=', $hasta)
-            ->get([$llave, 'date', 'check_in', 'check_out', 'status'])
-            ->groupBy($llave);
+            ->get([$llave, 'date', 'check_in', 'check_out', 'status']);
+        $porEmpleado = $delRango->groupBy($llave);
 
         $conChecadas = $porEmpleado
             ->filter(fn ($filas) => $filas->contains(fn ($r) => $r->check_in || $r->check_out))
@@ -129,10 +158,12 @@ class ReporteChecador
             ->get();
 
         $motivos = $motivosPorDia ? $motivosPorDia($lista->modelKeys()) : [];
+        $jornadaDelDia = $jornadas($lista);
+        $fotosPorDia = $fotos($delRango, $lista);
 
         $festivos = $this->festivosPorOrigen($lista->map($origenFestivos)->unique()->all(), $desde, $hasta);
 
-        $filas = $lista->map(function ($empleado) use ($fechas, $porEmpleado, $motivos, $ficha, $festivos, $origenFestivos) {
+        $filas = $lista->map(function ($empleado) use ($fechas, $porEmpleado, $motivos, $ficha, $festivos, $origenFestivos, $jornadaDelDia, $fotosPorDia) {
             $susFestivos = $festivos[$origenFestivos($empleado)];
             $suyos = ($porEmpleado[$empleado->id] ?? collect())->keyBy(fn ($r) => $r->date->toDateString());
             $ingreso = $empleado->hire_date ? Carbon::parse($empleado->hire_date)->toDateString() : null;
@@ -147,13 +178,20 @@ class ReporteChecador
                 'nombre' => $empleado->full_name,
                 'clave' => trim((string) $empleado->checker_key) ?: 'N/A',
                 ...$ficha($empleado),
-                'dias' => array_map(function (string $fecha) use ($suyos, $motivos, $empleado, $ingreso, $baja, $susFestivos) {
+                'dias' => array_map(function (string $fecha) use ($suyos, $motivos, $empleado, $ingreso, $baja, $susFestivos, $jornadaDelDia, $fotosPorDia) {
                     $registro = $suyos[$fecha] ?? null;
                     $motivo = self::MOTIVOS_DE_ESTADO[$registro?->status] ?? $motivos[$empleado->id][$fecha] ?? null;
 
                     $festivo = isset($susFestivos[$fecha]);
 
-                    return ['fecha' => $fecha, ...$this->celda($fecha, $registro, $motivo, $festivo, $ingreso, $baja)];
+                    $jornada = $jornadaDelDia($empleado, $fecha, $festivo);
+
+                    return [
+                        'fecha' => $fecha,
+                        ...$this->celda($fecha, $registro, $motivo, $festivo, $ingreso, $baja, $jornada),
+                        'foto_entrada' => $fotosPorDia[$empleado->id][$fecha]['entrada'] ?? null,
+                        'foto_salida' => $fotosPorDia[$empleado->id][$fecha]['salida'] ?? null,
+                    ];
                 }, $fechas),
             ];
         });
@@ -170,17 +208,14 @@ class ReporteChecador
      * Lo que se escribe en un día. Cadena vacía = en blanco (aún no pasa, o la
      * persona no estaba contratada).
      *
-     * @return array{entrada: string, salida: string, horas: string}
+     * @param  array{comida: ?int, umbral: int, jornada: ?int}  $jornada
+     * @return array{entrada: string, salida: string, horas: string, extra: string}
      */
-    private function celda(string $fecha, ?object $registro, ?string $motivo, bool $festivo, ?string $ingreso, ?string $baja): array
+    private function celda(string $fecha, ?object $registro, ?string $motivo, bool $festivo, ?string $ingreso, ?string $baja, array $jornada): array
     {
         $hoy = today()->toDateString();
         $entrada = $registro?->check_in;
-        $salida = $registro?->check_out;
-        // Dos checadas en el mismo minuto (doble toque) son una sola: la entrada.
-        if ($entrada && $salida && $entrada->format('Y-m-d H:i') === $salida->format('Y-m-d H:i')) {
-            $salida = null;
-        }
+        $salida = FotosChecadas::salidaVigente($entrada, $registro?->check_out);
         $sinChecadas = ! $entrada && ! $salida;
         $fueraDeContrato = ($ingreso && $fecha < $ingreso) || ($baja && $fecha > $baja);
         // El festivo no tapa otro motivo, ni la checada que le falte a quien sí trabajó.
@@ -189,7 +224,7 @@ class ReporteChecador
         }
 
         if ($sinChecadas && ($fueraDeContrato || $fecha > $hoy || ($fecha === $hoy && ! $motivo))) {
-            return ['entrada' => '', 'salida' => '', 'horas' => ''];
+            return ['entrada' => '', 'salida' => '', 'horas' => '', 'extra' => ''];
         }
 
         // Hoy, con una sola checada, la otra puede faltar todavía.
@@ -197,17 +232,74 @@ class ReporteChecador
 
         if ($entrada && $salida) {
             // Sin segundos, para que las horas cuadren con la entrada y la salida que se ven.
-            $minutos = max(0, (int) $entrada->copy()->startOfMinute()->diffInMinutes($salida->copy()->startOfMinute(), false));
-            $horas = sprintf('%d:%02d', intdiv($minutos, 60), $minutos % 60);
+            $bruto = (int) $entrada->copy()->startOfMinute()->diffInMinutes($salida->copy()->startOfMinute(), false);
+            $minutos = JornadaAsistencia::horas($bruto, $jornada['comida'], $jornada['umbral']);
+            $horas = JornadaAsistencia::formato($minutos);
+            $extra = $jornada['jornada'] === null
+                ? self::SIN_HORARIO
+                : JornadaAsistencia::formato(JornadaAsistencia::extra($minutos, $jornada['jornada']));
         } else {
-            $horas = $fecha < $hoy || $sinChecadas ? '0:00' : '';
+            // Sin las dos checadas no hay extra: acompaña a las horas (0:00 o en blanco).
+            $horas = $extra = $fecha < $hoy || $sinChecadas ? '0:00' : '';
         }
 
         return [
             'entrada' => $entrada ? $entrada->format('H:i') : $falta,
             'salida' => $salida ? $salida->format('H:i') : $falta,
             'horas' => $horas,
+            'extra' => $extra,
         ];
+    }
+
+    /** RH: contra el horario de cada quien, con la comida general de su empresa. */
+    private function jornadasDeRh(Collection $empleados): Closure
+    {
+        $configs = $this->configuracion->paraVarias($empleados->pluck('enterprise_id')->unique()->values()->all(), 'rh');
+        $horarios = $this->horarios->paraVarios($empleados);
+
+        return function (Employee $empleado, string $fecha, bool $festivo) use ($configs, $horarios): array {
+            $config = $configs[$empleado->enterprise_id];
+
+            return [
+                'comida' => $config->comida_minutos,
+                'umbral' => $config->umbral_comida_minutos,
+                'jornada' => $festivo ? 0 : JornadaAsistencia::jornadaDeHorario(
+                    $horarios[$empleado->id],
+                    Carbon::parse($fecha),
+                    $config->comida_minutos,
+                    $config->umbral_comida_minutos,
+                ),
+            ];
+        };
+    }
+
+    /**
+     * SF: jornada fija de la empresa; la comida es la del grupo del puesto de ese
+     * día (la asignación; si no hay, el puesto del alta de los permanentes).
+     */
+    private function jornadasDeSf(Collection $empleados, int $enterpriseId, string $desde, string $hasta): Closure
+    {
+        $config = $this->configuracion->para($enterpriseId, 'sf');
+        $fijos = $this->puestos->fixedPositions($empleados, $this->puestos->positions($enterpriseId));
+        // Incluye puestos dados de baja después: el día trabajado conserva su grupo.
+        $asignaciones = SfPayrollCalculator::withPositionAndGroup(SfPositionAssignment::query())
+            ->whereIn('sf_employee_id', $empleados->modelKeys())
+            ->whereDate('assignment_date', '>=', $desde)
+            ->whereDate('assignment_date', '<=', $hasta)
+            ->get()
+            ->keyBy(fn (SfPositionAssignment $a) => $a->sf_employee_id . '|' . $a->assignment_date->toDateString());
+
+        return function (SfEmployee $empleado, string $fecha, bool $festivo) use ($config, $fijos, $asignaciones): array {
+            $puesto = $asignaciones->get($empleado->id . '|' . $fecha)?->position ?? $fijos[$empleado->id] ?? null;
+
+            return [
+                'comida' => $this->configuracion->comidaDeGrupo($config, $puesto?->sf_position_group_id),
+                'umbral' => $config->umbral_comida_minutos,
+                'jornada' => $festivo
+                    ? 0
+                    : JornadaAsistencia::jornadaFija(Carbon::parse($fecha), $config->jornada_minutos, $config->dias_jornada),
+            ];
+        };
     }
 
     /** @return array<int, array<string, int>> [empresa de origen][fecha] */

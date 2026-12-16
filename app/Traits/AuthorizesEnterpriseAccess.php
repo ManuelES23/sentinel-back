@@ -32,4 +32,13 @@ trait AuthorizesEnterpriseAccess
             'No tienes acceso a esta empresa'
         );
     }
+
+    /** @return int[] empresas a las que el usuario tiene acceso vigente, con el mismo criterio */
+    protected function enterpriseIdsWithAccess(Request $request): array
+    {
+        return UserEnterpriseAccess::where('user_id', $request->user()->id)
+            ->where('is_active', true)
+            ->pluck('enterprise_id')
+            ->all();
+    }
 }
