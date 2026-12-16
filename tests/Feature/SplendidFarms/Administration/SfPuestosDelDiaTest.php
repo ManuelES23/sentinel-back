@@ -7,6 +7,7 @@ use App\Models\SfPosition;
 use App\Models\SfPositionAssignment;
 use App\Models\SfPositionGroup;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\CreatesSfPersonalFixtures;
 use Tests\TestCase;
 
@@ -124,8 +125,9 @@ class SfPuestosDelDiaTest extends TestCase
 
     public function test_asignar_rechaza_otra_empresa(): void
     {
-        [, $e] = $this->createAuthenticatedUserWithEnterprise();
+        [$user, $e] = $this->createAuthenticatedUserWithEnterprise();
         [, $otra] = $this->createAuthenticatedUserWithEnterprise();
+        Sanctum::actingAs($user);
         $sel = $this->position($e->id, 'SELECCIONADOR', 355, 'B');
         $selOtra = $this->position($otra->id, 'SELECCIONADOR', 355, 'B');
         $mio = $this->createSfEmployee($e->id);
