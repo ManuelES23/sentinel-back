@@ -14,6 +14,13 @@ return [
     // Mínimo 5 años (reforma laboral 2027): un valor menor no tiene efecto, ver RetencionEvidencia.
     'evidence_retention_days' => (int) env('BIOMETRICS_EVIDENCE_RETENTION_DAYS', 1825),
 
+    // Días tras los cuales la foto de un chequeo resuelto se achica (320 px) con biometrics:compactar-fotos.
+    'evidence_compact_after_days' => (int) env('BIOMETRICS_EVIDENCE_COMPACT_AFTER_DAYS', 90),
+
+    // Carpeta en OTRO disco (o unidad de red montada) donde biometrics:respaldar-fotos copia
+    // las fotos de los chequeos. Vacío = sin respaldo (se avisa en el log cada noche).
+    'photo_backup_path' => env('BIOMETRICS_PHOTO_BACKUP_PATH'),
+
     // Días desde la revocación de una plantilla facial antes de purgar su foto y embedding
     'revoked_template_retention_days' => (int) env('BIOMETRICS_REVOKED_TEMPLATE_RETENTION_DAYS', 30),
 
