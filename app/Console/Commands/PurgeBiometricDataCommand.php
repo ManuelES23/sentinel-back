@@ -5,6 +5,8 @@ namespace App\Console\Commands;
 use App\Models\SfEmployeeFaceTemplate;
 use App\Models\SfFieldCheck;
 use App\Models\TimeClockCheck;
+use App\Services\Biometria\RespaldoFotosBiometria;
+use App\Support\Biometria\RetencionEvidencia;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 
@@ -14,8 +16,11 @@ class PurgeBiometricDataCommand extends Command
 
     protected $description = 'Purga fotos de evidencia y de plantillas revocadas que superaron su plazo de retención (LFPDPPP)';
 
-    public function handle(): int
+    private RespaldoFotosBiometria $respaldo;
+
+    public function handle(RespaldoFotosBiometria $respaldo): int
     {
+        $this->respaldo = $respaldo;
         $evidencePurged = $this->purgeEvidencePhotos();
         $timeClockEvidencePurged = $this->purgeTimeClockCheckEvidence();
         $templatesPurged = $this->purgeRevokedTemplates();
@@ -37,7 +42,7 @@ class PurgeBiometricDataCommand extends Command
      */
     private function purgeEvidencePhotos(): int
     {
-        $cutoff = now()->subDays((int) config('biometrics.evidence_retention_days'));
+        $cutoff = RetencionEvidencia::corte();
         $resolvedStatuses = [
             SfFieldCheck::STATUS_VERIFIED,
             SfFieldCheck::STATUS_MANUALLY_APPROVED,
@@ -55,6 +60,7 @@ class PurgeBiometricDataCommand extends Command
             if (Storage::disk('local')->exists($check->evidence_photo_path)) {
                 Storage::disk('local')->delete($check->evidence_photo_path);
             }
+            $this->respaldo->borrar($check->evidence_photo_path);
             $check->update(['evidence_photo_path' => null]);
             $count++;
         }
@@ -76,7 +82,7 @@ class PurgeBiometricDataCommand extends Command
      */
     private function purgeTimeClockCheckEvidence(): int
     {
-        $cutoff = now()->subDays((int) config('biometrics.evidence_retention_days'));
+        $cutoff = RetencionEvidencia::corte();
         $resolvedStatuses = [
             TimeClockCheck::STATUS_VERIFIED,
             TimeClockCheck::STATUS_MANUALLY_APPROVED,
@@ -93,6 +99,7 @@ class PurgeBiometricDataCommand extends Command
             if (Storage::disk('local')->exists($check->evidence_photo_path)) {
                 Storage::disk('local')->delete($check->evidence_photo_path);
             }
+            $this->respaldo->borrar($check->evidence_photo_path);
             $check->update(['evidence_photo_path' => null]);
             $count++;
         }
