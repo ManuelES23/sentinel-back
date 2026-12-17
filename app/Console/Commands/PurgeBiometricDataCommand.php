@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\SfEmployeeFaceTemplate;
 use App\Models\SfFieldCheck;
 use App\Models\TimeClockCheck;
+use App\Support\Biometria\RetencionEvidencia;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 
@@ -37,7 +38,7 @@ class PurgeBiometricDataCommand extends Command
      */
     private function purgeEvidencePhotos(): int
     {
-        $cutoff = now()->subDays((int) config('biometrics.evidence_retention_days'));
+        $cutoff = RetencionEvidencia::corte();
         $resolvedStatuses = [
             SfFieldCheck::STATUS_VERIFIED,
             SfFieldCheck::STATUS_MANUALLY_APPROVED,
@@ -76,7 +77,7 @@ class PurgeBiometricDataCommand extends Command
      */
     private function purgeTimeClockCheckEvidence(): int
     {
-        $cutoff = now()->subDays((int) config('biometrics.evidence_retention_days'));
+        $cutoff = RetencionEvidencia::corte();
         $resolvedStatuses = [
             TimeClockCheck::STATUS_VERIFIED,
             TimeClockCheck::STATUS_MANUALLY_APPROVED,

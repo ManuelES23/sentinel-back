@@ -258,6 +258,7 @@ class FotosReporteChecadorTest extends TestCase
         $vencido = $this->empleado($ambito);
         $this->registro($vencido, '2026-12-01', '2026-12-01 07:00:00', '2026-12-01 16:00:00');
         $vieja = $this->checada($vencido, 'check_in', '2026-12-01 07:00:00', [
+            // Borrada con el plazo anterior de 90 días: sigue diciendo «vencida» con el mínimo de 5 años.
             'evidence_photo_path' => null, 'created_at' => now()->subDays(100),
         ]);
         $this->checada($vencido, 'check_out', '2026-12-01 16:00:00', ['evidence_photo_path' => null]);

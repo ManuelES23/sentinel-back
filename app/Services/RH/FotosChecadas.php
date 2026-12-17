@@ -4,6 +4,7 @@ namespace App\Services\RH;
 
 use App\Models\SfFieldCheck;
 use App\Models\TimeClockCheck;
+use App\Support\Biometria\RetencionEvidencia;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
@@ -181,8 +182,9 @@ class FotosChecadas
             return ['id' => $check->id, 'estado' => 'disponible'];
         }
 
-        // Sin archivo y ya fuera del plazo: la purgó biometrics:purge.
-        return $check->created_at->lt(now()->subDays((int) config('biometrics.evidence_retention_days')))
+        // Sin archivo y con más días que el plazo más corto que se llegó a usar: la
+        // purgó biometrics:purge (antes del mínimo de 5 años borraba a los 90 días).
+        return $check->created_at->lt(now()->subDays(RetencionEvidencia::PLAZO_ANTERIOR_DIAS))
             ? ['id' => $check->id, 'estado' => 'vencida']
             : null;
     }
