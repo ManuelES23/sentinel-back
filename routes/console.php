@@ -10,6 +10,12 @@ Artisan::command('inspire', function () {
 
 Schedule::command('biometrics:purge')->dailyAt('03:00');
 
+// Fotos de las checadas (se conservan 5 años): primero se achican las resueltas
+// de más de 90 días y después se copian a la carpeta de respaldo, así el
+// respaldo ya lleva la versión chica.
+Schedule::command('biometrics:compactar-fotos')->dailyAt('03:15')->withoutOverlapping();
+Schedule::command('biometrics:respaldar-fotos')->dailyAt('03:45')->withoutOverlapping();
+
 // Umbral default de 60min (config('biometrics.stale_pending_requeue_minutes'))
 // deja margen de sobra sobre la ventana normal de reintento de
 // VerifyFieldCheckJob (~21.5min) — correrlo cada hora detecta un check

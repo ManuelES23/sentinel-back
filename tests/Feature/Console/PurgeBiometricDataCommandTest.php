@@ -28,12 +28,12 @@ class PurgeBiometricDataCommandTest extends TestCase
             'sf_employee_id' => $employee->id,
             'checked_by_user_id' => $user->id,
             'type' => 'check_in',
-            'checked_at' => now()->subDays(100),
+            'checked_at' => now()->subYears(5)->subDay(),
             'evidence_photo_path' => $path,
             'verification_status' => SfFieldCheck::STATUS_VERIFIED,
             'clock_skew_seconds' => 0,
         ]);
-        $check->forceFill(['created_at' => now()->subDays(100)])->save();
+        $check->forceFill(['created_at' => now()->subYears(5)->subDay()])->save();
 
         $this->artisan('biometrics:purge')->assertSuccessful();
 
@@ -83,12 +83,12 @@ class PurgeBiometricDataCommandTest extends TestCase
             'sf_employee_id' => $employee->id,
             'checked_by_user_id' => $user->id,
             'type' => 'check_in',
-            'checked_at' => now()->subDays(200),
+            'checked_at' => now()->subYears(6),
             'evidence_photo_path' => $path,
             'verification_status' => SfFieldCheck::STATUS_LOW_CONFIDENCE,
             'clock_skew_seconds' => 0,
         ]);
-        $check->forceFill(['created_at' => now()->subDays(200)])->save();
+        $check->forceFill(['created_at' => now()->subYears(6)])->save();
 
         $this->artisan('biometrics:purge')->assertSuccessful();
 
@@ -186,12 +186,12 @@ class PurgeBiometricDataCommandTest extends TestCase
             'client_uuid' => (string) \Illuminate\Support\Str::uuid(),
             'employee_id' => $employee->id,
             'type' => 'check_in',
-            'checked_at' => now()->subDays(100),
+            'checked_at' => now()->subYears(5)->subDay(),
             'evidence_photo_path' => $path,
             'verification_status' => 'verified',
             'clock_skew_seconds' => 0,
         ]);
-        $check->forceFill(['created_at' => now()->subDays(100)])->save();
+        $check->forceFill(['created_at' => now()->subYears(5)->subDay()])->save();
 
         $this->artisan('biometrics:purge')->assertSuccessful();
 
@@ -249,7 +249,7 @@ class PurgeBiometricDataCommandTest extends TestCase
             'client_uuid' => (string) \Illuminate\Support\Str::uuid(),
             'employee_id' => $employee->id,
             'type' => 'check_in',
-            'checked_at' => now()->subDays(100), // dato de dispositivo, viejo
+            'checked_at' => now()->subYears(6), // dato de dispositivo, viejo
             'evidence_photo_path' => $path,
             'verification_status' => 'verified',
             'clock_skew_seconds' => 0,
@@ -262,5 +262,77 @@ class PurgeBiometricDataCommandTest extends TestCase
         $check->refresh();
         $this->assertSame($path, $check->evidence_photo_path);
         $this->assertTrue(Storage::disk('local')->exists($path));
+    }
+
+    /**
+     * Reforma laboral 2027: las fotos de las checadas se conservan al menos 5
+     * años. Un .env con el plazo viejo (90 días) ya no borra nada más nuevo.
+     */
+    public function test_un_plazo_menor_a_5_anios_en_el_env_no_borra_fotos(): void
+    {
+        config(['biometrics.evidence_retention_days' => 90]);
+        Storage::fake('local');
+        $casi = now()->subYears(5)->addDay();
+        $sf = $this->checadaSf('private/sf-field-checks-evidence/casi-5.jpg', $casi);
+        $rh = $this->checadaRh('private/time-clock-evidence/casi-5.jpg', $casi);
+
+        $this->artisan('biometrics:purge')->assertSuccessful();
+
+        foreach ([$sf, $rh] as $check) {
+            $ruta = $check->evidence_photo_path;
+            $this->assertSame($ruta, $check->refresh()->evidence_photo_path);
+            $this->assertTrue(Storage::disk('local')->exists($ruta));
+        }
+    }
+
+    public function test_un_plazo_mayor_a_5_anios_en_el_env_si_se_respeta(): void
+    {
+        config(['biometrics.evidence_retention_days' => 365 * 7]);
+        Storage::fake('local');
+        $check = $this->checadaSf('private/sf-field-checks-evidence/6-anios.jpg', now()->subYears(6));
+
+        $this->artisan('biometrics:purge')->assertSuccessful();
+
+        $this->assertNotNull($check->refresh()->evidence_photo_path);
+    }
+
+    private function checadaSf(string $ruta, \DateTimeInterface $creada): SfFieldCheck
+    {
+        [$user, $enterprise] = $this->createAuthenticatedUserWithEnterprise();
+        $employee = $this->createSfEmployee($enterprise->id, ['status' => 'active']);
+        Storage::disk('local')->put($ruta, 'fake-jpeg-bytes');
+        $check = SfFieldCheck::create([
+            'enterprise_id' => $enterprise->id,
+            'client_uuid' => (string) \Illuminate\Support\Str::uuid(),
+            'sf_employee_id' => $employee->id,
+            'checked_by_user_id' => $user->id,
+            'type' => 'check_in',
+            'checked_at' => $creada,
+            'evidence_photo_path' => $ruta,
+            'verification_status' => SfFieldCheck::STATUS_VERIFIED,
+            'clock_skew_seconds' => 0,
+        ]);
+        $check->forceFill(['created_at' => $creada])->save();
+
+        return $check;
+    }
+
+    private function checadaRh(string $ruta, \DateTimeInterface $creada): \App\Models\TimeClockCheck
+    {
+        [, $enterprise] = $this->createAuthenticatedRhUser();
+        $employee = $this->createEmployee($enterprise->id);
+        Storage::disk('local')->put($ruta, 'fake-jpeg-bytes');
+        $check = \App\Models\TimeClockCheck::create([
+            'client_uuid' => (string) \Illuminate\Support\Str::uuid(),
+            'employee_id' => $employee->id,
+            'type' => 'check_in',
+            'checked_at' => $creada,
+            'evidence_photo_path' => $ruta,
+            'verification_status' => 'verified',
+            'clock_skew_seconds' => 0,
+        ]);
+        $check->forceFill(['created_at' => $creada])->save();
+
+        return $check;
     }
 }
