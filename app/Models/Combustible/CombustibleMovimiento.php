@@ -35,6 +35,11 @@ class CombustibleMovimiento extends Model
 
     public const ORIGEN_IMPORTACION = 'importacion';
 
+    /** Motivos de «por revisar» que pone el dispensador (los de temporada los pone el costeo). */
+    public const MOTIVO_VEHICULO_SIN_LIGAR = 'vehiculo_sin_ligar';
+
+    public const MOTIVO_LOTE_SIN_LIGAR = 'lote_sin_ligar';
+
     protected $fillable = [
         'enterprise_id',
         'tanque_id',
@@ -59,6 +64,8 @@ class CombustibleMovimiento extends Model
         'actividad',
         'km_horas',
         'vehiculo_externo',
+        'vehiculo_clave',
+        'lote_externo',
         'origen',
         'id_externo',
         'legacy_id',

@@ -147,13 +147,15 @@ class LibroTanque
     }
 
     /**
-     * @param  array{fecha_hora: string, litros: float|int|string, fixed_asset_id?: ?int, lote_id?: ?int, es_todos?: bool, operador_employee_id?: ?int, operador_nombre?: ?string, actividad?: ?string, km_horas?: float|int|string|null, observaciones?: ?string, origen?: string, id_externo?: ?string, vehiculo_externo?: ?string, legacy_id?: ?string}  $d
+     * @param  array{fecha_hora: string, litros: float|int|string, fixed_asset_id?: ?int, lote_id?: ?int, es_todos?: bool, operador_employee_id?: ?int, operador_nombre?: ?string, actividad?: ?string, km_horas?: float|int|string|null, observaciones?: ?string, origen?: string, id_externo?: ?string, vehiculo_externo?: ?string, vehiculo_clave?: ?string, lote_externo?: ?string, motivo_revision?: ?string, legacy_id?: ?string}  $d
      */
     public function registrarDespacho(CombustibleTanque $t, array $d, int $userId, bool $permitirNegativo = false): CombustibleMovimiento
     {
         $this->validarLitros($d);
+        // Con motivo, el despacho nace por revisar: baja la existencia pero no se costea.
+        $motivoRevision = ($d['motivo_revision'] ?? null) ?: null;
 
-        return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo) {
+        return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo, $motivoRevision) {
             $tanque = $this->bloquear($t);
 
             $mov = CombustibleMovimiento::create([
@@ -173,10 +175,13 @@ class LibroTanque
                 'actividad' => $d['actividad'] ?? null,
                 'km_horas' => $d['km_horas'] ?? null,
                 'vehiculo_externo' => $d['vehiculo_externo'] ?? null,
+                'vehiculo_clave' => $d['vehiculo_clave'] ?? null,
+                'lote_externo' => $d['lote_externo'] ?? null,
                 'origen' => $d['origen'] ?? CombustibleMovimiento::ORIGEN_MANUAL,
                 'id_externo' => $d['id_externo'] ?? null,
                 'legacy_id' => $d['legacy_id'] ?? null,
-                'estado' => CombustibleMovimiento::ESTADO_VIGENTE,
+                'estado' => $motivoRevision === null ? CombustibleMovimiento::ESTADO_VIGENTE : CombustibleMovimiento::ESTADO_POR_REVISAR,
+                'motivo_revision' => $motivoRevision,
                 'observaciones' => $d['observaciones'] ?? null,
                 'created_by' => $userId,
             ]);
