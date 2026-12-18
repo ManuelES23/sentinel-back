@@ -85,7 +85,7 @@ class LibroTanque
      * @param  array{fecha_hora: string, litros: float|int|string, observaciones?: ?string, origen?: string, id_externo?: ?string, legacy_id?: ?string}  $d
      * @return array{0: CombustibleMovimiento, 1: CombustibleMovimiento} salida (origen) y entrada (destino)
      */
-    public function registrarTraspaso(CombustibleTanque $origen, CombustibleTanque $destino, array $d, int $userId, bool $permitirNegativo = false): array
+    public function registrarTraspaso(CombustibleTanque $origen, CombustibleTanque $destino, array $d, ?int $userId, bool $permitirNegativo = false): array
     {
         $this->validarLitros($d);
         if ($origen->id === $destino->id) {
@@ -149,7 +149,7 @@ class LibroTanque
     /**
      * @param  array{fecha_hora: string, litros: float|int|string, fixed_asset_id?: ?int, lote_id?: ?int, es_todos?: bool, operador_employee_id?: ?int, operador_nombre?: ?string, actividad?: ?string, km_horas?: float|int|string|null, observaciones?: ?string, origen?: string, id_externo?: ?string, vehiculo_externo?: ?string, vehiculo_clave?: ?string, lote_externo?: ?string, motivo_revision?: ?string, legacy_id?: ?string}  $d
      */
-    public function registrarDespacho(CombustibleTanque $t, array $d, int $userId, bool $permitirNegativo = false): CombustibleMovimiento
+    public function registrarDespacho(CombustibleTanque $t, array $d, ?int $userId, bool $permitirNegativo = false): CombustibleMovimiento
     {
         $this->validarLitros($d);
         // Con motivo, el despacho nace por revisar: baja la existencia pero no se costea.

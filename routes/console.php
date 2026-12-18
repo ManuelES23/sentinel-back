@@ -56,3 +56,7 @@ Schedule::command('vacaciones:limpiar-sesiones-portal')->dailyAt('03:30');
 // Vacaciones en Outlook: respaldo de la sincronizacion inmediata; agenda las
 // que aprobo cada usuario vinculado y borra las canceladas.
 Schedule::command('vacaciones:sincronizar-outlook')->everyFiveMinutes()->withoutOverlapping(10);
+
+// Cargas del dispensador de combustible (Triton): cada 15 min se traen las nuevas al libro del tanque.
+// Si la sincronización está apagada el comando no hace nada. El candado expira a los 30 min por si el proceso muere.
+Schedule::command('combustible:sincronizar-dispensador')->everyFifteenMinutes()->withoutOverlapping(30);
