@@ -2,6 +2,7 @@
 
 namespace App\Services\Combustible;
 
+use App\Models\ActivityLog;
 use App\Models\Combustible\CombustibleMovimiento;
 use App\Models\Combustible\CombustibleTanque;
 use Illuminate\Support\Carbon;
@@ -22,6 +23,20 @@ class LibroTanque
     private const TIPOS_ENTRADA = [
         CombustibleMovimiento::TIPO_RELLENO,
         CombustibleMovimiento::TIPO_TRASPASO_ENTRADA,
+    ];
+
+    /** Fecha anterior a cualquier movimiento: reproducir desde el primer renglón del tanque. */
+    private const DESDE_EL_PRINCIPIO = '1000-01-01 00:00:00';
+
+    /** Campos que se pueden cambiar a un movimiento vigente, por tipo (no el tanque ni el tipo). */
+    private const CAMPOS_EDITABLES = [
+        CombustibleMovimiento::TIPO_RELLENO => ['fecha_hora', 'litros', 'importe', 'factura_folio', 'proveedor', 'observaciones'],
+        CombustibleMovimiento::TIPO_TRASPASO_SALIDA => ['fecha_hora', 'litros', 'observaciones'],
+        CombustibleMovimiento::TIPO_TRASPASO_ENTRADA => ['fecha_hora', 'litros', 'observaciones'],
+        CombustibleMovimiento::TIPO_DESPACHO => [
+            'fecha_hora', 'litros', 'fixed_asset_id', 'lote_id', 'es_todos', 'operador_employee_id',
+            'operador_nombre', 'actividad', 'km_horas', 'observaciones',
+        ],
     ];
 
     /**
@@ -171,6 +186,347 @@ class LibroTanque
 
             return $mov->refresh();
         }));
+    }
+
+
+    /**
+     * Cancela un movimiento (y los dos lados si es un traspaso) y vuelve a reproducir
+     * la cadena de los tanques afectados desde su fecha. Si algún despacho o traspaso
+     * manual posterior quedara peor en negativo se lanza el 422 y no cambia nada.
+     *
+     * @return list<int> ids de los despachos tocados (incluido el cancelado, si lo es)
+     */
+    public function cancelar(CombustibleMovimiento $m, string $motivo, int $userId): array
+    {
+        $motivo = $this->exigirMotivo($motivo);
+        $tanques = $this->tanquesDe($m);
+
+        $tocados = $this->conRefrescoSiFalla(array_values($tanques), fn () => DB::transaction(function () use ($m, $motivo, $userId, $tanques) {
+            $this->bloquearEnOrden($tanques);
+            [$mov, $par] = $this->recargarVigentes($m);
+
+            $estadoAntes = $mov->estado;
+            $datosCancelacion = [
+                'estado' => CombustibleMovimiento::ESTADO_CANCELADO,
+                'cancelado_motivo' => $motivo,
+                'cancelado_por' => $userId,
+                'cancelado_at' => now(),
+            ];
+            foreach (array_filter([$mov, $par]) as $lado) {
+                $lado->forceFill($datosCancelacion)->save();
+            }
+
+            $desde = $this->texto($par ? min($mov->fecha_hora, $par->fecha_hora) : $mov->fecha_hora);
+            $tocados = $this->reproducirLados($this->ladosEnOrden($mov, $par), $tanques, $desde);
+            if ($mov->tipo === CombustibleMovimiento::TIPO_DESPACHO) {
+                $tocados[] = $mov->id;
+            }
+
+            ActivityLog::log(
+                'cancel',
+                'CombustibleMovimiento',
+                $mov->id,
+                ['estado' => $estadoAntes],
+                ['estado' => CombustibleMovimiento::ESTADO_CANCELADO, 'motivo' => $motivo, 'usuario_id' => $userId]
+                    + ($par ? ['traspaso_par_id' => $par->id] : []),
+            );
+
+            return array_values(array_unique($tocados));
+        }));
+
+        $m->refresh();
+
+        return $tocados;
+    }
+
+    /**
+     * Edita un movimiento vigente y reproduce desde la fecha menor entre la vieja y la nueva.
+     * En un traspaso, `fecha_hora` y `litros` cambian en los dos lados. El movimiento editado
+     * se valida sin tomar en cuenta su existencia guardada (si es una salida manual y termina
+     * en negativo: 422); los demás se comparan contra la suya.
+     *
+     * @param  array<string, mixed>  $cambios
+     * @return list<int> ids de los despachos tocados (incluido el editado, si lo es)
+     */
+    public function editar(CombustibleMovimiento $m, array $cambios, string $motivo, int $userId): array
+    {
+        $motivo = $this->exigirMotivo($motivo);
+        $cambios = $this->validarCambios($m, $cambios);
+        $tanques = $this->tanquesDe($m);
+
+        $tocados = $this->conRefrescoSiFalla(array_values($tanques), fn () => DB::transaction(function () use ($m, $cambios, $motivo, $userId, $tanques) {
+            $this->bloquearEnOrden($tanques);
+            [$mov, $par] = $this->recargarVigentes($m);
+
+            $viejos = [];
+            foreach (array_keys($cambios) as $campo) {
+                $viejos[$campo] = $mov->getRawOriginal($campo);
+            }
+
+            $fechaVieja = $par ? min($mov->fecha_hora, $par->fecha_hora) : $mov->fecha_hora;
+            $mov->fill($cambios);
+            if ($mov->tipo === CombustibleMovimiento::TIPO_RELLENO && (isset($cambios['litros']) || isset($cambios['importe']))) {
+                $mov->importe = round((float) $mov->importe, 2);
+                $mov->costo_unitario = $this->costoDeEntrada((float) $mov->litros, (float) $mov->importe);
+            }
+
+            // Cambia la existencia o el costo: hay que reproducir. Cambiar fecha o litros además
+            // quita el valor guardado del movimiento para validarlo sin tolerancia.
+            $cambiaLibro = array_intersect_key($cambios, array_flip(['fecha_hora', 'litros', 'importe'])) !== [];
+            $cambiaExistencia = array_intersect_key($cambios, array_flip(['fecha_hora', 'litros'])) !== [];
+
+            if ($par) {
+                $par->fill(array_intersect_key($cambios, array_flip(['fecha_hora', 'litros'])));
+            }
+            foreach (array_filter([$mov, $par]) as $lado) {
+                if ($cambiaExistencia) {
+                    $lado->existencia_despues = 0;
+                }
+                $lado->save();
+            }
+
+            $tocados = [];
+            if ($cambiaLibro) {
+                $fechaNueva = $par ? min($mov->fecha_hora, $par->fecha_hora) : $mov->fecha_hora;
+                $desde = $this->texto(min($fechaVieja, $fechaNueva));
+                $tocados = $this->reproducirLados($this->ladosEnOrden($mov, $par), $tanques, $desde);
+            }
+            if ($mov->tipo === CombustibleMovimiento::TIPO_DESPACHO) {
+                $tocados[] = $mov->id;
+            }
+
+            ActivityLog::log(
+                'update',
+                'CombustibleMovimiento',
+                $mov->id,
+                $viejos,
+                $cambios + ['motivo' => $motivo, 'usuario_id' => $userId],
+            );
+
+            return array_values(array_unique($tocados));
+        }));
+
+        $m->refresh();
+
+        return $tocados;
+    }
+
+    /**
+     * Revisa cada tanque contra lo que daría reproducir su libro desde el principio y
+     * lista las diferencias (existencia, valor, promedio y el cálculo de cada movimiento).
+     * Con `$corregir` deja guardado el resultado de la reproducción; sin él lo deshace.
+     * Usa reproducir() para todo el cálculo: aquí solo se compara antes contra después.
+     *
+     * @return list<string> una línea por diferencia, con el nombre del tanque
+     */
+    public function verificar(bool $corregir): array
+    {
+        DB::beginTransaction();
+        $cerrada = false;
+        try {
+            $tanques = CombustibleTanque::orderBy('id')->get();
+            $bloqueados = $tanques->map(fn (CombustibleTanque $t) => $this->bloquear($t));
+            $antes = $this->fotoLibro();
+
+            foreach ($bloqueados as $tanque) {
+                $this->reproducir($tanque, self::DESDE_EL_PRINCIPIO, true);
+            }
+
+            $diferencias = $this->compararFotos($antes, $this->fotoLibro());
+
+            $cerrada = true;
+            $corregir ? DB::commit() : DB::rollBack();
+
+            return $diferencias;
+        } catch (\Throwable $e) {
+            if (! $cerrada) {
+                DB::rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /** @return array{tanques: \Illuminate\Support\Collection, movimientos: \Illuminate\Support\Collection} */
+    private function fotoLibro(): array
+    {
+        return [
+            'tanques' => DB::table('combustible_tanques')
+                ->select('id', 'nombre', 'existencia_litros', 'valor_total', 'costo_promedio')
+                ->get()->keyBy('id'),
+            'movimientos' => DB::table('combustible_movimientos')
+                ->where('estado', '!=', CombustibleMovimiento::ESTADO_CANCELADO)
+                ->select('id', 'tanque_id', 'tipo', 'fecha_hora', 'costo_unitario', 'importe', 'existencia_despues', 'valor_despues', 'costo_promedio_despues')
+                ->orderBy('id')
+                ->get()->keyBy('id'),
+        ];
+    }
+
+    /** @return list<string> */
+    private function compararFotos(array $antes, array $despues): array
+    {
+        $diferencias = [];
+        $nombre = fn (int $id) => $despues['tanques']->get($id)->nombre ?? "#{$id}";
+
+        // [columna, etiqueta, decimales mostrados, tolerancia]
+        $camposTanque = [
+            ['existencia_litros', 'existencia', 3, 0.0005],
+            ['valor_total', 'valor', 4, 0.00005],
+            ['costo_promedio', 'costo promedio', 4, 0.00005],
+        ];
+        foreach ($despues['tanques'] as $id => $tanque) {
+            $previo = $antes['tanques']->get($id);
+            foreach ($camposTanque as [$campo, $etiqueta, $dec, $tol]) {
+                if (abs((float) $previo->$campo - (float) $tanque->$campo) > $tol) {
+                    $diferencias[] = sprintf('%s: %s guardado %s, correcto %s.', $tanque->nombre, $etiqueta,
+                        number_format((float) $previo->$campo, $dec, '.', ''), number_format((float) $tanque->$campo, $dec, '.', ''));
+                }
+            }
+        }
+
+        $camposMov = [
+            ['costo_unitario', 'costo unitario', 4, 0.00005],
+            ['importe', 'importe', 2, 0.005],
+            ['existencia_despues', 'existencia después', 3, 0.0005],
+            ['valor_despues', 'valor después', 4, 0.00005],
+            ['costo_promedio_despues', 'promedio después', 4, 0.00005],
+        ];
+        foreach ($despues['movimientos'] as $id => $mov) {
+            $previo = $antes['movimientos']->get($id);
+            if (! $previo) {
+                continue;
+            }
+            foreach ($camposMov as [$campo, $etiqueta, $dec, $tol]) {
+                if (abs((float) $previo->$campo - (float) $mov->$campo) > $tol) {
+                    $diferencias[] = sprintf('%s: %s #%d del %s: %s guardado %s, correcto %s.', $nombre($mov->tanque_id), $mov->tipo, $id,
+                        Carbon::parse($mov->fecha_hora)->format('d/m/Y H:i'), $etiqueta,
+                        number_format((float) $previo->$campo, $dec, '.', ''), number_format((float) $mov->$campo, $dec, '.', ''));
+                }
+            }
+        }
+
+        return $diferencias;
+    }
+
+    /**
+     * Reproduce cada tanque de los lados recibidos (la salida de un traspaso primero).
+     *
+     * @param  list<CombustibleMovimiento>  $lados
+     * @param  array<int, CombustibleTanque>  $tanques  por id
+     * @return list<int>
+     */
+    private function reproducirLados(array $lados, array $tanques, string $desde): array
+    {
+        $despachos = [];
+        foreach ($lados as $lado) {
+            foreach ($this->reproducir($tanques[$lado->tanque_id], $desde, false) as $id) {
+                $despachos[] = $id;
+            }
+        }
+
+        return $despachos;
+    }
+
+    /** @return list<CombustibleMovimiento> la salida del traspaso antes que su entrada */
+    private function ladosEnOrden(CombustibleMovimiento $mov, ?CombustibleMovimiento $par): array
+    {
+        if (! $par) {
+            return [$mov];
+        }
+
+        return $mov->tipo === CombustibleMovimiento::TIPO_TRASPASO_SALIDA ? [$mov, $par] : [$par, $mov];
+    }
+
+    /**
+     * Tanques que toca un movimiento (los dos si es un traspaso), por id. Usa los modelos ya
+     * cargados en el movimiento para que, si falla, queden como en la base.
+     *
+     * @return array<int, CombustibleTanque>
+     */
+    private function tanquesDe(CombustibleMovimiento $m): array
+    {
+        $tanques = [$m->tanque_id => $m->tanque ?? CombustibleTanque::findOrFail($m->tanque_id)];
+        if ($m->traspaso_par_id) {
+            $par = $m->par ?? CombustibleMovimiento::findOrFail($m->traspaso_par_id);
+            $tanques[$par->tanque_id] = $par->tanque ?? CombustibleTanque::findOrFail($par->tanque_id);
+        }
+        ksort($tanques);
+
+        return $tanques;
+    }
+
+    /** @param array<int, CombustibleTanque> $tanques por id, ya en orden */
+    private function bloquearEnOrden(array $tanques): void
+    {
+        foreach ($tanques as $tanque) {
+            $this->bloquear($tanque);
+        }
+    }
+
+    /**
+     * Relee el movimiento (y su par) ya con los tanques bloqueados y exige que sigan vigentes.
+     *
+     * @return array{0: CombustibleMovimiento, 1: ?CombustibleMovimiento}
+     */
+    private function recargarVigentes(CombustibleMovimiento $m): array
+    {
+        $mov = CombustibleMovimiento::findOrFail($m->id);
+        $par = $mov->traspaso_par_id ? CombustibleMovimiento::findOrFail($mov->traspaso_par_id) : null;
+
+        if ($mov->estado === CombustibleMovimiento::ESTADO_CANCELADO || $par?->estado === CombustibleMovimiento::ESTADO_CANCELADO) {
+            throw ValidationException::withMessages(['movimiento' => 'El movimiento ya está cancelado.']);
+        }
+
+        return [$mov, $par];
+    }
+
+    private function exigirMotivo(string $motivo): string
+    {
+        $motivo = trim($motivo);
+        if ($motivo === '') {
+            throw ValidationException::withMessages(['motivo' => 'El motivo es obligatorio.']);
+        }
+
+        return $motivo;
+    }
+
+    /**
+     * @param  array<string, mixed>  $cambios
+     * @return array<string, mixed>
+     */
+    private function validarCambios(CombustibleMovimiento $m, array $cambios): array
+    {
+        if ($cambios === []) {
+            throw ValidationException::withMessages(['cambios' => 'No hay cambios que guardar.']);
+        }
+
+        $permitidos = self::CAMPOS_EDITABLES[$m->tipo] ?? [];
+        $errores = [];
+        foreach (array_keys($cambios) as $campo) {
+            if (! in_array($campo, $permitidos, true)) {
+                $errores[$campo] = "El campo {$campo} no se puede editar en un movimiento de tipo {$m->tipo}.";
+            }
+        }
+        if (array_key_exists('fecha_hora', $cambios)) {
+            try {
+                if (empty($cambios['fecha_hora'])) {
+                    throw new \InvalidArgumentException;
+                }
+                Carbon::parse($cambios['fecha_hora']);
+            } catch (\Throwable) {
+                $errores['fecha_hora'] = 'La fecha y hora no son válidas.';
+            }
+        }
+        if (array_key_exists('litros', $cambios) && (! is_numeric($cambios['litros']) || (float) $cambios['litros'] <= 0)) {
+            $errores['litros'] = 'Los litros deben ser mayores a cero.';
+        }
+        if (array_key_exists('importe', $cambios) && (! is_numeric($cambios['importe']) || (float) $cambios['importe'] < 0)) {
+            $errores['importe'] = 'El importe del relleno no puede ser negativo.';
+        }
+        if ($errores) {
+            throw ValidationException::withMessages($errores);
+        }
+
+        return $cambios;
     }
 
     /**
