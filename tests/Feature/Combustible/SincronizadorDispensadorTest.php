@@ -35,6 +35,7 @@ class SincronizadorDispensadorTest extends TestCase
             'combustible.dispensador.url' => 'https://dispensario.test/api',
             'combustible.dispensador.token' => self::TOKEN,
             'combustible.dispensador.tanque_id' => (string) $this->taller->id,
+            'combustible.dispensador.usuario_id' => (string) $this->usuario->id,
             'combustible.dispensador.habilitado' => true,
             'combustible.dispensador.margen_dias' => 2,
             'combustible.dispensador.dias_iniciales' => 7,
@@ -510,41 +511,42 @@ class SincronizadorDispensadorTest extends TestCase
         $this->assertSame('501', $sync->detalle[0]['id_externo']);
     }
 
-    public function test_sin_usuario_para_el_costeo_la_carga_vigente_se_reintenta(): void
+    public function test_corrida_programada_atribuye_las_cargas_al_usuario_configurado(): void
     {
+        $otro = \App\Models\User::factory()->create(['role' => 'user']);
+        config(['combustible.dispensador.usuario_id' => (string) $otro->id]);
         $this->rellenar($this->taller, '2026-03-01 08:00', 100, 2500);
-        $v = $this->vinculoVehiculo('15', ['fixed_asset_id' => $this->tractor->id]);
-        $v->update(['created_by' => null]);
+        // El vínculo lo creó otro usuario: no cuenta.
+        $this->vinculoVehiculo('15', ['fixed_asset_id' => $this->tractor->id]);
         $this->vinculoLote('lote 7', ['lote_id' => $this->lote->id]);
-        $this->fingir($this->cargaApi());
+        $this->fingir(
+            $this->cargaApi(),                                                   // vigente y costeada
+            $this->cargaApi(['id' => 102, 'vehiculo_id' => 99, 'fecha_hora' => '2026-03-02 11:00:00']), // por revisar
+        );
 
         $sync = $this->sincronizar();
 
-        $this->assertSame(1, $sync->errores);
-        $this->assertStringContainsString('DISPENSADOR_USUARIO_ID', $sync->detalle[0]['mensaje']);
-        $this->assertSame(0, $this->dispensadas()->count());
-
-        // Con el usuario configurado, la siguiente corrida sí la registra y la costea.
-        config(['combustible.dispensador.usuario_id' => (string) $this->usuario->id]);
-        $sync = $this->sincronizar();
-
-        $this->assertSame(1, $sync->nuevas);
-        $mov = $this->dispensadas()->sole();
-        $this->assertSame($this->usuario->id, $mov->created_by);
-        $this->assertSame(1, CosteoAgricola::where('fuente_id', $mov->id)->count());
+        $this->assertSame(2, $sync->nuevas);
+        $this->assertSame(1, $sync->por_revisar);
+        $vigente = $this->dispensadas()->where('id_externo', '101')->sole();
+        $revisar = $this->dispensadas()->where('id_externo', '102')->sole();
+        $this->assertSame('vigente', $vigente->estado);
+        $this->assertSame('por_revisar', $revisar->estado);
+        $this->assertSame($otro->id, $vigente->created_by);
+        $this->assertSame($otro->id, $revisar->created_by);
+        $costeo = CosteoAgricola::where('fuente_id', $vigente->id)->sole();
+        $this->assertSame($otro->id, $costeo->user_id);
     }
 
-    public function test_el_usuario_configurado_gana_al_del_vinculo(): void
+    public function test_un_traspaso_programado_lleva_al_usuario_configurado(): void
     {
         $this->rellenar($this->taller, '2026-03-01 08:00', 100, 2500);
-        $otro = \App\Models\User::factory()->create(['role' => 'user']);
-        $this->vinculoVehiculo('15', ['fixed_asset_id' => $this->tractor->id]);
-        config(['combustible.dispensador.usuario_id' => (string) $otro->id]);
-        $this->fingir($this->cargaApi(['lote_nombre' => null]));
+        $this->vinculoVehiculo('22', ['combustible_tanque_id' => $this->movil->id]);
+        $this->fingir($this->cargaApi(['id' => 202, 'vehiculo_id' => 22]));
 
         $this->sincronizar();
 
-        $this->assertSame($otro->id, $this->dispensadas()->sole()->created_by);
+        $this->assertSame(2, CombustibleMovimiento::where('tipo', 'like', 'traspaso%')->where('created_by', $this->usuario->id)->count());
     }
 
     public function test_corrida_manual_atribuye_las_cargas_a_quien_la_lanza(): void
@@ -552,13 +554,91 @@ class SincronizadorDispensadorTest extends TestCase
         $this->rellenar($this->taller, '2026-03-01 08:00', 100, 2500);
         $otro = \App\Models\User::factory()->create(['role' => 'user']);
         $this->vinculoVehiculo('15', ['fixed_asset_id' => $this->tractor->id]);
-        $this->fingir($this->cargaApi(['lote_nombre' => null]));
+        $this->vinculoLote('lote 7', ['lote_id' => $this->lote->id]);
+        $this->fingir($this->cargaApi());
 
-        app(SincronizadorDispensador::class)->sincronizar('manual', $otro->id);
+        $sync = app(SincronizadorDispensador::class)->sincronizar('manual', $otro->id);
 
-        $this->assertSame($otro->id, $this->dispensadas()->sole()->created_by);
+        $mov = $this->dispensadas()->sole();
+        $this->assertSame($otro->id, $mov->created_by);
+        $this->assertSame($otro->id, CosteoAgricola::where('fuente_id', $mov->id)->sole()->user_id);
+        $this->assertSame($otro->id, $sync->user_id);
     }
 
+    public function test_una_corrida_manual_no_necesita_el_usuario_configurado(): void
+    {
+        config(['combustible.dispensador.usuario_id' => null]);
+        $this->rellenar($this->taller, '2026-03-01 08:00', 100, 2500);
+        $this->fingir($this->cargaApi());
+
+        $sync = app(SincronizadorDispensador::class)->sincronizar('manual', $this->usuario->id);
+
+        $this->assertSame('ok', $sync->estado);
+        $this->assertSame($this->usuario->id, $this->dispensadas()->sole()->created_by);
+    }
+
+    /** @dataProvider usuariosInvalidos */
+    public function test_sin_usuario_valido_la_corrida_termina_en_error_sin_leer_el_dispensador($valor): void
+    {
+        config(['combustible.dispensador.usuario_id' => $valor === 'INEXISTENTE' ? '999999' : $valor]);
+        $this->vinculoVehiculo('15', ['fixed_asset_id' => $this->tractor->id]);
+        Http::fake();
+
+        $sync = $this->sincronizar();
+
+        Http::assertNothingSent();
+        $this->assertSame('error', $sync->estado);
+        $this->assertSame('Falta configurar un usuario válido para el dispensador (DISPENSADOR_USUARIO_ID).', $sync->mensaje);
+        $this->assertSame(0, $sync->nuevas);
+        $this->assertSame(0, $this->dispensadas()->count());
+        $this->assertSame(1, CombustibleSincronizacion::count());
+        $this->assertNotNull($sync->finished_at);
+    }
+
+    public static function usuariosInvalidos(): array
+    {
+        return ['sin configurar' => [null], 'vacío' => [''], 'cero' => ['0'], 'no existe' => ['INEXISTENTE'], 'texto' => ['abc']];
+    }
+
+    public function test_comando_sin_usuario_valido_sale_con_error_sin_llamar(): void
+    {
+        config(['combustible.dispensador.usuario_id' => null]);
+        Http::fake();
+
+        $this->artisan('combustible:sincronizar-dispensador')->assertExitCode(1);
+
+        Http::assertNothingSent();
+        $this->assertSame('error', CombustibleSincronizacion::sole()->estado);
+    }
+
+    public function test_ultimo_movimiento_con_fecha_futura_no_invierte_la_ventana(): void
+    {
+        $this->rellenar($this->taller, '2026-03-01 08:00', 100, 2500);
+        $this->despachar($this->taller, '2026-03-20 10:00', 5, ['origen' => 'dispensador', 'id_externo' => '60']); // «hoy» es 2026-03-03
+        $this->fingir();
+
+        $sync = $this->sincronizar();
+
+        $this->assertSame('2026-03-01 12:00:00', $sync->desde->format('Y-m-d H:i:s')); // hasta menos el margen (2 días)
+        $this->assertSame('2026-03-03 12:00:00', $sync->hasta->format('Y-m-d H:i:s'));
+        Http::assertSentCount(1);
+    }
+
+    public function test_fecha_con_zona_explicita_se_guarda_en_la_zona_de_la_aplicacion(): void
+    {
+        config(['app.timezone' => 'America/Mazatlan']); // UTC-7 todo el año
+        $this->rellenar($this->taller, '2026-12-01 08:00', 100, 2500);
+        Carbon::setTestNow(Carbon::parse('2026-12-02 12:00:00', 'America/Mazatlan'));
+        $this->fingir(
+            $this->cargaApi(['id' => 601, 'fecha_hora' => '2026-12-01T18:00:00Z']),
+            $this->cargaApi(['id' => 602, 'fecha_hora' => '2026-12-01 18:00:00']), // sin zona: hora local de pared
+        );
+
+        $this->sincronizar();
+
+        $this->assertSame('2026-12-01 11:00:00', $this->dispensadas()->where('id_externo', '601')->sole()->fecha_hora->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-01 18:00:00', $this->dispensadas()->where('id_externo', '602')->sole()->fecha_hora->format('Y-m-d H:i:s'));
+    }
     public function test_violacion_del_indice_unico_cuenta_como_duplicada(): void
     {
         $this->rellenar($this->taller, '2026-03-01 08:00', 100, 2500);
@@ -712,5 +792,6 @@ class SincronizadorDispensadorTest extends TestCase
         $this->assertNotNull($evento);
         $this->assertSame('*/15 * * * *', $evento->expression);
         $this->assertTrue($evento->withoutOverlapping);
+        $this->assertTrue($evento->runInBackground);
     }
 }

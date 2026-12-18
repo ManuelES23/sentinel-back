@@ -59,4 +59,4 @@ Schedule::command('vacaciones:sincronizar-outlook')->everyFiveMinutes()->without
 
 // Cargas del dispensador de combustible (Triton): cada 15 min se traen las nuevas al libro del tanque.
 // Si la sincronización está apagada el comando no hace nada. El candado expira a los 30 min por si el proceso muere.
-Schedule::command('combustible:sincronizar-dispensador')->everyFifteenMinutes()->withoutOverlapping(30);
+Schedule::command('combustible:sincronizar-dispensador')->everyFifteenMinutes()->withoutOverlapping(30)->runInBackground();

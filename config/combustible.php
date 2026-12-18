@@ -18,8 +18,8 @@ return [
         'margen_dias' => (int) env('DISPENSADOR_MARGEN_DIAS', 2),
         // Días que se piden la primera vez (sin cargas sincronizadas).
         'dias_iniciales' => (int) env('DISPENSADOR_DIAS_INICIALES', 7),
-        // Usuario al que se atribuyen las cargas que entran solas (el costeo agrícola exige un usuario).
-        // Sin él, se usa quien creó el vínculo del vehículo de la carga.
+        // Usuario (id de users) al que se atribuyen las cargas de las corridas programadas: el costeo agrícola
+        // exige un usuario. Sin uno válido la corrida termina en error sin leer el dispensador.
         'usuario_id' => env('DISPENSADOR_USUARIO_ID'),
         // Tamaño máximo de cada consulta al dispensador, en días.
         'ventana_dias' => (int) env('DISPENSADOR_VENTANA_DIAS', 7),

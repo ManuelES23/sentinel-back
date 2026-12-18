@@ -96,7 +96,9 @@ class SincronizadorDispensador
         $zona = (string) config('app.timezone');
         $inicio = now();
         $hasta = $hasta ? $hasta->copy()->timezone($zona) : $inicio->copy();
-        $desde = $desde ? $desde->copy()->timezone($zona) : $this->desdeAutomatico($tanque, $inicio, $zona);
+        $desde = $desde ? $desde->copy()->timezone($zona) : $this->desdeAutomatico($tanque, $inicio, $hasta, $zona);
+        // Toda corrida lleva un usuario: quien la pidió o, si es programada, el configurado. Sin él no se lee nada.
+        $usuario = $userId ?? $this->usuarioConfigurado();
 
         $cuenta = ['nuevas' => 0, 'duplicadas' => 0, 'por_revisar' => 0, 'errores' => 0];
         $detalle = [];
@@ -104,7 +106,11 @@ class SincronizadorDispensador
         $estado = CombustibleSincronizacion::ESTADO_OK;
 
         try {
-            $contexto = $this->contexto($tanque, $userId);
+            if ($usuario === null) {
+                throw new DispensadorNoDisponible('Falta configurar un usuario válido para el dispensador (DISPENSADOR_USUARIO_ID).');
+            }
+
+            $contexto = $this->contexto($tanque, $usuario);
             $ventana = max(1, (int) config('combustible.dispensador.ventana_dias', 7));
 
             $cursor = $desde->copy();
@@ -145,7 +151,7 @@ class SincronizadorDispensador
     }
 
     /** Última carga del dispensador en el tanque (también sus traspasos de salida) menos el margen; sin ninguna, los días iniciales. */
-    private function desdeAutomatico(CombustibleTanque $tanque, Carbon $ahora, string $zona): Carbon
+    private function desdeAutomatico(CombustibleTanque $tanque, Carbon $ahora, Carbon $hasta, string $zona): Carbon
     {
         $ultima = CombustibleMovimiento::where('enterprise_id', $tanque->enterprise_id)
             ->where('tanque_id', $tanque->id)
@@ -153,23 +159,25 @@ class SincronizadorDispensador
             ->max('fecha_hora');
 
         if ($ultima !== null) {
-            return Carbon::parse($ultima, $zona)->subDays(max(0, (int) config('combustible.dispensador.margen_dias', 2)));
+            $margen = max(0, (int) config('combustible.dispensador.margen_dias', 2));
+
+            // Un último movimiento con fecha futura no deja la ventana al revés: nunca pasa de hasta menos el margen.
+            return Carbon::parse($ultima, $zona)->subDays($margen)->min($hasta->copy()->subDays($margen));
         }
 
         return $ahora->copy()->subDays(max(1, (int) config('combustible.dispensador.dias_iniciales', 7)));
     }
 
     /**
-     * @return array{tanque: CombustibleTanque, user_id: ?int, usuario_automatico: ?int, zona: string, vehiculos: Collection, lotes: Collection, destinos: array<int, ?CombustibleTanque>}
+     * @return array{tanque: CombustibleTanque, user_id: int, zona: string, vehiculos: Collection, lotes: Collection, destinos: array<int, ?CombustibleTanque>}
      */
-    private function contexto(CombustibleTanque $tanque, ?int $userId): array
+    private function contexto(CombustibleTanque $tanque, int $userId): array
     {
         $vinculos = CombustibleVinculoDispensador::where('enterprise_id', $tanque->enterprise_id)->get();
 
         return [
             'tanque' => $tanque,
             'user_id' => $userId,
-            'usuario_automatico' => $this->usuarioAutomatico(),
             'zona' => (string) config('app.timezone'),
             'vehiculos' => $vinculos->where('tipo', CombustibleVinculoDispensador::TIPO_VEHICULO)->keyBy(fn ($v) => (string) $v->clave_externa),
             'lotes' => $vinculos->where('tipo', CombustibleVinculoDispensador::TIPO_LOTE)->keyBy(fn ($v) => (string) $v->clave_externa),
@@ -191,7 +199,7 @@ class SincronizadorDispensador
             $fecha = '';
             if (is_array($carga) && is_string($carga['fecha_hora'] ?? null)) {
                 try {
-                    $fecha = Carbon::parse($carga['fecha_hora'], $zona)->format('Y-m-d H:i:s');
+                    $fecha = Carbon::parse($carga['fecha_hora'], $zona)->timezone($zona)->format('Y-m-d H:i:s');
                 } catch (Throwable) {
                     $fecha = '';
                 }
@@ -271,7 +279,8 @@ class SincronizadorDispensador
         }
         try {
             // El dispensador reporta la hora local de pared: se interpreta en la zona de la aplicación.
-            $fecha = Carbon::parse($fechaTexto, $contexto['zona'])->format('Y-m-d H:i:s');
+            // Si trae zona explícita (Z, +00:00) se convierte a la de la aplicación antes de guardar.
+            $fecha = Carbon::parse($fechaTexto, $contexto['zona'])->timezone($contexto['zona'])->format('Y-m-d H:i:s');
         } catch (Throwable) {
             throw new InvalidArgumentException('La fecha y hora de la carga no son válidas.');
         }
@@ -300,8 +309,7 @@ class SincronizadorDispensador
 
         $vinculo = $vehiculoClave === null ? null : $contexto['vehiculos']->get($vehiculoClave);
         $tanqueDestino = $this->tanqueDestino($vinculo, $tanque, $contexto);
-        // Una corrida manual atribuye las cargas a quien la lanzó; la programada, al usuario configurado o a quien ligó el vehículo.
-        $usuario = $contexto['user_id'] ?? $contexto['usuario_automatico'] ?? $vinculo?->created_by;
+        $usuario = $contexto['user_id'];
 
         try {
             if ($tanqueDestino) {
@@ -336,11 +344,6 @@ class SincronizadorDispensador
                         $despacho['motivo_revision'] = CombustibleMovimiento::MOTIVO_LOTE_SIN_LIGAR;
                     }
                 }
-            }
-
-            if ($usuario === null && $despacho['motivo_revision'] === null) {
-                // El costeo agrícola guarda quién lo registró: sin usuario no se puede costear ni dejar la carga vigente.
-                throw new InvalidArgumentException('No hay un usuario al que atribuir el costeo de la carga: configura DISPENSADOR_USUARIO_ID.');
             }
 
             $movimiento = $this->libro->registrarDespacho($tanque, $despacho, $usuario, permitirNegativo: true);
@@ -380,8 +383,8 @@ class SincronizadorDispensador
         return $contexto['destinos'][$id];
     }
 
-    /** Usuario configurado para las corridas programadas, si existe. */
-    private function usuarioAutomatico(): ?int
+    /** Usuario configurado para las corridas programadas (debe existir). */
+    private function usuarioConfigurado(): ?int
     {
         $id = (int) config('combustible.dispensador.usuario_id');
 
