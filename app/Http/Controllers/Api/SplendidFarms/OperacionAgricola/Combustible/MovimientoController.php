@@ -63,7 +63,7 @@ class MovimientoController extends Controller
             'fixed_asset_id' => 'nullable|integer',
             'lote_id' => 'nullable|integer',
             'desde' => 'nullable|date',
-            'hasta' => 'nullable|date',
+            'hasta' => 'nullable|date|after_or_equal:desde',
             'q' => 'nullable|string|max:100',
             'per_page' => 'nullable|integer|min:1',
         ], $this->mensajesCombustible(), $this->atributosCombustible());
@@ -446,11 +446,23 @@ class MovimientoController extends Controller
         return ['required', 'numeric', 'gt:0', 'max:999999999'];
     }
 
-    /** @param list<string> $previas */
+    /**
+     * Máquina que recibe el despacho: activo de Splendid Farms que NO sea un tanque configurado.
+     * Llenar otro tanque es un traspaso; como despacho bajaría un tanque y cobraría el combustible
+     * a los lotes sin que el otro tanque reciba nada.
+     *
+     * @param list<string> $previas
+     */
     private function reglaActivo(array $previas): array
     {
         return [...$previas, 'integer', Rule::exists('fixed_assets', 'id')
-            ->where('enterprise_id', $this->empresaSf())->whereNull('deleted_at')];
+            ->where('enterprise_id', $this->empresaSf())->whereNull('deleted_at'),
+            function (string $atributo, mixed $valor, \Closure $fallar) {
+                if (CombustibleTanque::where('enterprise_id', $this->empresaSf())->where('fixed_asset_id', $valor)->exists()) {
+                    $fallar('Para llenar otro tanque usa un traspaso');
+                }
+            },
+        ];
     }
 
     private function reglaLote(): array

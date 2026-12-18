@@ -663,6 +663,42 @@ class CombustibleApiTest extends TestCase
         $this->getJson($this->url("movimientos?tanque_id={$tanqueAjeno->id}"))->assertOk()->assertJsonCount(0, 'data');
     }
 
+    public function test_despacho_a_un_tanque_configurado_da_422_al_crear_y_al_editar(): void
+    {
+        $this->dar('view', 'create', 'edit');
+        $this->rellenar($this->taller, '2026-02-01 08:00', 1000, 25000);
+        $url = $this->url('movimientos/despachos');
+        $cuerpo = ['tanque_id' => $this->taller->id, 'fecha_hora' => '2026-02-02 07:30', 'litros' => 40];
+
+        $r = $this->postJson($url, $cuerpo + ['fixed_asset_id' => $this->tanqueMovil->id])
+            ->assertStatus(422)->assertJsonValidationErrors('fixed_asset_id');
+        $this->assertSame('Para llenar otro tanque usa un traspaso', $r->json('errors.fixed_asset_id.0'));
+        // También el tanque de origen como destino del despacho.
+        $this->postJson($url, $cuerpo + ['fixed_asset_id' => $this->tanqueTaller->id])->assertStatus(422)->assertJsonValidationErrors('fixed_asset_id');
+        $this->assertSame(1, CombustibleMovimiento::count());
+        $this->assertEquals(1000, $this->taller->fresh()->existencia_litros);
+
+        // Editar un despacho a una máquina real hacia un tanque configurado.
+        $d = $this->despachar($this->taller, '2026-02-03 08:00', 40, ['fixed_asset_id' => $this->tractor->id]);
+        $e = $this->putJson($this->url("movimientos/{$d->id}"), ['motivo' => 'Corrección', 'fixed_asset_id' => $this->tanqueMovil->id])
+            ->assertStatus(422)->assertJsonValidationErrors('fixed_asset_id');
+        $this->assertSame('Para llenar otro tanque usa un traspaso', $e->json('errors.fixed_asset_id.0'));
+        $this->assertSame($this->tractor->id, $d->fresh()->fixed_asset_id);
+
+        // Un activo de tanque que NO está configurado como tanque sigue siendo un activo cualquiera de la empresa.
+        $libre = $this->crearActivoCombustible('SF-AF-900050', 'Tanque libre', $this->subcategoriaTanque);
+        $this->postJson($url, $cuerpo + ['fixed_asset_id' => $libre->id])->assertCreated();
+    }
+
+    public function test_hasta_no_puede_ser_anterior_a_desde(): void
+    {
+        $this->dar('view');
+        $this->getJson($this->url('movimientos?desde=2026-02-10&hasta=2026-02-09'))
+            ->assertStatus(422)->assertJsonValidationErrors('hasta');
+        $this->getJson($this->url('movimientos?desde=2026-02-10&hasta=2026-02-10'))->assertOk();
+        $this->getJson($this->url('movimientos?hasta=2026-02-09'))->assertOk();
+    }
+
     // ---------------------------------------------------------------- listado de movimientos
 
     public function test_movimientos_filtra_por_tanque_estado_y_fechas(): void
@@ -769,8 +805,13 @@ class CombustibleApiTest extends TestCase
         $this->assertFalse($porId[$this->tractor->id]['va_a_lotes']);
         $this->assertSame('SF-AF-900003', $porId[$this->tractor->id]['code']);
         $this->assertSame('Tractor John Deere', $porId[$this->tractor->id]['name']);
-        $this->assertTrue($porId[$this->tanqueTaller->id]['va_a_lotes']); // sin ajuste propio: sí va a lotes
-        $this->assertCount(3, $r->json('data')); // sin el escritorio ni lo de la otra empresa
+        // Los tanques configurados no son máquinas (se llenan con traspasos); el escritorio y lo de otra empresa tampoco.
+        $this->assertFalse($porId->has($this->tanqueTaller->id));
+        $this->assertFalse($porId->has($this->tanqueMovil->id));
+        $this->assertCount(1, $r->json('data'));
+        // Una máquina sin ajuste propio sí va a lotes.
+        $otra = $this->crearActivoCombustible('SF-AF-900041', 'Camioneta', $this->subcategoriaTractor);
+        $this->assertTrue(collect($this->getJson($this->url('catalogos/maquinas?q=900041'))->json('data'))->firstWhere('id', $otra->id)['va_a_lotes']);
 
         $this->assertCount(1, $this->getJson($this->url('catalogos/maquinas?q=deere'))->json('data'));
         $this->assertCount(1, $this->getJson($this->url('catalogos/maquinas?q=900003'))->json('data'));
@@ -822,7 +863,8 @@ class CombustibleApiTest extends TestCase
         $this->dar('view', 'configurar');
         $this->rellenar($this->taller, '2026-02-01 08:00', 1000, 25000);
         $conTractor = $this->despachar($this->taller, '2026-02-02 08:00', 40, ['fixed_asset_id' => $this->tractor->id, 'lote_id' => $this->lote->id]);
-        $conOtra = $this->despachar($this->taller, '2026-02-03 08:00', 20, ['fixed_asset_id' => $this->tanqueMovil->id, 'lote_id' => $this->lote->id]);
+        $camioneta = $this->crearActivoCombustible('SF-AF-900040', 'Camioneta', $this->subcategoriaTractor);
+        $conOtra = $this->despachar($this->taller, '2026-02-03 08:00', 20, ['fixed_asset_id' => $camioneta->id, 'lote_id' => $this->lote->id]);
         $cancelado = $this->despachar($this->taller, '2026-02-04 08:00', 10, ['fixed_asset_id' => $this->tractor->id, 'lote_id' => $this->lote->id]);
         app(\App\Services\Combustible\LibroTanque::class)->cancelar($cancelado, 'x', $this->usuario->id);
         $lineas = fn () => CosteoAgricola::where('tipo_fuente', 'combustible')->pluck('fuente_id')->sort()->values()->all();

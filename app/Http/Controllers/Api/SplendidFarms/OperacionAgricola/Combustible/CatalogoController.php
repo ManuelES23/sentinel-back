@@ -27,7 +27,10 @@ class CatalogoController extends Controller
     {
         $this->exigirPermiso('view');
 
-        $activos = $this->activosDe(config('combustible.categoria_maquinaria'), $request)->get();
+        // Los tanques configurados no son máquinas: se llenan con traspasos, no con despachos.
+        $activos = $this->activosDe(config('combustible.categoria_maquinaria'), $request)
+            ->whereNotIn('fixed_assets.id', CombustibleTanque::where('enterprise_id', $this->empresaSf())->select('fixed_asset_id'))
+            ->get();
         $ajustes = CombustibleMaquina::where('enterprise_id', $this->empresaSf())
             ->whereIn('fixed_asset_id', $activos->pluck('id'))
             ->pluck('va_a_lotes', 'fixed_asset_id');
