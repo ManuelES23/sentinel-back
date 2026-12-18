@@ -119,18 +119,31 @@ class SfEmployee extends Model
         return $query->where('employee_type', $type);
     }
 
+    /**
+     * Divide el texto en palabras y exige que cada una aparezca en algún
+     * campo: así «Rosa Valdez» encuentra a ROSA GABRIELA / VALDEZ FLORES
+     * (nombre y apellidos viven en columnas distintas). `%` y `_` se buscan
+     * literalmente. Un término que no es texto no filtra.
+     */
     public function scopeSearch($query, $term)
     {
-        $like = "%{$term}%";
-        return $query->where(function ($q) use ($like) {
-            $q->where('first_name', 'like', $like)
-              ->orWhere('last_name', 'like', $like)
-              ->orWhere('second_last_name', 'like', $like)
-              ->orWhere('code', 'like', $like)
-              ->orWhere('curp', 'like', $like)
-                            ->orWhere('rfc', 'like', $like)
-                            ->orWhere('checker_key', 'like', $like);
-        });
+        if (! is_string($term)) {
+            return $query;
+        }
+
+        $palabras = preg_split('/\s+/u', trim($term), -1, PREG_SPLIT_NO_EMPTY);
+        $campos = ['first_name', 'last_name', 'second_last_name', 'code', 'curp', 'rfc', 'checker_key'];
+
+        foreach ($palabras as $palabra) {
+            $patron = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $palabra) . '%';
+            $query->where(function ($q) use ($campos, $patron) {
+                foreach ($campos as $campo) {
+                    $q->orWhereRaw("{$campo} LIKE ? ESCAPE '!'", [$patron]);
+                }
+            });
+        }
+
+        return $query;
     }
 
     // ── Accessors ──
