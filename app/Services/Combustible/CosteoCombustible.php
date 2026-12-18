@@ -42,6 +42,7 @@ class CosteoCombustible
             ->whereIn('id', $ids)
             ->where('tipo', CombustibleMovimiento::TIPO_DESPACHO)
             ->orderBy('id')
+            ->lockForUpdate()
             ->get();
 
         foreach ($despachos as $d) {
@@ -110,6 +111,7 @@ class CosteoCombustible
 
         $ajuste = CombustibleMaquina::where('enterprise_id', $d->enterprise_id)
             ->where('fixed_asset_id', $d->fixed_asset_id)
+            ->lockForUpdate()
             ->first();
 
         return $ajuste ? (bool) $ajuste->va_a_lotes : true;

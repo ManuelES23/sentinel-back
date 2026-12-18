@@ -76,7 +76,7 @@ class LibroTanque
             $t->refresh();
 
             return $mov->refresh();
-        }));
+        }, 3));
     }
 
     /**
@@ -143,7 +143,7 @@ class LibroTanque
             $destino->refresh();
 
             return [$salida->refresh(), $entrada->refresh()];
-        }));
+        }, 3));
     }
 
     /**
@@ -185,7 +185,7 @@ class LibroTanque
             $t->refresh();
 
             return $mov->refresh();
-        }));
+        }, 3));
     }
 
 
@@ -234,7 +234,7 @@ class LibroTanque
             );
 
             return array_values(array_unique($tocados));
-        }));
+        }, 3));
 
         $m->refresh();
 
@@ -314,7 +314,7 @@ class LibroTanque
             );
 
             return array_values(array_unique($tocados));
-        }));
+        }, 3));
 
         $m->refresh();
 
@@ -605,6 +605,7 @@ class LibroTanque
             ->where('fecha_hora', '<', $desde)
             ->orderByDesc('fecha_hora')
             ->orderByDesc('id')
+            ->lockForUpdate()
             ->first();
 
         $existencia = $previo ? (float) $previo->existencia_despues : 0.0;
@@ -616,6 +617,7 @@ class LibroTanque
             ->vigentes()
             ->where('fecha_hora', '>=', $desde)
             ->ordenLibro()
+            ->lockForUpdate()
             ->get();
 
         foreach ($movimientos as $mov) {
@@ -637,7 +639,7 @@ class LibroTanque
                 $existencia = round($existencia - $litros, 3);
 
                 if ($mov->tipo === CombustibleMovimiento::TIPO_TRASPASO_SALIDA && $mov->traspaso_par_id) {
-                    $par = CombustibleMovimiento::vigentes()->find($mov->traspaso_par_id);
+                    $par = CombustibleMovimiento::vigentes()->lockForUpdate()->find($mov->traspaso_par_id);
                     if ($par) {
                         $par->update(['costo_unitario' => $mov->costo_unitario, 'importe' => $mov->importe]);
                         $cola[] = [$par->tanque_id, $this->texto($par->fecha_hora)];

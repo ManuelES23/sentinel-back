@@ -55,7 +55,7 @@ class MaquinaController extends Controller
                         ->all()
                 );
             }
-        });
+        }, 3);
 
         return response()->json([
             'success' => true,
