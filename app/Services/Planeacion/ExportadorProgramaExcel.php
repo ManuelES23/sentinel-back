@@ -268,30 +268,71 @@ class ExportadorProgramaExcel
     {
         $this->titulo(self::SECCIONES['produccion']);
 
+        // Bins/ha capturado por temporada y variedad: bajo cada color va un renglón «bins» con los
+        // bins estimados de cada día (ha del corte × bins/ha, redondeado por día, como el Tablero).
+        $binsPorHa = [];
+        foreach ($semana['rendimientos'] as $r) {
+            if ((float) ($r['bins_por_hectarea'] ?? 0) > 0) {
+                $binsPorHa[(int) $r['temporada_id'].'-'.(int) $r['variedad_id']] = (float) $r['bins_por_hectarea'];
+            }
+        }
+
         $totalDia = array_fill(0, 7, 0);
+        $totalBins = array_fill(0, 7, 0);
         foreach ($variedades as $v) {
             $cajas = array_fill(0, 7, 0);
+            $bins = array_fill(0, 7, 0.0);
             foreach ($semana['cortes'] as $c) {
                 if ((int) $c['variedad_id'] === (int) $v['id'] && isset($cajas[$c['dia']])) {
                     $cajas[$c['dia']] += $c['cajas'];
+                    $bins[$c['dia']] += $c['hectareas'] * ($binsPorHa[(int) $c['temporada_id'].'-'.(int) $v['id']] ?? 0);
                 }
             }
             $this->texto('C'.$this->fila, $v['nombre']);
-            $bins = $this->binsDe($semana, $v['id']);
-            if ($bins !== null) {
-                $this->texto('D'.$this->fila, $bins);
+            $binsHa = $this->binsDe($semana, $v['id']);
+            if ($binsHa !== null) {
+                $this->texto('D'.$this->fila, $binsHa);
             }
             $this->filaDeDias($cajas);
             foreach ($cajas as $d => $valor) {
                 $totalDia[$d] += $valor;
             }
             $this->fila++;
+
+            $bins = array_map(fn ($b) => (int) round($b), $bins);
+            if (array_sum($this->diasMostrados($bins)) > 0) {
+                $this->filaDeBins('bins', $bins);
+                foreach ($bins as $d => $valor) {
+                    $totalBins[$d] += $valor;
+                }
+            }
         }
 
         $this->texto('C'.$this->fila, 'Total cajas');
         $this->filaDeDias($totalDia);
         $this->negritas('C'.$this->fila.':'.$this->columnaTotal.$this->fila, true);
+        if (array_sum($this->diasMostrados($totalBins)) > 0) {
+            $this->fila++;
+            $this->filaDeBins('Total bins', $totalBins);
+            $this->fila--;
+        }
         $this->fila += 2;
+    }
+
+    /** Solo los valores de los días que se escriben (sin domingo, la posición 6 no cuenta). */
+    private function diasMostrados(array $valores): array
+    {
+        return array_map(fn ($d) => $valores[$d] ?? 0, array_keys($this->columnasDia));
+    }
+
+    /** Renglón chico en gris con los bins estimados de cada día y su total. */
+    private function filaDeBins(string $etiqueta, array $bins): void
+    {
+        $this->texto('C'.$this->fila, $etiqueta);
+        $this->filaDeDias($bins, true, array_sum($this->diasMostrados($bins)));
+        $fuente = $this->hoja->getStyle('C'.$this->fila.':'.$this->columnaTotal.$this->fila)->getFont();
+        $fuente->setSize(9)->setItalic(true)->getColor()->setRGB('6B7280');
+        $this->fila++;
     }
 
     /**

@@ -143,6 +143,37 @@ class ResumenProgramaImagenTest extends TestCase
         }
     }
 
+    public function test_bajo_las_cajas_van_los_bins_estimados_de_cada_dia(): void
+    {
+        \App\Models\Planeacion\RendimientoVariedad::where('variedad_id', $this->variedades['Amarillo']->id)->update(['bins_por_hectarea' => 45.5]);
+        $r = $this->resumen(null);
+
+        // Amarillo: 7, 5, 5, 0, 3, 1 ha × 45.5, redondeado por día (columnas: V y S previas vacías + L a D).
+        $amarillo = $this->fila($r, 'Cajas producidas', 'Amarillo');
+        $this->assertSame([null, null, '319 bins', '228 bins', '228 bins', null, '137 bins', '46 bins', null], $amarillo['debajo']);
+        $this->assertSame('958 bins', $amarillo['debajo_total']);
+        // Un color sin bins/ha no lleva línea; el Total suma los bins y lo dice bajo su etiqueta.
+        $this->assertNull($this->fila($r, 'Cajas producidas', 'Bicolor')['debajo']);
+        $total = $this->fila($r, 'Cajas producidas', 'Total');
+        $this->assertSame('958 bins', $total['debajo_total']);
+        $this->assertSame('Total bins', $total['debajo_etiqueta']);
+        // Las cajas no cambian.
+        $this->assertSame($r['kpis']['produccion'], $total['total']);
+
+        $png = (new ImagenResumenPrograma)->png($r, '2026-11-23 10:00');
+        $this->assertStringStartsWith("\x89PNG", $png);
+    }
+
+    public function test_sin_bins_por_hectarea_las_cajas_no_llevan_linea_de_bins(): void
+    {
+        $r = $this->resumen(null);
+
+        foreach (collect($r['secciones'])->firstWhere('titulo', 'Cajas producidas')['filas'] as $f) {
+            $this->assertNull($f['debajo']);
+            $this->assertArrayNotHasKey('debajo_total', $f);
+        }
+    }
+
     public function test_sin_programa_anterior_las_columnas_previas_van_vacias(): void
     {
         $r = $this->resumen(null);

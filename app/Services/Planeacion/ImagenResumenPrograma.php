@@ -273,11 +273,17 @@ final class ImagenResumenPrograma
         [$texto, $color] = $this->celda($fila['total'], $fila['tipo']);
         $this->texto($xTotal + self::ANCHO_TOTAL - 8, $base, $texto, 10.5, $color === 'cero' ? 'tenue' : $color, true, 'der');
 
-        // Iniciales de los productores bajo las hectáreas de cada día.
+        // Bajo cada día: iniciales de los productores (hectáreas) o los bins estimados (cajas).
         foreach ($fila['debajo'] ?? [] as $i => $iniciales) {
             if ($iniciales !== null && $iniciales !== '') {
                 $this->texto($xDia($i) + self::ANCHO_DIA - 7, $base + 11, $this->caber($iniciales, 8, self::ANCHO_DIA - 10), 8, $columnas[$i]['previa'] ? 'previa_tinta' : 'tenue', false, 'der');
             }
+        }
+        if (! empty($fila['debajo_total'])) {
+            $this->texto($xTotal + self::ANCHO_TOTAL - 8, $base + 11, $fila['debajo_total'], 8, 'tenue', false, 'der');
+        }
+        if (! empty($fila['debajo_etiqueta'])) {
+            $this->texto(self::MARGEN + 8, $base + 11, $fila['debajo_etiqueta'], 8, 'tenue');
         }
 
         $alto = $this->altoFila($fila);
@@ -450,6 +456,20 @@ final class ImagenResumenPrograma
     // ── Textos ──────────────────────────────────────────
 
     /** @return list<string> */
+    /** ¿Alguna fila de cajas trae bins estimados debajo? */
+    private function conBins(array $r): bool
+    {
+        foreach ($r['secciones'] as $s) {
+            foreach ($s['filas'] as $f) {
+                if (! empty($f['debajo_total'])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private function textosLeyenda(array $r): array
     {
         $previas = $r['con_previas']
@@ -464,6 +484,7 @@ final class ImagenResumenPrograma
             ...(($r['productores'] ?? []) === [] ? [] : [
                 'Las siglas bajo las hectáreas de Campo son el productor del lote (ver la simbología de productores).',
             ]),
+            ...($this->conBins($r) ? ['Bajo las cajas producidas, los bins estimados: hectáreas del día × bins/ha de Configuración.'] : []),
         ];
     }
 

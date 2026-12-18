@@ -171,7 +171,28 @@ class ExportarProgramaTest extends TestCase
         $produccion = $this->fila($hoja, 'PRODUCCIÓN ESTIMADA (CAJAS)', 1, ['B']);
         $this->assertSame('45.5 bins/ha', $hoja->getCell('D'.$this->fila($hoja, 'Amarillo', $produccion, ['C']))->getValue());
         $this->assertNull($hoja->getCell('D'.$this->fila($hoja, 'Bicolor', $produccion, ['C']))->getValue());
-        $this->assertEquals([3850, 2750, 2750, 0, 1650, 550, 0, 11550], $this->dias($hoja, $this->fila($hoja, 'Amarillo', $produccion, ['C'])));
+        $amarillo = $this->fila($hoja, 'Amarillo', $produccion, ['C']);
+        $this->assertEquals([3850, 2750, 2750, 0, 1650, 550, 0, 11550], $this->dias($hoja, $amarillo));
+
+        // Bajo el color, los bins estimados de cada día: ha (7, 5, 5, 0, 3, 1) × 45.5, redondeados por día.
+        $this->assertSame('bins', $hoja->getCell('C'.($amarillo + 1))->getValue());
+        $this->assertEquals([319, 228, 228, 0, 137, 46, 0, 958], $this->dias($hoja, $amarillo + 1));
+        $this->assertSame('Bicolor', $hoja->getCell('C'.($amarillo + 2))->getValue(), 'un color sin bins/ha no lleva renglón de bins');
+        $totalCajas = $this->fila($hoja, 'Total cajas', $produccion, ['C']);
+        $this->assertSame('Total bins', $hoja->getCell('C'.($totalCajas + 1))->getValue());
+        $this->assertEquals([319, 228, 228, 0, 137, 46, 0, 958], $this->dias($hoja, $totalCajas + 1));
+    }
+
+    public function test_sin_bins_por_hectarea_produccion_no_lleva_renglones_de_bins(): void
+    {
+        $this->wk48();
+        $hoja = $this->libroDe($this->descargar()->assertOk())->getSheetByName('WK48');
+
+        $produccion = $this->fila($hoja, 'PRODUCCIÓN ESTIMADA (CAJAS)', 1, ['B']);
+        $totalCajas = $this->fila($hoja, 'Total cajas', $produccion, ['C']);
+        for ($f = $produccion; $f <= $totalCajas + 1; $f++) {
+            $this->assertNotContains($hoja->getCell('C'.$f)->getValue(), ['bins', 'Total bins']);
+        }
     }
 
     public function test_las_cifras_del_archivo_son_las_del_tablero(): void

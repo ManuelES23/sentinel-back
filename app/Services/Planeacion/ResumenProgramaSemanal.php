@@ -178,7 +178,11 @@ final class ResumenProgramaSemanal
         return array_values($vistos);
     }
 
-    /** Cajas producidas: una fila por variedad con cajas y el total (siempre). */
+    /**
+     * Cajas producidas: una fila por variedad con cajas y el total (siempre). Bajo las cajas de
+     * cada día (y del total), los bins estimados de la variedad si tiene bins/ha capturado
+     * (`debajo`, `debajo_total`; ver binsDelDia); la fila Total los suma.
+     */
     private function cajas(array $semana, array $columnas, ?int $cultivoId): array
     {
         $filas = [];
@@ -187,13 +191,59 @@ final class ResumenProgramaSemanal
             $ids[] = $v['id'];
             $valores = $this->porColumna($columnas, fn (array $p, int $d) => $this->sumaCortes($p, $v['id'], $d, 'cajas'));
             if ($this->tieneDatos($valores)) {
-                $filas[] = $this->fila($v['nombre'], $valores, $columnas, 'cajas');
+                $bins = $this->porColumna($columnas, fn (array $p, int $d) => $this->binsDelDia($p, $v['id'], $d));
+                $filas[] = $this->conBins($this->fila($v['nombre'], $valores, $columnas, 'cajas'), $bins, $columnas);
             }
         }
         $total = $this->porColumna($columnas, fn (array $p, int $d) => array_sum(array_map(fn ($id) => $this->sumaCortes($p, $id, $d, 'cajas'), $ids)));
-        $filas[] = $this->fila('Total', $total, $columnas, 'cajas') + ['total_fila' => true];
+        $binsTotal = $this->porColumna($columnas, fn (array $p, int $d) => array_sum(array_map(fn ($id) => $this->binsDelDia($p, $id, $d), $ids)));
+        $filaTotal = $this->conBins($this->fila('Total', $total, $columnas, 'cajas'), $binsTotal, $columnas);
+        if ($filaTotal['debajo'] !== null) {
+            $filaTotal['debajo_etiqueta'] = 'Total bins';
+        }
+        $filas[] = $filaTotal + ['total_fila' => true];
 
         return ['titulo' => 'Cajas producidas', 'filas' => $filas];
+    }
+
+    /** Pone «N bins» bajo cada columna con bins y bajo el total (solo los días de la semana); nada si no hay bins. */
+    private function conBins(array $fila, array $bins, array $columnas): array
+    {
+        if (! $this->tieneDatos($bins)) {
+            return $fila;
+        }
+        $total = 0;
+        foreach ($columnas as $i => [, , $previa]) {
+            if (! $previa) {
+                $total += $bins[$i] ?? 0;
+            }
+        }
+        $fila['debajo'] = array_map(fn ($b) => $b ? number_format($b).' bins' : null, $bins);
+        $fila['debajo_total'] = number_format($total).' bins';
+
+        return $fila;
+    }
+
+    /**
+     * Bins estimados de una variedad en un día: Σ hectáreas de sus cortes × los bins/ha capturados
+     * para la temporada del corte (sin captura, 0), redondeado al entero (igual que el Tablero).
+     */
+    private function binsDelDia(array $semana, int $variedadId, int $dia): int
+    {
+        $porHa = [];
+        foreach ($semana['rendimientos'] ?? [] as $r) {
+            if ((int) $r['variedad_id'] === $variedadId && (float) ($r['bins_por_hectarea'] ?? 0) > 0) {
+                $porHa[(int) $r['temporada_id']] = (float) $r['bins_por_hectarea'];
+            }
+        }
+        $suma = 0.0;
+        foreach ($semana['cortes'] as $c) {
+            if ((int) $c['variedad_id'] === $variedadId && (int) $c['dia'] === $dia) {
+                $suma += (float) $c['hectareas'] * ($porHa[(int) $c['temporada_id']] ?? 0);
+            }
+        }
+
+        return (int) round($suma);
     }
 
     /**
