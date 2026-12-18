@@ -633,10 +633,18 @@ class LibroTanque
                     $promedio = round($valor / $existencia, 4);
                 }
             } else {
-                $mov->costo_unitario = $promedio;
-                $mov->importe = round($litros * $promedio, 2);
-                $valor = round($valor - (float) $mov->importe, 4);
+                $existenciaAntes = $existencia;
+                $valorAntes = $valor;
                 $existencia = round($existencia - $litros, 3);
+
+                $mov->costo_unitario = $promedio;
+                // La última salida se lleva el resto: si vacía el tanque, el importe es todo el valor
+                // que quedaba (no litros × promedio), para que no se pierdan ni sobren centavos.
+                $vaciaElTanque = $existenciaAntes > self::TOLERANCIA_LITROS
+                    && abs($existencia) < self::TOLERANCIA_LITROS
+                    && $valorAntes > 0;
+                $mov->importe = $vaciaElTanque ? round($valorAntes, 2) : round($litros * $promedio, 2);
+                $valor = round($valor - (float) $mov->importe, 4);
 
                 if ($mov->tipo === CombustibleMovimiento::TIPO_TRASPASO_SALIDA && $mov->traspaso_par_id) {
                     $par = CombustibleMovimiento::vigentes()->lockForUpdate()->find($mov->traspaso_par_id);
@@ -647,9 +655,10 @@ class LibroTanque
                 }
             }
 
+            // La existencia se redondea a 0 dentro de la tolerancia, pero el valor nunca se descarta:
+            // el residuo (positivo o negativo) se arrastra y lo absorbe la siguiente entrada.
             if (abs($existencia) < self::TOLERANCIA_LITROS) {
                 $existencia = 0.0;
-                $valor = 0.0;
             }
 
             // Una salida manual solo se rechaza si queda en negativo y peor que como estaba guardada
