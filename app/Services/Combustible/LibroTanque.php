@@ -258,6 +258,12 @@ class LibroTanque
             $this->bloquearEnOrden($tanques);
             [$mov, $par] = $this->recargarVigentes($m);
 
+            // Lo que se reenvía igual que como está guardado no es un cambio: ni reproduce ni queda en la bitácora.
+            $cambios = array_filter($cambios, fn ($valor, $campo) => ! $this->igualAlGuardado($mov, $campo, $valor), ARRAY_FILTER_USE_BOTH);
+            if ($cambios === []) {
+                return [];
+            }
+
             $viejos = [];
             foreach (array_keys($cambios) as $campo) {
                 $viejos[$campo] = $mov->getRawOriginal($campo);
@@ -479,6 +485,21 @@ class LibroTanque
         return [$mov, $par];
     }
 
+    /** Si `$valor` es el que el movimiento ya tiene guardado en ese campo (comparado ya casteado). */
+    private function igualAlGuardado(CombustibleMovimiento $mov, string $campo, mixed $valor): bool
+    {
+        $actual = $mov->getAttribute($campo);
+
+        return match ($campo) {
+            'fecha_hora' => $this->texto($valor) === $this->texto($actual),
+            'litros' => round((float) $valor, 3) === round((float) $actual, 3),
+            'importe', 'km_horas' => ($valor === null || $valor === '') === ($actual === null)
+                && ($actual === null || round((float) $valor, 2) === round((float) $actual, 2)),
+            'es_todos' => (bool) $valor === (bool) $actual,
+            default => (string) ($valor ?? '') === (string) ($actual ?? ''),
+        };
+    }
+
     private function exigirMotivo(string $motivo): string
     {
         $motivo = trim($motivo);
@@ -647,11 +668,12 @@ class LibroTanque
             }
         }
 
-        $tanque->forceFill([
-            'existencia_litros' => $existencia,
-            'valor_total' => $valor,
-            'costo_promedio' => $promedio,
-        ])->save();
+        // Se escribe con un update directo: un modelo del tanque cargado antes de otra pasada
+        // de la reproducción tiene valores originales obsoletos, y con save() los campos que
+        // «no cambian» respecto a ese original no se guardarían y quedaría el valor de la pasada previa.
+        $nuevos = ['existencia_litros' => $existencia, 'valor_total' => $valor, 'costo_promedio' => $promedio];
+        CombustibleTanque::whereKey($tanque->id)->update($nuevos);
+        $tanque->forceFill($nuevos)->syncOriginal();
 
         return $despachos;
     }

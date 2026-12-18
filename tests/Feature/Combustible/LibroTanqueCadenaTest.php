@@ -533,4 +533,88 @@ class LibroTanqueCadenaTest extends TestCase
 
         $this->artisan('combustible:verificar-tanques')->assertExitCode(0);
     }
+
+    // --- Ronda de corrección 1: tanque destino con modelo obsoleto, y cambios que no cambian nada ---
+
+    /** El libro está coherente: reproducirlo desde el principio no cambia nada. */
+    private function assertLibroCoherente(): void
+    {
+        $this->assertSame([], $this->libro()->verificar(false));
+    }
+
+    public function test_editar_la_fecha_de_un_traspaso_hacia_adelante_deja_bien_la_existencia_del_destino(): void
+    {
+        $this->rellenar($this->taller, '2026-01-01 08:00', 1000, 25000);
+        $this->rellenar($this->movil, '2026-01-01 09:00', 500, 10000);
+        [$sal] = $this->traspasar($this->taller, $this->movil, '2026-01-02 08:00', 300);
+        $d = $this->despachar($this->movil, '2026-01-03 08:00', 100);
+
+        $this->libro()->editar($sal, ['fecha_hora' => '2026-01-04 08:00'], 'fecha mal capturada', $this->usuario->id);
+
+        $this->movil->refresh();
+        $this->assertEquals(700, $this->movil->existencia_litros);
+        $this->assertEquals(15500.0, $this->movil->valor_total);
+        $this->assertEquals(20.0, $d->fresh()->costo_unitario);
+        $this->assertEquals(400, $d->fresh()->existencia_despues);
+        $this->assertEquals(700, $this->movil->movimientos()->vigentes()->ordenLibro()->get()->last()->existencia_despues);
+        $this->assertEquals(700, $this->taller->fresh()->existencia_litros);
+        $this->assertLibroCoherente();
+    }
+
+    public function test_relleno_atrasado_en_el_taller_deja_coherente_el_libro_del_movil(): void
+    {
+        $this->rellenar($this->taller, '2026-01-01 08:00', 1000, 24000);
+        $this->rellenar($this->movil, '2026-01-01 09:00', 500, 10000);
+        $this->traspasar($this->taller, $this->movil, '2026-01-04 08:00', 300);
+        $this->despachar($this->movil, '2026-01-05 08:00', 100);
+        $this->despachar($this->movil, '2026-01-03 08:00', 50);
+
+        $this->rellenar($this->taller, '2026-01-02 08:00', 1000, 26000);
+
+        $this->assertEquals(650, $this->movil->fresh()->existencia_litros);
+        $this->assertLibroCoherente();
+    }
+
+    public function test_verificar_corregir_arregla_un_destino_con_valores_obsoletos_y_un_segundo_verificar_sale_limpio(): void
+    {
+        $this->rellenar($this->taller, '2026-01-01 08:00', 1000, 25000);
+        $this->rellenar($this->movil, '2026-01-01 09:00', 500, 10000);
+        [$sal] = $this->traspasar($this->taller, $this->movil, '2026-01-04 08:00', 300);
+        $d = $this->despachar($this->movil, '2026-01-03 08:00', 100);
+        $this->assertEquals(700, $this->movil->fresh()->existencia_litros);
+
+        // El despacho trae un saldo guardado equivocado: el arrastre del traspaso del taller
+        // sale mal en la primera pasada y solo la reproducción completa del móvil lo arregla.
+        DB::table('combustible_movimientos')->where('id', $d->id)->update(['existencia_despues' => 900]);
+
+        $this->artisan('combustible:verificar-tanques', ['--corregir' => true])->assertExitCode(0);
+
+        $this->assertEquals(700, $this->movil->fresh()->existencia_litros);
+        $this->assertEquals(400, $d->fresh()->existencia_despues);
+        $this->artisan('combustible:verificar-tanques')->assertExitCode(0);
+    }
+
+    public function test_reenviar_valores_sin_cambio_no_reproduce_ni_valida_estricto_ni_deja_bitacora(): void
+    {
+        $d3 = $this->tanqueNegativoPorDispensadorAtrasado(); // d3 en -30; la editada estricta daría 422
+
+        $ids = $this->libro()->editar($d3, [
+            'fecha_hora' => '2026-01-03 08:00:00', 'litros' => '80.000', 'es_todos' => false, 'actividad' => null,
+        ], 'reenvío', $this->usuario->id);
+
+        $this->assertSame([], $ids);
+        $this->assertSame(0, ActivityLog::where('action', 'update')->where('model', 'CombustibleMovimiento')->count());
+        $this->assertEquals(-30, $d3->fresh()->existencia_despues);
+
+        // Mezcla: solo lo que cambia se aplica, se registra y cuenta para reproducir.
+        $ids = $this->libro()->editar($d3, ['litros' => 80, 'fecha_hora' => '2026-01-03 08:00', 'actividad' => 'Riego'], 'completar', $this->usuario->id);
+
+        $this->assertSame([$d3->id], $ids);
+        $log = ActivityLog::where('action', 'update')->where('model_id', $d3->id)->first();
+        $this->assertSame(['actividad'], array_keys($log->old_values));
+        $this->assertSame('Riego', $log->new_values['actividad']);
+        $this->assertArrayNotHasKey('litros', $log->new_values);
+        $this->assertSame('Riego', $d3->fresh()->actividad);
+        $this->assertEquals(-30, $this->taller->fresh()->existencia_litros);
+    }
 }
