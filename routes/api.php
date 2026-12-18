@@ -835,6 +835,9 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::apiResource('calidad', App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\CalidadEmpaqueController::class)
                     ->parameters(['calidad' => 'calidad']);
             });
+
+            // Módulo Maquinaria y equipo → Combustible (bitácora de tanques y despachos)
+            Route::group([], base_path('routes/combustible.php'));
         });
     });
 
