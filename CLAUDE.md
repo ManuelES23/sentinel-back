@@ -702,6 +702,10 @@ Tabla pivot `enterprise_entity` (`enterprise_id`, `entity_id`, `access_level: re
 - `POST empleados/{id}/restaurar` restaura un eliminado (404 si no lo está) con su estado de antes.
 - CURP y clave de checador son únicas en la tabla también contra los eliminados (índice único). Alta y edición ya no usan la regla `unique`: `EmployeeController::duplicado` responde 422 en español con quién la tiene («La CURP ya está registrada para Rosa Pérez (GE-0007).», más «Ese empleado está eliminado: restáuralo…» si aplica), `errors.{campo}` y `existente {id, nombre, numero, eliminado}`. La CURP se compara sin mayúsculas. Pruebas: `EmpleadosBusquedaYDuplicadosTest`.
 
+## Personal SF · Búsqueda de empleados
+
+- `GET splendidfarms/administration/personal/empleados?search=`: misma regla que RH (`SfEmployee::scopeSearch`): cada palabra debe aparecer en algún campo (nombre, apellido, segundo apellido, código, CURP, RFC, clave de checador; `%` y `_` literales con `ESCAPE '!'`; un `search` que no es texto se ignora). Antes se comparaba la frase completa contra cada columna y «Rosa Valdez» no encontraba a nadie. Pruebas: `SfEmpleadosBusquedaTest`. Despliegue: sin migraciones.
+
 ## Vacaciones (RH Grupo Espléndido)
 
 - Reglas en `App\Services\RH\VacationRequestService` (crear, calcular, reprogramar, cancelar, aprobarPaso, rechazar, darVistoBueno, capturarAutorizada; `resolverComoRh` ya no existe). Lo usan `VacationController` (RH), `ProfileController` y `PendingApprovalController`; ningún controlador repite reglas. Las fallas lanzan `App\Exceptions\RH\VacacionesException` (se responde sola: 422 o 403).
