@@ -34,7 +34,7 @@ class LibroTanque
             throw ValidationException::withMessages(['importe' => 'El importe del relleno no puede ser negativo.']);
         }
 
-        return DB::transaction(function () use ($t, $d, $userId, $permitirNegativo) {
+        return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo) {
             $tanque = $this->bloquear($t);
 
             $mov = CombustibleMovimiento::create([
@@ -61,7 +61,7 @@ class LibroTanque
             $t->refresh();
 
             return $mov->refresh();
-        });
+        }));
     }
 
     /**
@@ -80,7 +80,7 @@ class LibroTanque
             throw ValidationException::withMessages(['tanque_destino' => 'El traspaso debe ser entre tanques de la misma empresa.']);
         }
 
-        return DB::transaction(function () use ($origen, $destino, $d, $userId, $permitirNegativo) {
+        return $this->conRefrescoSiFalla([$origen, $destino], fn () => DB::transaction(function () use ($origen, $destino, $d, $userId, $permitirNegativo) {
             // Se bloquean en orden de id para que dos traspasos cruzados no se interbloqueen.
             $bloqueados = [];
             foreach ([$origen->id, $destino->id] as $id) {
@@ -128,7 +128,7 @@ class LibroTanque
             $destino->refresh();
 
             return [$salida->refresh(), $entrada->refresh()];
-        });
+        }));
     }
 
     /**
@@ -138,7 +138,7 @@ class LibroTanque
     {
         $this->validarLitros($d);
 
-        return DB::transaction(function () use ($t, $d, $userId, $permitirNegativo) {
+        return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo) {
             $tanque = $this->bloquear($t);
 
             $mov = CombustibleMovimiento::create([
@@ -170,7 +170,7 @@ class LibroTanque
             $t->refresh();
 
             return $mov->refresh();
-        });
+        }));
     }
 
     /**
@@ -233,6 +233,8 @@ class LibroTanque
             ->get();
 
         foreach ($movimientos as $mov) {
+            // Valor guardado antes de esta reproducción.
+            $existenciaPrevia = (float) $mov->existencia_despues;
             $litros = (float) $mov->litros;
             $esEntrada = in_array($mov->tipo, self::TIPOS_ENTRADA, true);
 
@@ -262,7 +264,13 @@ class LibroTanque
                 $valor = 0.0;
             }
 
-            if (! $esEntrada && $existencia < 0 && ! $permitirNegativo && $mov->origen === CombustibleMovimiento::ORIGEN_MANUAL) {
+            // Una salida manual solo se rechaza si queda en negativo y peor que como estaba guardada
+            // (un movimiento recién insertado trae 0 provisional): un relleno parcial que mejora un
+            // negativo ya existente no falla; un despacho nuevo o una cancelación que lo empeora, sí.
+            if (
+                ! $esEntrada && ! $permitirNegativo && $mov->origen === CombustibleMovimiento::ORIGEN_MANUAL
+                && $existencia < 0 && $existencia < $existenciaPrevia - self::TOLERANCIA_LITROS
+            ) {
                 throw ValidationException::withMessages([
                     'litros' => sprintf(
                         'Existencia insuficiente en %s el %s: quedarían %s L.',
@@ -290,6 +298,24 @@ class LibroTanque
         ])->save();
 
         return $despachos;
+    }
+
+    /**
+     * Ejecuta la escritura; si la validación falla (la transacción ya se revirtió), deja los
+     * tanques recibidos como están en la base y vuelve a lanzar el error.
+     *
+     * @param  list<CombustibleTanque>  $tanques
+     */
+    private function conRefrescoSiFalla(array $tanques, \Closure $escritura): mixed
+    {
+        try {
+            return $escritura();
+        } catch (ValidationException $e) {
+            foreach ($tanques as $tanque) {
+                $tanque->refresh();
+            }
+            throw $e;
+        }
     }
 
     /** Relee el renglón del tanque con bloqueo de escritura y deja el modelo recibido al día. */

@@ -76,8 +76,12 @@ class LibroTanqueTest extends TestCase
     public function test_existencia_en_cero_deja_valor_en_cero(): void
     {
         $this->rellenar($this->taller, '2026-01-01 08:00', 3, 10); // promedio 3.3333
-        $this->despachar($this->taller, '2026-01-02 08:00', 3);
-        $this->assertEquals(0.0, $this->taller->fresh()->valor_total);
+        $this->despachar($this->taller, '2026-01-02 08:00', 1); // 3.33
+        $this->despachar($this->taller, '2026-01-03 08:00', 1); // 3.33
+        $this->despachar($this->taller, '2026-01-04 08:00', 1); // 3.33: el redondeo deja residuo de 0.01
+        $this->taller->refresh();
+        $this->assertEquals(0, $this->taller->existencia_litros);
+        $this->assertEquals(0.0, $this->taller->valor_total);
     }
 
     // --- Pruebas adicionales del juicio del implementador ---
@@ -212,5 +216,59 @@ class LibroTanqueTest extends TestCase
             $this->usuario->id);
         $this->rellenar($this->taller, '2026-01-02 08:00', 20, 500);
         $this->assertEquals(-30, $this->taller->fresh()->existencia_litros);
+    }
+
+    /** Carga de dispensador atrasada que deja en negativo un despacho manual posterior (d3 = -30). */
+    private function tanqueNegativoPorDispensadorAtrasado(): CombustibleMovimiento
+    {
+        $this->rellenar($this->taller, '2026-01-01 08:00', 100, 2500);
+        $d3 = $this->despachar($this->taller, '2026-01-03 08:00', 80);
+        app(LibroTanque::class)->registrarDespacho($this->taller,
+            ['fecha_hora' => '2026-01-02 08:00', 'litros' => 50, 'origen' => CombustibleMovimiento::ORIGEN_DISPENSADOR],
+            $this->usuario->id, permitirNegativo: true);
+        $this->assertEquals(-30, $d3->fresh()->existencia_despues);
+
+        return $d3;
+    }
+
+    public function test_relleno_parcial_que_mejora_un_negativo_existente_se_guarda(): void
+    {
+        $d3 = $this->tanqueNegativoPorDispensadorAtrasado();
+
+        $this->rellenar($this->taller, '2026-01-02 12:00', 10, 250);
+
+        $this->assertEquals(-20, $d3->fresh()->existencia_despues);
+        $this->assertEquals(-20, $this->taller->fresh()->existencia_litros);
+        $this->assertSame(4, CombustibleMovimiento::count());
+    }
+
+    public function test_despacho_manual_nuevo_que_empeora_un_negativo_existente_da_422_sin_guardar_nada(): void
+    {
+        $this->tanqueNegativoPorDispensadorAtrasado();
+        $antes = CombustibleMovimiento::count();
+
+        try {
+            $this->despachar($this->taller, '2026-01-04 08:00', 5);
+            $this->fail('Debió lanzar ValidationException');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('Existencia insuficiente', $e->errors()['litros'][0]);
+        }
+
+        $this->assertSame($antes, CombustibleMovimiento::count());
+        $this->assertEquals(-30, $this->taller->existencia_litros, 'El modelo en memoria queda como en la base');
+        $this->assertEquals(-30, $this->taller->fresh()->existencia_litros);
+    }
+
+    public function test_al_fallar_el_traspaso_los_tanques_en_memoria_quedan_como_en_la_base(): void
+    {
+        $this->rellenar($this->taller, '2026-01-01 08:00', 100, 2500);
+        try {
+            app(LibroTanque::class)->registrarTraspaso($this->taller, $this->movil,
+                ['fecha_hora' => '2026-01-02 08:00', 'litros' => 150], $this->usuario->id);
+            $this->fail('Debió lanzar ValidationException');
+        } catch (ValidationException) {
+            $this->assertEquals(100, $this->taller->existencia_litros);
+            $this->assertEquals(0, $this->movil->existencia_litros);
+        }
     }
 }
