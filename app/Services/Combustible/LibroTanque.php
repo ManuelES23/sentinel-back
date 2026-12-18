@@ -629,13 +629,11 @@ class LibroTanque
             if ($esEntrada) {
                 $valor = round($valor + (float) $mov->importe, 4);
                 $existencia = round($existencia + $litros, 3);
-                // Con residuo negativo el cociente puede salir <= 0: el promedio se queda en el último
-                // conocido (nunca hay importes negativos) y el residuo lo cubren las entradas siguientes.
-                if ($existencia > 0) {
-                    $nuevo = round($valor / $existencia, 4);
-                    if ($nuevo > 0) {
-                        $promedio = $nuevo;
-                    }
+                // Con residuo NEGATIVO el cociente saldría < 0: el promedio se queda en el último conocido
+                // (nunca hay importes negativos) y el residuo lo cubren las entradas siguientes. Con valor 0
+                // (carga sin precio) el promedio sí pasa a 0.
+                if ($existencia > 0 && $valor >= 0) {
+                    $promedio = round($valor / $existencia, 4);
                 }
             } else {
                 $existenciaAntes = $existencia;

@@ -155,4 +155,33 @@ class LibroTanqueRestoTest extends TestCase
         $this->rellenar($this->taller, '2026-04-05 08:00', 1000, 30000.00);
         $this->assertSame([], app(LibroTanque::class)->verificar(false));
     }
+
+    public function test_relleno_sin_precio_sobre_tanque_vaciado_lleva_el_promedio_a_cero(): void
+    {
+        $this->rellenar($this->taller, '2026-05-01 08:00', 100, 2500.00);
+        $this->despachar($this->taller, '2026-05-01 09:00', 100);                    // 0 L, valor 0, promedio retenido 25
+        $this->assertEquals(25, (float) $this->taller->fresh()->costo_promedio);
+        $this->rellenar($this->taller, '2026-05-02 08:00', 100, 0.00);               // donación: valor 0
+        $this->assertEquals(0, (float) $this->taller->fresh()->costo_promedio);
+        $d = $this->despachar($this->taller, '2026-05-03 08:00', 50);
+        $this->assertSame('0.00', (string) $d->importe);
+        $this->assertEquals(50, (float) $this->taller->fresh()->existencia_litros);
+        $this->assertEquals(0, (float) $this->taller->fresh()->valor_total);         // nunca negativo
+    }
+
+    public function test_entrada_que_deja_el_valor_exactamente_en_cero_lleva_el_promedio_a_cero(): void
+    {
+        $this->rellenar($this->taller, '2026-05-01 08:00', 100, 2500.00);
+        $this->despachar($this->taller, '2026-05-01 09:00', 100);                    // 0 L, promedio 25
+        app(LibroTanque::class)->registrarDespacho($this->taller, ['fecha_hora' => '2026-05-02 09:00', 'litros' => 10,
+            'fixed_asset_id' => $this->tractor->id, 'origen' => 'dispensador'], $this->usuario->id, permitirNegativo: true);
+        $this->assertEquals(-10, (float) $this->taller->fresh()->existencia_litros);
+        $this->assertEquals(-250, (float) $this->taller->fresh()->valor_total);
+        $this->rellenar($this->taller, '2026-05-03 08:00', 20, 250.00);              // valor -250 + 250 = 0
+        $tanque = $this->taller->fresh();
+        $this->assertEquals(10, (float) $tanque->existencia_litros);
+        $this->assertEquals(0, (float) $tanque->valor_total);
+        $this->assertEquals(0, (float) $tanque->costo_promedio);
+        $this->assertSame([], app(LibroTanque::class)->verificar(false));
+    }
 }
