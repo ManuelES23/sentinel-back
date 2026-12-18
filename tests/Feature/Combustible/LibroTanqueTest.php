@@ -73,12 +73,13 @@ class LibroTanqueTest extends TestCase
         $this->assertEquals(-10, $this->taller->fresh()->existencia_litros);
     }
 
-    public function test_existencia_en_cero_deja_valor_en_cero(): void
+    public function test_al_vaciar_el_tanque_el_valor_queda_en_cero_con_el_resto_en_la_ultima_salida(): void
     {
         $this->rellenar($this->taller, '2026-01-01 08:00', 3, 10); // promedio 3.3333
         $this->despachar($this->taller, '2026-01-02 08:00', 1); // 3.33
         $this->despachar($this->taller, '2026-01-03 08:00', 1); // 3.33
-        $this->despachar($this->taller, '2026-01-04 08:00', 1); // 3.33: el redondeo deja residuo de 0.01
+        $ultimo = $this->despachar($this->taller, '2026-01-04 08:00', 1); // la última se lleva el resto: 3.34
+        $this->assertSame('3.34', (string) $ultimo->importe);
         $this->taller->refresh();
         $this->assertEquals(0, $this->taller->existencia_litros);
         $this->assertEquals(0.0, $this->taller->valor_total);

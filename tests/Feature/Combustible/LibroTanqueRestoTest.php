@@ -103,4 +103,56 @@ class LibroTanqueRestoTest extends TestCase
         $this->assertSame('8000.01', (string) $ultimo->fresh()->importe);
         $this->assertEqualsWithDelta(7999.99, (float) $this->taller->fresh()->valor_total, 0.0001);
     }
+
+    /** Deja 1 L con valor -480 (promedio previo 25): 100 L/2,500, dispensador saca 200 L, entra 101 L por 2,020. */
+    private function escenarioPromedioNegativo(): void
+    {
+        $this->rellenar($this->taller, '2026-04-01 08:00', 100, 2500.00);
+        app(LibroTanque::class)->registrarDespacho($this->taller, ['fecha_hora' => '2026-04-02 09:00', 'litros' => 200,
+            'fixed_asset_id' => $this->tractor->id, 'origen' => 'dispensador'], $this->usuario->id, permitirNegativo: true);
+        $this->rellenar($this->taller, '2026-04-03 08:00', 101, 2020.00);
+    }
+
+    public function test_promedio_no_se_vuelve_negativo_y_el_despacho_no_sale_negativo(): void
+    {
+        $this->escenarioPromedioNegativo();
+        $tanque = $this->taller->fresh();
+        $this->assertEquals(1, (float) $tanque->existencia_litros);
+        $this->assertEquals(-480, (float) $tanque->valor_total);
+        $this->assertEquals(25, (float) $tanque->costo_promedio);                    // no -480
+
+        $ultimo = $this->despachar($this->taller, '2026-04-04 08:00', 1);
+        $this->assertSame('25.00', (string) $ultimo->importe);                       // nunca negativo
+        $this->assertEquals(0, (float) $this->taller->fresh()->existencia_litros);
+        $this->assertEquals(-505, (float) $this->taller->fresh()->valor_total);
+    }
+
+    public function test_entrada_que_cubre_el_residuo_negativo_recalcula_el_promedio(): void
+    {
+        $this->escenarioPromedioNegativo();
+        $this->rellenar($this->taller, '2026-04-04 08:00', 1000, 30000.00);          // (-480 + 30000) / 1001
+        $tanque = $this->taller->fresh();
+        $this->assertEquals(1001, (float) $tanque->existencia_litros);
+        $this->assertEquals(29520, (float) $tanque->valor_total);
+        $this->assertEquals(29.4905, (float) $tanque->costo_promedio);               // 29520 / 1001 = 29.49051
+    }
+
+    public function test_entrada_que_cubre_el_residuo_tras_vaciar_en_negativo(): void
+    {
+        $this->escenarioPromedioNegativo();
+        $this->despachar($this->taller, '2026-04-04 08:00', 1);                       // 0 L, valor -505
+        $this->rellenar($this->taller, '2026-04-05 08:00', 1000, 30000.00);
+        $tanque = $this->taller->fresh();
+        $this->assertEquals(1000, (float) $tanque->existencia_litros);
+        $this->assertEquals(29495, (float) $tanque->valor_total);
+        $this->assertEquals(29.495, (float) $tanque->costo_promedio);                // 29495 / 1000
+    }
+
+    public function test_verificar_sin_diferencias_con_promedio_retenido(): void
+    {
+        $this->escenarioPromedioNegativo();
+        $this->despachar($this->taller, '2026-04-04 08:00', 1);
+        $this->rellenar($this->taller, '2026-04-05 08:00', 1000, 30000.00);
+        $this->assertSame([], app(LibroTanque::class)->verificar(false));
+    }
 }
