@@ -193,6 +193,113 @@ class LibroTanque
         }, 3));
     }
 
+    /**
+     * Convierte un despacho del dispensador en traspaso hacia otro tanque: el MISMO renglón pasa a
+     * `traspaso_salida` (conserva id, `id_externo` y `origen`, así la sincronización lo sigue
+     * reconociendo) y se crea la entrada pareada en el destino. Reproduce el origen y, por la
+     * cola de traspasos, el destino; el despacho deja de tener líneas de costeo.
+     *
+     * @param  bool  $soloPorRevisar  la resolución de pendientes lo pide: si entre tanto otro usuario ya lo
+     *                                resolvió (ya no está por revisar) se rechaza en vez de convertirlo
+     * @return array{0: CombustibleMovimiento, 1: CombustibleMovimiento} salida (origen) y entrada (destino)
+     *
+     * @throws ValidationException  `movimiento` si no es un despacho vigente o por revisar del dispensador;
+     *                              `tanque_destino_id` si el destino no sirve
+     */
+    public function convertirEnTraspaso(CombustibleMovimiento $despacho, CombustibleTanque $destino, int $userId, bool $soloPorRevisar = false): array
+    {
+        $origen = $despacho->tanque ?? CombustibleTanque::findOrFail($despacho->tanque_id);
+
+        return $this->conRefrescoSiFalla([$origen, $destino], fn () => DB::transaction(function () use ($despacho, $origen, $destino, $userId, $soloPorRevisar) {
+            // Se bloquean en orden de id (como registrarTraspaso) y recién entonces se relee el despacho.
+            $porId = [$origen->id => $origen, $destino->id => $destino];
+            ksort($porId);
+            foreach ($porId as $tanque) {
+                $this->bloquear($tanque);
+            }
+
+            $mov = CombustibleMovimiento::whereKey($despacho->id)->lockForUpdate()->firstOrFail();
+            if ($mov->estado === CombustibleMovimiento::ESTADO_CANCELADO) {
+                throw ValidationException::withMessages(['movimiento' => 'El movimiento ya está cancelado.']);
+            }
+            if ($mov->origen !== CombustibleMovimiento::ORIGEN_DISPENSADOR) {
+                throw ValidationException::withMessages(['movimiento' => 'Solo las cargas del dispensador se pueden convertir en traspaso.']);
+            }
+            if ($mov->tipo !== CombustibleMovimiento::TIPO_DESPACHO) {
+                throw ValidationException::withMessages(['movimiento' => 'Solo un despacho se puede convertir en traspaso.']);
+            }
+            if ($soloPorRevisar && $mov->estado !== CombustibleMovimiento::ESTADO_POR_REVISAR) {
+                throw ValidationException::withMessages(['movimiento' => 'El movimiento ya no está por revisar.']);
+            }
+            if ((int) $mov->tanque_id !== $origen->id) {
+                throw ValidationException::withMessages(['movimiento' => 'El movimiento cambió de tanque; vuelve a intentarlo.']);
+            }
+            if ($destino->id === $origen->id) {
+                throw ValidationException::withMessages(['tanque_destino_id' => 'El tanque de destino debe ser distinto al del despacho.']);
+            }
+            if ($destino->enterprise_id !== $origen->enterprise_id) {
+                throw ValidationException::withMessages(['tanque_destino_id' => 'El traspaso debe ser entre tanques de la misma empresa.']);
+            }
+            if (! $destino->is_active) {
+                throw ValidationException::withMessages(['tanque_destino_id' => 'El tanque de destino está inactivo.']);
+            }
+
+            $viejos = [
+                'tipo' => $mov->tipo, 'estado' => $mov->estado, 'motivo_revision' => $mov->motivo_revision,
+                'fixed_asset_id' => $mov->fixed_asset_id, 'lote_id' => $mov->lote_id, 'es_todos' => $mov->es_todos,
+            ];
+
+            // El mismo renglón pasa a salida de traspaso: ya no es de una máquina ni de un lote.
+            $mov->forceFill([
+                'tipo' => CombustibleMovimiento::TIPO_TRASPASO_SALIDA,
+                'tanque_contraparte_id' => $destino->id,
+                'fixed_asset_id' => null,
+                'lote_id' => null,
+                'es_todos' => false,
+                'temporada_id' => null,
+                'estado' => CombustibleMovimiento::ESTADO_VIGENTE,
+                'motivo_revision' => null,
+            ])->save();
+
+            $entrada = CombustibleMovimiento::create([
+                'enterprise_id' => $mov->enterprise_id,
+                'tanque_id' => $destino->id,
+                'tipo' => CombustibleMovimiento::TIPO_TRASPASO_ENTRADA,
+                'fecha_hora' => $mov->fecha_hora,
+                'litros' => $mov->litros,
+                'existencia_despues' => 0,
+                'valor_despues' => 0,
+                'costo_promedio_despues' => 0,
+                'tanque_contraparte_id' => $origen->id,
+                'traspaso_par_id' => $mov->id,
+                'origen' => $mov->origen,
+                'estado' => CombustibleMovimiento::ESTADO_VIGENTE,
+                'observaciones' => $mov->observaciones,
+                'created_by' => $userId,
+            ]);
+            $mov->update(['traspaso_par_id' => $entrada->id]);
+
+            // Un movimiento del dispensador nunca se rechaza por existencia; el costo de la salida lo
+            // calcula la reproducción y pasa a la entrada. El id convertido se costea para borrar sus líneas.
+            $despachos = $this->reproducir($origen, $this->texto($mov->fecha_hora), true);
+            $this->costear([...$despachos, $mov->id]);
+
+            ActivityLog::log(
+                'convertir_traspaso',
+                'CombustibleMovimiento',
+                $mov->id,
+                $viejos,
+                ['tipo' => CombustibleMovimiento::TIPO_TRASPASO_SALIDA, 'tanque_destino_id' => $destino->id,
+                    'traspaso_par_id' => $entrada->id, 'usuario_id' => $userId],
+            );
+
+            $origen->refresh();
+            $destino->refresh();
+            $despacho->refresh();
+
+            return [$mov->refresh(), $entrada->refresh()];
+        }, 3));
+    }
 
     /**
      * Cancela un movimiento (y los dos lados si es un traspaso) y vuelve a reproducir

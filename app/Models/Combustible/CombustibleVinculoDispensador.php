@@ -35,6 +35,27 @@ class CombustibleVinculoDispensador extends Model
         'es_todos' => 'boolean',
     ];
 
+    /** ¿Apunta a algo? Un vínculo cuyos destinos se borraron (todo nulo) cuenta como sin ligar. */
+    public function ligado(): bool
+    {
+        return $this->fixed_asset_id !== null || $this->combustible_tanque_id !== null
+            || $this->lote_id !== null || $this->es_todos;
+    }
+
+    /**
+     * Lote al que apunta un vínculo de lote: `es_todos` (se reparte) o un `lote_id`; null si no apunta a ninguno.
+     *
+     * @return array{lote_id: ?int, es_todos: bool}|null
+     */
+    public function destinoDeLote(): ?array
+    {
+        if ($this->es_todos) {
+            return ['lote_id' => null, 'es_todos' => true];
+        }
+
+        return $this->lote_id !== null ? ['lote_id' => (int) $this->lote_id, 'es_todos' => false] : null;
+    }
+
     public function maquina(): BelongsTo
     {
         return $this->belongsTo(FixedAsset::class, 'fixed_asset_id');

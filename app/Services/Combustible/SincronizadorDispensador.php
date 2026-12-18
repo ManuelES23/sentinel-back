@@ -335,11 +335,10 @@ class SincronizadorDispensador
             } else {
                 $despacho['fixed_asset_id'] = $vinculo->fixed_asset_id;
                 if ($loteNombre !== null) {
-                    $loteVinculo = $contexto['lotes']->get((string) ClaveExterna::lote($loteNombre));
-                    if ($loteVinculo?->es_todos) {
-                        $despacho['es_todos'] = true;
-                    } elseif ($loteVinculo?->lote_id !== null) {
-                        $despacho['lote_id'] = $loteVinculo->lote_id;
+                    $destinoLote = $contexto['lotes']->get((string) ClaveExterna::lote($loteNombre))?->destinoDeLote();
+                    if ($destinoLote !== null) {
+                        $despacho['lote_id'] = $destinoLote['lote_id'];
+                        $despacho['es_todos'] = $destinoLote['es_todos'];
                     } else {
                         $despacho['motivo_revision'] = CombustibleMovimiento::MOTIVO_LOTE_SIN_LIGAR;
                     }
