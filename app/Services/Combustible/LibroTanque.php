@@ -72,7 +72,7 @@ class LibroTanque
                 'created_by' => $userId,
             ]);
 
-            $this->reproducir($tanque, $this->texto($d['fecha_hora']), $permitirNegativo);
+            $this->costear($this->reproducir($tanque, $this->texto($d['fecha_hora']), $permitirNegativo));
             $t->refresh();
 
             return $mov->refresh();
@@ -138,7 +138,7 @@ class LibroTanque
 
             // reproducir() del origen calcula el costo de la salida, se lo pasa a la entrada
             // y reproduce el destino desde esa fecha.
-            $this->reproducir($tanqueOrigen, $this->texto($d['fecha_hora']), $permitirNegativo);
+            $this->costear($this->reproducir($tanqueOrigen, $this->texto($d['fecha_hora']), $permitirNegativo));
             $origen->refresh();
             $destino->refresh();
 
@@ -181,7 +181,7 @@ class LibroTanque
                 'created_by' => $userId,
             ]);
 
-            $this->reproducir($tanque, $this->texto($d['fecha_hora']), $permitirNegativo);
+            $this->costear([...$this->reproducir($tanque, $this->texto($d['fecha_hora']), $permitirNegativo), $mov->id]);
             $t->refresh();
 
             return $mov->refresh();
@@ -221,6 +221,8 @@ class LibroTanque
             if ($mov->tipo === CombustibleMovimiento::TIPO_DESPACHO) {
                 $tocados[] = $mov->id;
             }
+
+            $this->costear($tocados);
 
             ActivityLog::log(
                 'cancel',
@@ -301,6 +303,8 @@ class LibroTanque
                 $tocados[] = $mov->id;
             }
 
+            $this->costear($tocados);
+
             ActivityLog::log(
                 'update',
                 'CombustibleMovimiento',
@@ -334,11 +338,16 @@ class LibroTanque
             $bloqueados = $tanques->map(fn (CombustibleTanque $t) => $this->bloquear($t));
             $antes = $this->fotoLibro();
 
+            $despachos = [];
             foreach ($bloqueados as $tanque) {
-                $this->reproducir($tanque, self::DESDE_EL_PRINCIPIO, true);
+                array_push($despachos, ...$this->reproducir($tanque, self::DESDE_EL_PRINCIPIO, true));
             }
 
             $diferencias = $this->compararFotos($antes, $this->fotoLibro());
+
+            if ($corregir) {
+                $this->costear($despachos);
+            }
 
             $cerrada = true;
             $corregir ? DB::commit() : DB::rollBack();
@@ -694,6 +703,12 @@ class LibroTanque
             }
             throw $e;
         }
+    }
+
+    /** Rehace las líneas de costeo de los despachos tocados, en la transacción de la escritura. */
+    private function costear(array $despachoIds): void
+    {
+        app(CosteoCombustible::class)->rehacer($despachoIds);
     }
 
     /** Relee el renglón del tanque con bloqueo de escritura y deja el modelo recibido al día. */
