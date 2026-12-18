@@ -13,7 +13,11 @@ class InicialesProductorTest extends TestCase
         return [
             'nombre y apellido' => ['Juan Pérez', 'JP'],
             'tres palabras' => ['Juan Pablo Niño', 'JPN'],
-            'empresa de dos palabras' => ['Splendid Farms', 'SF'],
+            'empresa de dos palabras' => ['Splendid Granjas', 'SG'],
+            'Splendid Farms es SFA' => ['Splendid Farms', 'SFA'],
+            'Splendid Farms en mayúsculas y con razón social' => ['SPLENDID FARMS S.P.R. de R.L.', 'SFA'],
+            'Splendid Farms junto' => ['SplendidFarms', 'SFA'],
+            'otro nombre con Splendid Farms no' => ['Splendid Farms Mochis', 'SFM'],
             'acentos en mayúscula' => ['Ángel Ávila', 'ÁÁ'],
             'una sola palabra: tres letras' => ['Jualve', 'JUA'],
             'una palabra corta' => ['GM', 'GM'],

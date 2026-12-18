@@ -20,6 +20,12 @@ final class InicialesProductor
     /** Palabras que no dan inicial (comparadas en minúsculas y sin puntos). */
     private const IGNORADAS = ['de', 'del', 'la', 'las', 'los', 'el', 'y', 'e', 'spr', 'rl', 'sa', 'cv', 'sc', 'sapi', 'srl', 'sas'];
 
+    /**
+     * Abreviaturas pedidas por el usuario, por el nombre sin razón social, en minúsculas y sin
+     * espacios («Splendid Farms», «SPLENDID FARMS S.P.R. de R.L.» y «SplendidFarms» → «SFA»).
+     */
+    private const FIJAS = ['splendidfarms' => 'SFA'];
+
     /** «Juan Pérez»: nombre y apellido del productor (null si no hay productor o queda vacío). */
     public static function nombre(?Productor $productor): ?string
     {
@@ -43,6 +49,12 @@ final class InicialesProductor
         $utiles = array_values(array_filter($palabras, fn (string $p) => ! in_array(mb_strtolower($p), self::IGNORADAS, true)));
         if ($utiles === []) {
             $utiles = $palabras;
+        }
+
+        // Abreviaturas fijas por nombre (sin razón social, mayúsculas ni espacios).
+        $fija = self::FIJAS[mb_strtolower(implode('', $utiles))] ?? null;
+        if ($fija !== null) {
+            return $fija;
         }
 
         if (count($utiles) === 1) {
