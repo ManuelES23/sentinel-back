@@ -239,10 +239,27 @@ class RepartoCadenaTest extends TestCase
         $this->assertSame([$otro->id], array_map('intval', $usuarios));
     }
 
+    public function test_reaplicar_sin_sesion_usa_el_usuario_de_corridas(): void
+    {
+        $this->escenarioBase();
+        CombustibleReparto::whereKey($this->enero->id)->update(['repartido_por' => null]);
+        $corridas = User::factory()->create(['role' => 'user']);
+        config(['combustible.dispensador.usuario_id' => (string) $corridas->id]);
+        $this->assertNull(auth()->id());
+
+        $this->rellenar($this->taller, '2026-01-01 08:00', 1000, 27000);
+
+        $usuarios = CosteoAgricola::where('tipo_fuente', CosteoAgricola::TIPO_FUENTE_COMBUSTIBLE_REPARTO)
+            ->where('fuente_id', $this->enero->id)->pluck('user_id')->unique()->values()->all();
+        $this->assertSame([$corridas->id], array_map('intval', $usuarios));
+        $this->assertSame(['A' => 1950.0, 'B' => 650.0], $this->lineasPorLote($this->enero));
+    }
+
     public function test_reaplicar_sin_ningun_usuario_responsable_da_error_claro(): void
     {
         $this->escenarioBase();
         CombustibleReparto::whereKey($this->enero->id)->update(['repartido_por' => null]);
+        config(['combustible.dispensador.usuario_id' => null]);
 
         try {
             $this->rellenar($this->taller, '2026-01-01 08:00', 1000, 27000);

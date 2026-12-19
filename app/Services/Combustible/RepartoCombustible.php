@@ -103,8 +103,11 @@ class RepartoCombustible
 
         $reparto = CombustibleReparto::whereKey($r->id)->lockForUpdate()->firstOrFail();
         // Quien repartió firma las líneas; si ya no existe (usuario borrado), quien hace la escritura
-        // que re-aplica el reparto.
-        $responsable = $reparto->repartido_por ?? auth()->id();
+        // que re-aplica el reparto; sin sesión (corridas programadas), el usuario de corridas.
+        $deCorridas = config('combustible.dispensador.usuario_id');
+        $responsable = $reparto->repartido_por
+            ?? auth()->id()
+            ?? (filled($deCorridas) ? (int) $deCorridas : null);
         if ($responsable === null) {
             throw ValidationException::withMessages(['mes' => 'No se puede aplicar el reparto: falta un usuario responsable.']);
         }
