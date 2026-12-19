@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\Movimie
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\PermisosController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\PorRevisarController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\RepartoController;
+use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\ReporteController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\TanqueController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\VinculoController;
 use Illuminate\Support\Facades\Route;
@@ -58,6 +59,9 @@ Route::prefix('maquinaria/combustible')->name('combustible.')->group(function ()
     Route::get('reparto', [RepartoController::class, 'index'])->name('reparto.index');
     Route::get('reparto/pendientes', [RepartoController::class, 'pendientes'])->name('reparto.pendientes');
     Route::post('reparto', [RepartoController::class, 'store'])->name('reparto.store');
+
+    // Reporte por lote, temporada y mes (view).
+    Route::get('reporte-lotes', [ReporteController::class, 'lotes'])->name('reporte-lotes');
 
     // Ajuste por máquina (configurar).
     Route::put('maquinas/{fixedAssetId}', [MaquinaController::class, 'update'])->whereNumber('fixedAssetId')->name('maquinas.update');
