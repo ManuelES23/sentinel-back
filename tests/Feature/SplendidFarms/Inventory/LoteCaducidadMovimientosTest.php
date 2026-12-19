@@ -52,6 +52,13 @@ class LoteCaducidadMovimientosTest extends TestCase
         $this->assertNull($stock->expiry_date);
     }
 
+    public function test_entrada_con_la_fecha_vacia_como_la_manda_el_formulario_se_acepta(): void
+    {
+        // El formulario manda expiry_date: "" cuando no se captura la fecha.
+        $this->mover($this->tipoEntrada->id, ['lot_number' => 'L-2026-01', 'expiry_date' => '', 'quantity' => 1.24, 'unit_cost' => 185.5], null, $this->almacenA->id)
+            ->assertCreated();
+    }
+
     public function test_entrada_sin_fecha_de_lote_existente_conserva_su_caducidad(): void
     {
         $fecha = now()->addMonths(4)->toDateString();
