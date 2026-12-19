@@ -133,6 +133,22 @@ class LoteCaducidadValidator
         }
 
         if (empty($fecha)) {
+            // Sin fecha capturada, una compra no puede sumar a un lote que ya
+            // está vencido (el lote conservaría su fecha vieja).
+            if ($tipo->direction !== 'in') {
+                return null;
+            }
+
+            $existente = InventoryStock::where('product_id', $producto->id)
+                ->where('entity_id', $destinoId)
+                ->where('lot_number', $lote)
+                ->whereNotNull('expiry_date')
+                ->value('expiry_date');
+
+            if ($existente && Carbon::parse($existente)->startOfDay()->lt($hoy)) {
+                return ['expiry_date', "{$producto->name}: el lote {$lote} está vencido; no se puede dar entrada a un lote vencido; usa un ajuste."];
+            }
+
             return null;
         }
 

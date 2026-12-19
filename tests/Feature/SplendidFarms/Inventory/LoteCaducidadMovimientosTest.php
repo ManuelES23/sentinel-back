@@ -59,6 +59,21 @@ class LoteCaducidadMovimientosTest extends TestCase
             ->assertCreated();
     }
 
+    public function test_entrada_sin_fecha_a_un_lote_existente_vencido_da_422(): void
+    {
+        $this->darStock($this->almacenA, $this->insumo, 5, 'LV', now()->subDay()->toDateString());
+
+        $this->mover($this->tipoEntrada->id, ['lot_number' => 'LV'], null, $this->almacenA->id)
+            ->assertStatus(422)->assertJsonValidationErrors(['details.0.expiry_date'], 'errors');
+    }
+
+    public function test_entrada_sin_fecha_a_un_lote_existente_vigente_se_acepta(): void
+    {
+        $this->darStock($this->almacenA, $this->insumo, 5, 'LOK', now()->addMonth()->toDateString());
+
+        $this->mover($this->tipoEntrada->id, ['lot_number' => 'LOK'], null, $this->almacenA->id)->assertCreated();
+    }
+
     public function test_entrada_sin_fecha_de_lote_existente_conserva_su_caducidad(): void
     {
         $fecha = now()->addMonths(4)->toDateString();
