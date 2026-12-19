@@ -80,6 +80,16 @@ class ConfirmarRecepcionTest extends TestCase
         $this->actingAs($this->compras)->postJson(self::URL . "/$id/confirmar", [], $this->headersEmpresa())->assertStatus(409);
     }
 
+    public function test_movimiento_de_la_recepcion_lleva_el_proveedor_de_la_oc(): void
+    {
+        $id = $this->capturarYEnviar(3);
+        $this->actingAs($this->compras)->postJson(self::URL . "/$id/confirmar", [], $this->headersEmpresa())->assertOk();
+
+        $mov = InventoryMovement::find(PurchaseReceipt::find($id)->inventory_movement_id);
+        $this->assertSame($this->oc->supplier_id, $mov->supplier_id);
+        $this->assertNotNull($mov->supplier_id);
+    }
+
     public function test_confirma_renglon_sin_caducidad_de_producto_con_caducidad(): void
     {
         $detalle = $this->oc->details->first();

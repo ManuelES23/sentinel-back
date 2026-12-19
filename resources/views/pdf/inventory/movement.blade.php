@@ -33,6 +33,10 @@
             <td>{{ strtoupper($movement->status ?? 'N/D') }}</td>
         </tr>
         <tr>
+            <td class="label">Proveedor</td>
+            <td colspan="3">{{ $movement->supplier?->trade_name ?: ($movement->supplier?->business_name ?? 'N/D') }}</td>
+        </tr>
+        <tr>
             <td class="label">Fecha</td>
             <td>{{ $movement->movement_date ? \Illuminate\Support\Carbon::parse($movement->movement_date)->format('d/m/Y') : 'N/D' }}</td>
             <td class="label">Creado por</td>
@@ -74,7 +78,7 @@
                     <td>{{ $line->product->name ?? 'N/D' }}</td>
                     <td>{{ $line->product->sku ?? $line->product->code ?? 'N/D' }}</td>
                     <td class="center">{{ $line->unit->abbreviation ?? $line->unit->name ?? '-' }}</td>
-                    <td class="right">{{ number_format((float)($line->quantity ?? 0), 4) }}</td>
+                    <td class="right">{{ number_format((float)($line->quantity ?? 0), (($movement->movementType->direction ?? null) === 'in') ? 2 : 4) }}</td>
                     <td class="right">${{ number_format((float)($line->unit_cost ?? 0), 2) }}</td>
                     <td class="right">${{ number_format((float)($line->total_cost ?? 0), 2) }}</td>
                     <td class="center">{{ $line->lot_number ?: '-' }}</td>
