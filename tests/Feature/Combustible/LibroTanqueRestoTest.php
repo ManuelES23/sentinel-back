@@ -4,6 +4,7 @@ namespace Tests\Feature\Combustible;
 
 use App\Models\Combustible\CombustibleMovimiento;
 use App\Services\Combustible\LibroTanque;
+use App\Services\Combustible\VerificadorTanques;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\CreatesCombustibleFixtures;
 use Tests\TestCase;
@@ -72,7 +73,7 @@ class LibroTanqueRestoTest extends TestCase
         app(LibroTanque::class)->registrarTraspaso($this->movil, $this->taller,
             ['fecha_hora' => '2026-03-06 09:00', 'litros' => 600], $this->usuario->id);
 
-        $this->assertSame([], app(LibroTanque::class)->verificar(false));
+        $this->assertSame([], app(VerificadorTanques::class)->verificar(false));
     }
 
     public function test_la_entrada_del_destino_de_un_traspaso_recibe_el_resto(): void
@@ -153,7 +154,7 @@ class LibroTanqueRestoTest extends TestCase
         $this->escenarioPromedioNegativo();
         $this->despachar($this->taller, '2026-04-04 08:00', 1);
         $this->rellenar($this->taller, '2026-04-05 08:00', 1000, 30000.00);
-        $this->assertSame([], app(LibroTanque::class)->verificar(false));
+        $this->assertSame([], app(VerificadorTanques::class)->verificar(false));
     }
 
     public function test_relleno_sin_precio_sobre_tanque_vaciado_lleva_el_promedio_a_cero(): void
@@ -182,6 +183,6 @@ class LibroTanqueRestoTest extends TestCase
         $this->assertEquals(10, (float) $tanque->existencia_litros);
         $this->assertEquals(0, (float) $tanque->valor_total);
         $this->assertEquals(0, (float) $tanque->costo_promedio);
-        $this->assertSame([], app(LibroTanque::class)->verificar(false));
+        $this->assertSame([], app(VerificadorTanques::class)->verificar(false));
     }
 }
