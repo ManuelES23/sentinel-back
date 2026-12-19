@@ -118,7 +118,7 @@ class CotizacionesTest extends TestCase
         ], $this->headersEmpresa())->assertForbidden();
     }
 
-    public function test_archivo_rechaza_si_no_es_pdf(): void
+    public function test_archivo_rechaza_si_no_es_pdf_ni_imagen(): void
     {
         Storage::fake('public');
         $id = $this->cotizar($this->proveedor->id, 100)->json('data.id');
@@ -126,6 +126,27 @@ class CotizacionesTest extends TestCase
         $this->actingAs($this->compras)->post($this->url("/$id/archivo"), [
             'archivo' => UploadedFile::fake()->create('cot.txt', 10, 'text/plain'),
         ], $this->headersEmpresa() + ['Accept' => 'application/json'])->assertStatus(422)->assertJsonValidationErrors(['archivo']);
+    }
+
+    public function test_archivo_acepta_jpg_y_png_y_reemplaza_el_anterior(): void
+    {
+        Storage::fake('public');
+        $id = $this->cotizar($this->proveedor->id, 100)->json('data.id');
+
+        $this->actingAs($this->compras)->post($this->url("/$id/archivo"), [
+            'archivo' => UploadedFile::fake()->create('cot.jpg', 300, 'image/jpeg'),
+        ], $this->headersEmpresa())->assertOk();
+        $jpg = RequisicionCotizacion::find($id)->archivo_path;
+        $this->assertStringEndsWith('.jpg', $jpg);
+        Storage::disk('public')->assertExists($jpg);
+
+        $this->actingAs($this->compras)->post($this->url("/$id/archivo"), [
+            'archivo' => UploadedFile::fake()->create('cot.png', 300, 'image/png'),
+        ], $this->headersEmpresa())->assertOk();
+        $png = RequisicionCotizacion::find($id)->archivo_path;
+        $this->assertStringEndsWith('.png', $png);
+        Storage::disk('public')->assertExists($png);
+        Storage::disk('public')->assertMissing($jpg);
     }
 
     public function test_archivo_rechaza_pdf_mayor_a_10mb(): void
