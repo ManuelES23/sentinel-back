@@ -352,7 +352,8 @@ class RepartoCombustible
 
     // ─────────────────────────── utilidades ───────────────────────────
 
-    private function validarFormato(string $mes): void
+    /** @throws ValidationException `mes` si no es un mes válido (YYYY-MM desde 2020-01) */
+    public function validarFormato(string $mes): void
     {
         if (! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $mes) || $mes < '2020-01') {
             throw ValidationException::withMessages(['mes' => 'Mes inválido.']);
@@ -360,7 +361,7 @@ class RepartoCombustible
     }
 
     /** @return array{0: string, 1: string} día 1 del mes y día 1 del siguiente, 00:00:00 */
-    private function rango(string $mes): array
+    public function rango(string $mes): array
     {
         $inicio = Carbon::createFromFormat('Y-m-d H:i:s', $mes . '-01 00:00:00', config('app.timezone'));
 

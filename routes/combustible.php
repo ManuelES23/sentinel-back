@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\Maquina
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\MovimientoController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\PermisosController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\PorRevisarController;
+use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\RepartoController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\TanqueController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\VinculoController;
 use Illuminate\Support\Facades\Route;
@@ -52,6 +53,11 @@ Route::prefix('maquinaria/combustible')->name('combustible.')->group(function ()
     Route::get('por-revisar', [PorRevisarController::class, 'index'])->name('por-revisar.index');
     Route::post('por-revisar/reintentar', [PorRevisarController::class, 'reintentar'])->name('por-revisar.reintentar');
     Route::post('por-revisar/{id}/resolver', [PorRevisarController::class, 'resolver'])->whereNumber('id')->name('por-revisar.resolver');
+
+    // Reparto mensual del combustible sin lote (consulta y pendientes: view; repartir: repartir).
+    Route::get('reparto', [RepartoController::class, 'index'])->name('reparto.index');
+    Route::get('reparto/pendientes', [RepartoController::class, 'pendientes'])->name('reparto.pendientes');
+    Route::post('reparto', [RepartoController::class, 'store'])->name('reparto.store');
 
     // Ajuste por máquina (configurar).
     Route::put('maquinas/{fixedAssetId}', [MaquinaController::class, 'update'])->whereNumber('fixedAssetId')->name('maquinas.update');
