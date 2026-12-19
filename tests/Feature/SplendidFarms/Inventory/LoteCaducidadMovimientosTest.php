@@ -35,13 +35,54 @@ class LoteCaducidadMovimientosTest extends TestCase
         ], $this->headersEmpresa());
     }
 
-    public function test_entrada_sin_lote_o_sin_caducidad_da_422(): void
+    public function test_entrada_sin_lote_da_422(): void
     {
         $this->mover($this->tipoEntrada->id, [], null, $this->almacenA->id)
             ->assertStatus(422)->assertJsonValidationErrors(['details.0.lot_number'], 'errors');
+    }
 
-        $this->mover($this->tipoEntrada->id, ['lot_number' => 'L1'], null, $this->almacenA->id)
+    public function test_entrada_con_lote_sin_caducidad_se_acepta_y_el_lote_queda_sin_fecha(): void
+    {
+        $id = $this->mover($this->tipoEntrada->id, ['lot_number' => 'L1'], null, $this->almacenA->id)
+            ->assertCreated()->json('data.id');
+        $this->postJson(self::URL . "/{$id}/approve", [], $this->headersEmpresa())->assertOk();
+
+        $stock = InventoryStock::where('entity_id', $this->almacenA->id)->where('lot_number', 'L1')->first();
+        $this->assertNotNull($stock);
+        $this->assertNull($stock->expiry_date);
+    }
+
+    public function test_entrada_sin_fecha_de_lote_existente_conserva_su_caducidad(): void
+    {
+        $fecha = now()->addMonths(4)->toDateString();
+        $this->darStock($this->almacenA, $this->insumo, 5, 'L1', $fecha);
+
+        $id = $this->mover($this->tipoEntrada->id, ['lot_number' => 'L1'], null, $this->almacenA->id)
+            ->assertCreated()->json('data.id');
+        $this->postJson(self::URL . "/{$id}/approve", [], $this->headersEmpresa())->assertOk();
+
+        $stock = InventoryStock::where('entity_id', $this->almacenA->id)->where('lot_number', 'L1')->first();
+        $this->assertSame($fecha, $stock->expiry_date->toDateString());
+        $this->assertEquals(6, $stock->quantity);
+    }
+
+    public function test_ajuste_positivo_sin_caducidad_sigue_dando_422(): void
+    {
+        $this->mover($this->tipoAjusteMas->id, ['lot_number' => 'L1'], null, $this->almacenA->id)
             ->assertStatus(422)->assertJsonValidationErrors(['details.0.expiry_date'], 'errors');
+    }
+
+    public function test_transferencia_de_lote_sin_fecha_se_acepta(): void
+    {
+        $this->darStock($this->almacenA, $this->insumo, 5, 'L1', null);
+
+        $id = $this->mover($this->tipoTransferencia->id, ['lot_number' => 'L1'], $this->almacenA->id, $this->almacenB->id)
+            ->assertCreated()->json('data.id');
+        $this->postJson(self::URL . "/{$id}/approve", [], $this->headersEmpresa())->assertOk();
+
+        $destino = InventoryStock::where('entity_id', $this->almacenB->id)->where('lot_number', 'L1')->first();
+        $this->assertNotNull($destino);
+        $this->assertNull($destino->expiry_date);
     }
 
     public function test_entrada_completa_crea_stock_con_lote_y_caducidad_al_aprobar(): void

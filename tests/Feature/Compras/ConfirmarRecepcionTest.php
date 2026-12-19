@@ -80,6 +80,26 @@ class ConfirmarRecepcionTest extends TestCase
         $this->actingAs($this->compras)->postJson(self::URL . "/$id/confirmar", [], $this->headersEmpresa())->assertStatus(409);
     }
 
+    public function test_confirma_renglon_sin_caducidad_de_producto_con_caducidad(): void
+    {
+        $detalle = $this->oc->details->first();
+        $detalle->product->update(['track_lots' => true, 'track_expiry' => true]);
+
+        $id = $this->actingAs($this->encargado)->postJson(self::URL, [
+            'purchase_order_id' => $this->oc->id,
+            'receipt_date' => now()->toDateString(),
+            'details' => [['purchase_order_detail_id' => $detalle->id, 'quantity_received' => 4, 'lot_number' => 'L-SF']],
+        ], $this->headersEmpresa())->assertCreated()->json('data.id');
+        $this->actingAs($this->encargado)->postJson(self::URL . "/$id/submit", [], $this->headersEmpresa())->assertOk();
+
+        $this->actingAs($this->compras)->postJson(self::URL . "/$id/confirmar", [], $this->headersEmpresa())->assertOk();
+
+        $stock = InventoryStock::where('entity_id', $this->almacenA->id)->where('lot_number', 'L-SF')->first();
+        $this->assertNotNull($stock);
+        $this->assertEquals(4, (float) $stock->quantity);
+        $this->assertNull($stock->expiry_date);
+    }
+
     public function test_segunda_entrada_completa_oc_y_requisicion(): void
     {
         // Se capturan primero los ids (y no en línea, dentro del argumento de la

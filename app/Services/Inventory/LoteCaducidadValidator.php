@@ -10,7 +10,8 @@ use Illuminate\Support\Carbon;
 /**
  * Reglas de lote y caducidad para movimientos de inventario:
  * - Entradas (entrada o ajuste positivo) de artículos con lotes exigen lote;
- *   con caducidad exigen además la fecha. Un lote existente no puede llegar
+ *   con caducidad el ajuste positivo exige además la fecha (las entradas y
+ *   las transferencias la aceptan vacía). Un lote existente no puede llegar
  *   con otra fecha (esto también aplica al destino de una transferencia).
  *   Una compra no puede traer un lote ya vencido.
  * - Salidas (salida, transferencia o ajuste negativo) exigen un lote que
@@ -124,7 +125,10 @@ class LoteCaducidadValidator
      */
     private function errorEntrada(MovementType $tipo, Product $producto, int $destinoId, string $lote, mixed $fecha, Carbon $hoy): ?array
     {
-        if ($producto->track_expiry && empty($fecha)) {
+        // La fecha solo es obligatoria en el ajuste positivo: las entradas
+        // (manuales o de una recepción) y las transferencias aceptan el lote
+        // sin fecha.
+        if ($producto->track_expiry && $tipo->direction === 'adjustment' && empty($fecha)) {
             return ['expiry_date', "{$producto->name}: la fecha de caducidad es obligatoria."];
         }
 
