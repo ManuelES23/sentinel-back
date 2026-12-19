@@ -85,7 +85,7 @@ class LibroTanque
      * @param  array{fecha_hora: string, litros: float|int|string, observaciones?: ?string, origen?: string, id_externo?: ?string, legacy_id?: ?string}  $d
      * @return array{0: CombustibleMovimiento, 1: CombustibleMovimiento} salida (origen) y entrada (destino)
      */
-    public function registrarTraspaso(CombustibleTanque $origen, CombustibleTanque $destino, array $d, int $userId, bool $permitirNegativo = false): array
+    public function registrarTraspaso(CombustibleTanque $origen, CombustibleTanque $destino, array $d, ?int $userId, bool $permitirNegativo = false): array
     {
         $this->validarLitros($d);
         if ($origen->id === $destino->id) {
@@ -147,13 +147,15 @@ class LibroTanque
     }
 
     /**
-     * @param  array{fecha_hora: string, litros: float|int|string, fixed_asset_id?: ?int, lote_id?: ?int, es_todos?: bool, operador_employee_id?: ?int, operador_nombre?: ?string, actividad?: ?string, km_horas?: float|int|string|null, observaciones?: ?string, origen?: string, id_externo?: ?string, vehiculo_externo?: ?string, legacy_id?: ?string}  $d
+     * @param  array{fecha_hora: string, litros: float|int|string, fixed_asset_id?: ?int, lote_id?: ?int, es_todos?: bool, operador_employee_id?: ?int, operador_nombre?: ?string, actividad?: ?string, km_horas?: float|int|string|null, observaciones?: ?string, origen?: string, id_externo?: ?string, vehiculo_externo?: ?string, vehiculo_clave?: ?string, lote_externo?: ?string, motivo_revision?: ?string, legacy_id?: ?string}  $d
      */
-    public function registrarDespacho(CombustibleTanque $t, array $d, int $userId, bool $permitirNegativo = false): CombustibleMovimiento
+    public function registrarDespacho(CombustibleTanque $t, array $d, ?int $userId, bool $permitirNegativo = false): CombustibleMovimiento
     {
         $this->validarLitros($d);
+        // Con motivo, el despacho nace por revisar: baja la existencia pero no se costea.
+        $motivoRevision = ($d['motivo_revision'] ?? null) ?: null;
 
-        return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo) {
+        return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo, $motivoRevision) {
             $tanque = $this->bloquear($t);
 
             $mov = CombustibleMovimiento::create([
@@ -173,10 +175,13 @@ class LibroTanque
                 'actividad' => $d['actividad'] ?? null,
                 'km_horas' => $d['km_horas'] ?? null,
                 'vehiculo_externo' => $d['vehiculo_externo'] ?? null,
+                'vehiculo_clave' => $d['vehiculo_clave'] ?? null,
+                'lote_externo' => $d['lote_externo'] ?? null,
                 'origen' => $d['origen'] ?? CombustibleMovimiento::ORIGEN_MANUAL,
                 'id_externo' => $d['id_externo'] ?? null,
                 'legacy_id' => $d['legacy_id'] ?? null,
-                'estado' => CombustibleMovimiento::ESTADO_VIGENTE,
+                'estado' => $motivoRevision === null ? CombustibleMovimiento::ESTADO_VIGENTE : CombustibleMovimiento::ESTADO_POR_REVISAR,
+                'motivo_revision' => $motivoRevision,
                 'observaciones' => $d['observaciones'] ?? null,
                 'created_by' => $userId,
             ]);
@@ -188,6 +193,113 @@ class LibroTanque
         }, 3));
     }
 
+    /**
+     * Convierte un despacho del dispensador en traspaso hacia otro tanque: el MISMO renglón pasa a
+     * `traspaso_salida` (conserva id, `id_externo` y `origen`, así la sincronización lo sigue
+     * reconociendo) y se crea la entrada pareada en el destino. Reproduce el origen y, por la
+     * cola de traspasos, el destino; el despacho deja de tener líneas de costeo.
+     *
+     * @param  bool  $soloPorRevisar  la resolución de pendientes lo pide: si entre tanto otro usuario ya lo
+     *                                resolvió (ya no está por revisar) se rechaza en vez de convertirlo
+     * @return array{0: CombustibleMovimiento, 1: CombustibleMovimiento} salida (origen) y entrada (destino)
+     *
+     * @throws ValidationException  `movimiento` si no es un despacho vigente o por revisar del dispensador;
+     *                              `tanque_destino_id` si el destino no sirve
+     */
+    public function convertirEnTraspaso(CombustibleMovimiento $despacho, CombustibleTanque $destino, int $userId, bool $soloPorRevisar = false): array
+    {
+        $origen = $despacho->tanque ?? CombustibleTanque::findOrFail($despacho->tanque_id);
+
+        return $this->conRefrescoSiFalla([$origen, $destino], fn () => DB::transaction(function () use ($despacho, $origen, $destino, $userId, $soloPorRevisar) {
+            // Se bloquean en orden de id (como registrarTraspaso) y recién entonces se relee el despacho.
+            $porId = [$origen->id => $origen, $destino->id => $destino];
+            ksort($porId);
+            foreach ($porId as $tanque) {
+                $this->bloquear($tanque);
+            }
+
+            $mov = CombustibleMovimiento::whereKey($despacho->id)->lockForUpdate()->firstOrFail();
+            if ($mov->estado === CombustibleMovimiento::ESTADO_CANCELADO) {
+                throw ValidationException::withMessages(['movimiento' => 'El movimiento ya está cancelado.']);
+            }
+            if ($mov->origen !== CombustibleMovimiento::ORIGEN_DISPENSADOR) {
+                throw ValidationException::withMessages(['movimiento' => 'Solo las cargas del dispensador se pueden convertir en traspaso.']);
+            }
+            if ($mov->tipo !== CombustibleMovimiento::TIPO_DESPACHO) {
+                throw ValidationException::withMessages(['movimiento' => 'Solo un despacho se puede convertir en traspaso.']);
+            }
+            if ($soloPorRevisar && $mov->estado !== CombustibleMovimiento::ESTADO_POR_REVISAR) {
+                throw ValidationException::withMessages(['movimiento' => 'El movimiento ya no está por revisar.']);
+            }
+            if ((int) $mov->tanque_id !== $origen->id) {
+                throw ValidationException::withMessages(['movimiento' => 'El movimiento cambió de tanque; vuelve a intentarlo.']);
+            }
+            if ($destino->id === $origen->id) {
+                throw ValidationException::withMessages(['tanque_destino_id' => 'El tanque de destino debe ser distinto al del despacho.']);
+            }
+            if ($destino->enterprise_id !== $origen->enterprise_id) {
+                throw ValidationException::withMessages(['tanque_destino_id' => 'El traspaso debe ser entre tanques de la misma empresa.']);
+            }
+            if (! $destino->is_active) {
+                throw ValidationException::withMessages(['tanque_destino_id' => 'El tanque de destino está inactivo.']);
+            }
+
+            $viejos = [
+                'tipo' => $mov->tipo, 'estado' => $mov->estado, 'motivo_revision' => $mov->motivo_revision,
+                'fixed_asset_id' => $mov->fixed_asset_id, 'lote_id' => $mov->lote_id, 'es_todos' => $mov->es_todos,
+            ];
+
+            // El mismo renglón pasa a salida de traspaso: ya no es de una máquina ni de un lote.
+            $mov->forceFill([
+                'tipo' => CombustibleMovimiento::TIPO_TRASPASO_SALIDA,
+                'tanque_contraparte_id' => $destino->id,
+                'fixed_asset_id' => null,
+                'lote_id' => null,
+                'es_todos' => false,
+                'temporada_id' => null,
+                'estado' => CombustibleMovimiento::ESTADO_VIGENTE,
+                'motivo_revision' => null,
+            ])->save();
+
+            $entrada = CombustibleMovimiento::create([
+                'enterprise_id' => $mov->enterprise_id,
+                'tanque_id' => $destino->id,
+                'tipo' => CombustibleMovimiento::TIPO_TRASPASO_ENTRADA,
+                'fecha_hora' => $mov->fecha_hora,
+                'litros' => $mov->litros,
+                'existencia_despues' => 0,
+                'valor_despues' => 0,
+                'costo_promedio_despues' => 0,
+                'tanque_contraparte_id' => $origen->id,
+                'traspaso_par_id' => $mov->id,
+                'origen' => $mov->origen,
+                'estado' => CombustibleMovimiento::ESTADO_VIGENTE,
+                'observaciones' => $mov->observaciones,
+                'created_by' => $userId,
+            ]);
+            $mov->update(['traspaso_par_id' => $entrada->id]);
+
+            // Un movimiento del dispensador nunca se rechaza por existencia; el costo de la salida lo
+            // calcula la reproducción y pasa a la entrada. El id convertido se costea para borrar sus líneas.
+            $despachos = $this->reproducir($origen, $this->texto($mov->fecha_hora), true);
+            $this->costear([...$despachos, $mov->id]);
+
+            ActivityLog::log(
+                'convertir_traspaso',
+                'CombustibleMovimiento',
+                $mov->id,
+                $viejos,
+                ['tipo' => CombustibleMovimiento::TIPO_TRASPASO_SALIDA, 'tanque_destino_id' => $destino->id,
+                    'traspaso_par_id' => $entrada->id, 'usuario_id' => $userId],
+            );
+
+            $origen->refresh();
+            $destino->refresh();
+            $despacho->refresh();
+
+            return [$mov->refresh(), $entrada->refresh()];
+        }, 3));
+    }
 
     /**
      * Cancela un movimiento (y los dos lados si es un traspaso) y vuelve a reproducir
@@ -629,14 +741,25 @@ class LibroTanque
             if ($esEntrada) {
                 $valor = round($valor + (float) $mov->importe, 4);
                 $existencia = round($existencia + $litros, 3);
-                if ($existencia > 0) {
+                // Con residuo NEGATIVO el cociente saldría < 0: el promedio se queda en el último conocido
+                // (nunca hay importes negativos) y el residuo lo cubren las entradas siguientes. Con valor 0
+                // (carga sin precio) el promedio sí pasa a 0.
+                if ($existencia > 0 && $valor >= 0) {
                     $promedio = round($valor / $existencia, 4);
                 }
             } else {
-                $mov->costo_unitario = $promedio;
-                $mov->importe = round($litros * $promedio, 2);
-                $valor = round($valor - (float) $mov->importe, 4);
+                $existenciaAntes = $existencia;
+                $valorAntes = $valor;
                 $existencia = round($existencia - $litros, 3);
+
+                $mov->costo_unitario = $promedio;
+                // La última salida se lleva el resto: si vacía el tanque, el importe es todo el valor
+                // que quedaba (no litros × promedio), para que no se pierdan ni sobren centavos.
+                $vaciaElTanque = $existenciaAntes > self::TOLERANCIA_LITROS
+                    && abs($existencia) < self::TOLERANCIA_LITROS
+                    && $valorAntes > 0;
+                $mov->importe = $vaciaElTanque ? round($valorAntes, 2) : round($litros * $promedio, 2);
+                $valor = round($valor - (float) $mov->importe, 4);
 
                 if ($mov->tipo === CombustibleMovimiento::TIPO_TRASPASO_SALIDA && $mov->traspaso_par_id) {
                     $par = CombustibleMovimiento::vigentes()->lockForUpdate()->find($mov->traspaso_par_id);
@@ -647,9 +770,10 @@ class LibroTanque
                 }
             }
 
+            // La existencia se redondea a 0 dentro de la tolerancia, pero el valor nunca se descarta:
+            // el residuo (positivo o negativo) se arrastra y lo absorbe la siguiente entrada.
             if (abs($existencia) < self::TOLERANCIA_LITROS) {
                 $existencia = 0.0;
-                $valor = 0.0;
             }
 
             // Una salida manual solo se rechaza si queda en negativo y peor que como estaba guardada

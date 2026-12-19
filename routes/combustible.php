@@ -1,10 +1,13 @@
 <?php
 
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\CatalogoController;
+use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\DispensadorController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\MaquinaController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\MovimientoController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\PermisosController;
+use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\PorRevisarController;
 use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\TanqueController;
+use App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Combustible\VinculoController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -34,6 +37,21 @@ Route::prefix('maquinaria/combustible')->name('combustible.')->group(function ()
     Route::get('catalogos/activos-tanque', [CatalogoController::class, 'activosTanque'])->name('catalogos.activos-tanque');
     Route::get('catalogos/lotes', [CatalogoController::class, 'lotes'])->name('catalogos.lotes');
     Route::get('catalogos/operadores', [CatalogoController::class, 'operadores'])->name('catalogos.operadores');
+
+    // Dispensador (estado: view; sincronización manual: sincronizar).
+    Route::get('dispensador/estado', [DispensadorController::class, 'estado'])->name('dispensador.estado');
+    Route::post('dispensador/sincronizar', [DispensadorController::class, 'sincronizar'])->name('dispensador.sincronizar');
+
+    // Vínculos del dispensador con máquinas, tanques y lotes (view; alta, edición y baja: configurar).
+    Route::get('vinculos', [VinculoController::class, 'index'])->name('vinculos.index');
+    Route::post('vinculos', [VinculoController::class, 'store'])->name('vinculos.store');
+    Route::put('vinculos/{id}', [VinculoController::class, 'update'])->whereNumber('id')->name('vinculos.update');
+    Route::delete('vinculos/{id}', [VinculoController::class, 'destroy'])->whereNumber('id')->name('vinculos.destroy');
+
+    // Bandeja de despachos por revisar (view; resolver y reintentar: edit).
+    Route::get('por-revisar', [PorRevisarController::class, 'index'])->name('por-revisar.index');
+    Route::post('por-revisar/reintentar', [PorRevisarController::class, 'reintentar'])->name('por-revisar.reintentar');
+    Route::post('por-revisar/{id}/resolver', [PorRevisarController::class, 'resolver'])->whereNumber('id')->name('por-revisar.resolver');
 
     // Ajuste por máquina (configurar).
     Route::put('maquinas/{fixedAssetId}', [MaquinaController::class, 'update'])->whereNumber('fixedAssetId')->name('maquinas.update');
