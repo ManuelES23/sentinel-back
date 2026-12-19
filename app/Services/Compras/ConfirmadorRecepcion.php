@@ -61,6 +61,7 @@ class ConfirmadorRecepcion
                 'reference_type' => 'purchase_receipt',
                 'reference_id' => $rec->id,
                 'reference_number' => $rec->receipt_number,
+                'supplier_id' => $oc->supplier_id,
                 'description' => "Entrada por compra {$rec->receipt_number} (OC {$oc->order_number})",
                 'status' => 'approved',
                 'created_by' => $rec->capturada_por ?? $user->id,
