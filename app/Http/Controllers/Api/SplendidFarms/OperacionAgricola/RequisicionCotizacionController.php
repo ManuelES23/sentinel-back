@@ -86,7 +86,7 @@ class RequisicionCotizacionController extends Controller
     public function archivo(Request $request, RequisicionCampo $requisicion, RequisicionCotizacion $cotizacion): JsonResponse
     {
         $this->autorizarEscritura($request, $requisicion, $cotizacion);
-        $request->validate(['archivo' => 'required|file|mimes:pdf|max:10240']);
+        $request->validate(['archivo' => 'required|file|mimes:pdf,jpg,jpeg,png|max:10240']);
 
         if ($cotizacion->archivo_path) {
             Storage::disk('public')->delete($cotizacion->archivo_path);

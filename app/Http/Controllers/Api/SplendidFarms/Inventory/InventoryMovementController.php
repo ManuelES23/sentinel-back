@@ -324,6 +324,7 @@ class InventoryMovementController extends Controller
             'movementType:id,code,name,direction,effect,color,icon',
             'sourceEntity:id,name,code',
             'destinationEntity:id,name,code',
+            'supplier:id,business_name,trade_name',
             'createdBy:id,name',
         ];
 
@@ -421,6 +422,7 @@ class InventoryMovementController extends Controller
             'destination_entity_id' => 'nullable|integer',
             'destination_entity_type' => 'nullable|string|max:100',
             'reference_number' => 'nullable|string|max:100',
+            'supplier_id' => 'nullable|integer|exists:suppliers,id',
             'movement_date' => 'nullable|date',
             'description' => 'nullable|string',
             'metadata' => 'nullable|array',
@@ -437,6 +439,7 @@ class InventoryMovementController extends Controller
 
         // Obtener tipo de movimiento
         $movementType = MovementType::findOrFail($validated['movement_type_id']);
+        $validated['details'] = $this->redondearEntrada($movementType, $validated['details']);
 
         // Validaciones según tipo
         if ($movementType->requires_source_entity && empty($validated['source_entity_id'])) {
@@ -550,6 +553,7 @@ class InventoryMovementController extends Controller
                 'destination_entity_id' => $validated['destination_entity_id'] ?? null,
                 'destination_entity_type' => $validated['destination_entity_type'] ?? null,
                 'reference_number' => $validated['reference_number'] ?? null,
+                'supplier_id' => $validated['supplier_id'] ?? null,
                 'movement_date' => $validated['movement_date'] ?? now(),
                 'description' => $validated['description'] ?? null,
                 'status' => 'pending',
@@ -599,6 +603,7 @@ class InventoryMovementController extends Controller
 
             $movement->load([
                 'movementType',
+                'supplier:id,business_name,trade_name',
                 'details.product:id,code,name,sku,brand_id,category_id,unit_id',
                 'details.product.brand:id,name,code',
                 'details.product.category:id,name,code',
@@ -628,6 +633,29 @@ class InventoryMovementController extends Controller
     }
 
     /**
+     * Las entradas se capturan a 2 decimales (cantidad y costo unitario); el
+     * resto de los movimientos conserva la precisión con la que llegan.
+     *
+     * @param  array<int, array<string, mixed>>  $details
+     * @return array<int, array<string, mixed>>
+     */
+    private function redondearEntrada(MovementType $tipo, array $details): array
+    {
+        if ($tipo->direction !== 'in') {
+            return $details;
+        }
+
+        return array_map(function (array $detalle) {
+            $detalle['quantity'] = round((float) $detalle['quantity'], 2);
+            if (isset($detalle['unit_cost'])) {
+                $detalle['unit_cost'] = round((float) $detalle['unit_cost'], 2);
+            }
+
+            return $detalle;
+        }, $details);
+    }
+
+    /**
      * Display the specified resource.
      */
     public function show(Request $request, InventoryMovement $movement): JsonResponse
@@ -640,6 +668,7 @@ class InventoryMovementController extends Controller
             'movementType',
             'sourceEntity',
             'destinationEntity',
+            'supplier:id,business_name,trade_name',
             'details.product:id,code,name,sku,brand_id,category_id,unit_id',
             'details.product.brand:id,name,code',
             'details.product.category:id,name,code',
@@ -674,6 +703,7 @@ class InventoryMovementController extends Controller
             'destination_entity_id' => 'nullable|integer',
             'destination_entity_type' => 'nullable|string|max:100',
             'reference_number' => 'nullable|string|max:100',
+            'supplier_id' => 'nullable|integer|exists:suppliers,id',
             'movement_date' => 'nullable|date',
             'description' => 'nullable|string',
             'metadata' => 'nullable|array',
@@ -736,6 +766,7 @@ class InventoryMovementController extends Controller
         }
 
         if ($movementType && isset($validated['details'])) {
+            $validated['details'] = $this->redondearEntrada($movementType, $validated['details']);
             $origenFinal = $validated['source_entity_id'] ?? $movement->source_entity_id;
             if (LoteCaducidadValidator::esSalida($movementType)) {
                 $validated['details'] = $this->lotes->completarCaducidad($origenFinal, $validated['details']);
@@ -808,6 +839,7 @@ class InventoryMovementController extends Controller
                 'destination_entity_id' => $validated['destination_entity_id'] ?? $movement->destination_entity_id,
                 'destination_entity_type' => $validated['destination_entity_type'] ?? $movement->destination_entity_type,
                 'reference_number' => $validated['reference_number'] ?? $movement->reference_number,
+                'supplier_id' => array_key_exists('supplier_id', $validated) ? $validated['supplier_id'] : $movement->supplier_id,
                 'movement_date' => $validated['movement_date'] ?? $movement->movement_date,
                 'description' => $validated['description'] ?? $movement->description,
                 'metadata' => $movementMetadata,
@@ -864,6 +896,7 @@ class InventoryMovementController extends Controller
 
             $movement = $movement->fresh([
                 'movementType',
+                'supplier:id,business_name,trade_name',
                 'details.product:id,code,name,sku,brand_id,category_id,unit_id',
                 'details.product.brand:id,name,code',
                 'details.product.category:id,name,code',
@@ -1265,6 +1298,7 @@ class InventoryMovementController extends Controller
             'movementType:id,code,name,direction,effect',
             'sourceEntity:id,name,code',
             'destinationEntity:id,name,code',
+            'supplier:id,business_name,trade_name',
             'details.product:id,code,name,sku',
             'details.unit:id,name,abbreviation',
             'createdBy:id,name',
