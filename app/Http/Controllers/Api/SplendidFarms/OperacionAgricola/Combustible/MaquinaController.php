@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Combustible\CombustibleMaquina;
 use App\Models\Combustible\CombustibleMovimiento;
 use App\Models\FixedAsset;
+use App\Services\Combustible\CandadoTanques;
 use App\Services\Combustible\CosteoCombustible;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,6 +34,11 @@ class MaquinaController extends Controller
         $nuevo = (bool) $d['va_a_lotes'];
 
         DB::transaction(function () use ($activo, $nuevo, $costeo) {
+            // Orden global de candados: tanques (por id) → movimientos → ajuste de máquina → repartos.
+            // Los tanques van antes que el ajuste porque rehacer bloquea movimientos y, en el libro,
+            // vaALotes bloquea el ajuste después de ellos.
+            CandadoTanques::empresa($this->empresaSf());
+
             $ajuste = CombustibleMaquina::where('enterprise_id', $this->empresaSf())
                 ->where('fixed_asset_id', $activo->id)
                 ->lockForUpdate()

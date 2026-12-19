@@ -4,6 +4,7 @@ namespace App\Services\Combustible;
 
 use App\Models\Combustible\CombustibleMaquina;
 use App\Models\Combustible\CombustibleMovimiento;
+use App\Models\Combustible\CombustibleReparto;
 use App\Models\CosteoAgricola;
 use Illuminate\Support\Str;
 
@@ -17,13 +18,25 @@ use Illuminate\Support\Str;
  */
 class CosteoCombustible
 {
-    public function __construct(private readonly TemporadaDeLote $temporadas)
-    {
+    public function __construct(
+        private readonly TemporadaDeLote $temporadas,
+        private readonly RepartoCombustible $repartos,
+    ) {
     }
 
     /**
      * Debe llamarse dentro de la transacción de la escritura que cambió los despachos.
-     * Los ids que no sean despachos se ignoran.
+     * Los ids que no sean despachos no llevan línea propia, pero si estaban en un reparto
+     * (p. ej. un despacho que se convirtió en traspaso) ese reparto también se re-aplica.
+     *
+     * Además de las líneas propias, re-aplica (RepartoCombustible::aplicar) cada reparto afectado:
+     * el que cada movimiento tenía en `reparto_id` antes de re-aplicar y el de su (tanque, mes) si
+     * hoy está por repartir. En orden de id del reparto.
+     *
+     * Orden de candados: tanques de las empresas (CandadoTanques, por id) → movimientos →
+     * (ajuste de máquina en vaALotes) → repartos. Se toma aquí el candado de tanques porque
+     * MaquinaController y ResolutorDispensador llaman sin pasar por el libro; en el libro ya
+     * está tomado y repetirlo en la misma transacción no cambia nada.
      *
      * @param  list<int>  $despachoIds
      */
@@ -34,20 +47,70 @@ class CosteoCombustible
             return;
         }
 
+        $empresas = CombustibleMovimiento::whereIn('id', $ids)
+            ->distinct()
+            ->orderBy('enterprise_id')
+            ->pluck('enterprise_id');
+        foreach ($empresas as $empresaId) {
+            CandadoTanques::empresa((int) $empresaId);
+        }
+
         CosteoAgricola::where('tipo_fuente', CosteoAgricola::TIPO_FUENTE_COMBUSTIBLE)
             ->whereIn('fuente_id', $ids)
             ->delete();
 
-        $despachos = CombustibleMovimiento::with(['maquina:id,name', 'tanque:id,nombre'])
+        $movimientos = CombustibleMovimiento::with(['maquina:id,name', 'tanque:id,nombre'])
             ->whereIn('id', $ids)
-            ->where('tipo', CombustibleMovimiento::TIPO_DESPACHO)
             ->orderBy('id')
             ->lockForUpdate()
             ->get();
 
-        foreach ($despachos as $d) {
-            $this->rehacerUno($d);
+        // Repartos donde estaban antes de re-aplicar (un movimiento movido de mes o de tanque, cancelado
+        // o convertido sale de ahí al re-aplicarlo).
+        $repartoIds = $movimientos->pluck('reparto_id')->filter()->map(fn ($id) => (int) $id)->all();
+
+        foreach ($movimientos as $m) {
+            if ($m->tipo === CombustibleMovimiento::TIPO_DESPACHO) {
+                $this->rehacerUno($m);
+            }
         }
+
+        array_push($repartoIds, ...$this->repartosDondeEntran($ids));
+        $repartoIds = array_values(array_unique($repartoIds));
+        sort($repartoIds);
+
+        foreach (CombustibleReparto::whereIn('id', $repartoIds)->orderBy('id')->get() as $reparto) {
+            $this->repartos->aplicar($reparto);
+        }
+    }
+
+    /**
+     * Ids de los repartos existentes del (tanque, mes) de los despachos que hoy están por repartir.
+     *
+     * @param  list<int>  $ids
+     * @return list<int>
+     */
+    private function repartosDondeEntran(array $ids): array
+    {
+        $llaves = CombustibleMovimiento::porRepartir()
+            ->whereIn('id', $ids)
+            ->get(['tanque_id', 'fecha_hora'])
+            ->map(fn ($d) => ['tanque_id' => (int) $d->tanque_id, 'mes' => $d->fecha_hora->format('Y-m') . '-01'])
+            ->unique(fn ($k) => $k['tanque_id'] . '|' . $k['mes']);
+
+        if ($llaves->isEmpty()) {
+            return [];
+        }
+
+        return CombustibleReparto::query()
+            ->where(function ($q) use ($llaves) {
+                foreach ($llaves as $k) {
+                    $q->orWhere(fn ($w) => $w->where('tanque_id', $k['tanque_id'])->where('mes', $k['mes']));
+                }
+            })
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
     }
 
     private function rehacerUno(CombustibleMovimiento $d): void

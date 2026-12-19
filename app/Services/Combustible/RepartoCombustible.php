@@ -102,6 +102,12 @@ class RepartoCombustible
         $despachos = $this->porRepartir($tanque, $r->mesTexto(), true);
 
         $reparto = CombustibleReparto::whereKey($r->id)->lockForUpdate()->firstOrFail();
+        // Quien repartió firma las líneas; si ya no existe (usuario borrado), quien hace la escritura
+        // que re-aplica el reparto.
+        $responsable = $reparto->repartido_por ?? auth()->id();
+        if ($responsable === null) {
+            throw ValidationException::withMessages(['mes' => 'No se puede aplicar el reparto: falta un usuario responsable.']);
+        }
         $lotes = CombustibleRepartoLote::where('reparto_id', $reparto->id)
             ->orderBy('lote_id')->orderBy('temporada_id')
             ->lockForUpdate()
@@ -165,7 +171,7 @@ class RepartoCombustible
                 'costo_unitario' => $litros > 0 ? round($importe / $litros, 4) : 0,
                 'costo_total' => $importe,
                 'fecha' => $fecha,
-                'user_id' => $reparto->repartido_por,
+                'user_id' => $responsable,
             ]);
         }
     }
