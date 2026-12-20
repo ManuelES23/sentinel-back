@@ -29,6 +29,7 @@ class ConfirmadorRecepcion
         private AplicadorStock $stock,
         private LoteCaducidadValidator $lotes,
         private GeneradorUnidadesCompra $unidades,
+        private EstadoRequisicion $requisicion,
     ) {
     }
 
@@ -93,9 +94,11 @@ class ConfirmadorRecepcion
             $oc->refresh();
             $oc->updateStatusFromReceipts();
             if ($oc->status === PurchaseOrder::STATUS_COMPLETED && $oc->requisicion_campo_id) {
-                RequisicionCampo::whereKey($oc->requisicion_campo_id)
-                    ->where('status', RequisicionCampo::STATUS_ORDEN_GENERADA)
-                    ->update(['status' => RequisicionCampo::STATUS_COMPLETADA]);
+                // La requisición se completa cuando TODAS sus OC (y sus productos) quedaron cerradas.
+                $req = RequisicionCampo::whereKey($oc->requisicion_campo_id)->lockForUpdate()->first();
+                if ($req) {
+                    $this->requisicion->recalcular($req);
+                }
             }
 
             $this->cuentaPorPagar($rec, $oc, $user);

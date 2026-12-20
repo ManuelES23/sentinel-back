@@ -32,6 +32,7 @@ class ConfirmarRecepcionTest extends TestCase
         $this->otorgarVerTodos($this->compras);
         $this->req = $this->crearRequisicion($this->encargado, $this->almacenA, 'orden_generada');
         $this->oc = $this->crearOrden(['status' => 'approved', 'requisicion_campo_id' => $this->req->id], 10, 100);
+        $this->req->detalles()->update(['purchase_order_id' => $this->oc->id]);
     }
 
     private function capturarYEnviar(float $cantidad, string $lote = 'L-100'): int
