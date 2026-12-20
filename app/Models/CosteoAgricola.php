@@ -45,6 +45,7 @@ class CosteoAgricola extends Model
     const TIPO_FUENTE_MOVIMIENTO = 'movimiento_inventario';
     const TIPO_FUENTE_MANUAL = 'manual';
     const TIPO_FUENTE_COMBUSTIBLE = 'combustible';
+    const TIPO_FUENTE_COMBUSTIBLE_REPARTO = 'combustible_reparto';
 
     const CATEGORIAS = [
         'fertilizante' => 'Fertilizante',
