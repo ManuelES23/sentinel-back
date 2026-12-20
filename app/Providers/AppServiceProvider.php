@@ -35,6 +35,12 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(VolcadorBaseDatos::class, fn () => new MysqlDumpPhpVolcador(
             config('database.connections.'.config('database.default'))
         ));
+
+        // Historial de combustible de la versión vieja (solo lectura); las pruebas lo reemplazan.
+        $this->app->bind(
+            \App\Services\Combustible\Legacy\LectorLegacy::class,
+            \App\Services\Combustible\Legacy\LectorLegacySqlServer::class,
+        );
     }
 
     /**
