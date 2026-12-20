@@ -9,10 +9,14 @@ use App\Models\User;
 use App\Services\MailSettings;
 use App\Services\SettingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
-use Mockery;
+use Symfony\Component\Mailer\Exception\TransportException;
+use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mailer\Transport\AbstractTransport;
 use Tests\TestCase;
 
 class MailSettingsTest extends TestCase
@@ -20,6 +24,9 @@ class MailSettingsTest extends TestCase
     use RefreshDatabase;
 
     private User $admin;
+
+    /** @var array<int, SentMessage> SMTP en memoria (nunca el SMTP real). */
+    public array $memoria = [];
 
     protected function setUp(): void
     {
@@ -105,11 +112,11 @@ class MailSettingsTest extends TestCase
 
         $this->postJson('/api/admin/settings/mail/test')
             ->assertOk()
-            ->assertJsonPath('message', 'Correo de prueba enviado a admin@x.com.');
+            ->assertJsonPath('message', 'Correo de prueba enviado a admin@x.com por SMTP.');
 
         Mail::assertSent(PruebaConfiguracionCorreo::class, fn ($m) => $m->hasTo('admin@x.com'));
         $log = ActivityLog::where('action', 'mail_test')->sole();
-        $this->assertSame(['to' => 'admin@x.com', 'ok' => true], $log->new_values);
+        $this->assertSame(['to' => 'admin@x.com', 'via' => 'smtp', 'ok' => true], $log->new_values);
     }
 
     public function test_correo_de_prueba_a_otro_destinatario_y_validacion(): void
@@ -125,20 +132,172 @@ class MailSettingsTest extends TestCase
         Mail::assertSent(PruebaConfiguracionCorreo::class, fn ($m) => $m->hasTo('otro@x.com'));
     }
 
+    /** Registra un transporte que siempre lanza TransportException con $mensaje. */
+    private function transporteQueFalla(string $nombre, string $mensaje): void
+    {
+        Mail::extend($nombre, fn () => new class($mensaje) extends AbstractTransport
+        {
+            public function __construct(private string $mensaje)
+            {
+                parent::__construct();
+            }
+
+            protected function doSend(SentMessage $message): void
+            {
+                throw new TransportException($this->mensaje);
+            }
+
+            public function __toString(): string
+            {
+                return 'falla://';
+            }
+        });
+    }
+
+    /** SMTP en memoria: registra cada SentMessage y no sale a ninguna red. */
+    private function smtpEnMemoria(): void
+    {
+        $prueba = $this;
+        Mail::extend('memoria', fn () => new class($prueba) extends AbstractTransport
+        {
+            public function __construct(private MailSettingsTest $prueba)
+            {
+                parent::__construct();
+            }
+
+            protected function doSend(SentMessage $message): void
+            {
+                $this->prueba->memoria[] = $message;
+            }
+
+            public function __toString(): string
+            {
+                return 'memoria://';
+            }
+        });
+
+        // apply() no toca la clave `transport` del mailer smtp.
+        config(['mail.mailers.smtp.transport' => 'memoria']);
+        Mail::purge('smtp');
+    }
+
+    private function fakeGraph(int $estado = 202, ?array $cuerpo = null): void
+    {
+        Cache::flush();
+        Http::preventStrayRequests();
+        Http::fake([
+            'login.microsoftonline.com/*' => Http::response(['access_token' => 'tok', 'expires_in' => 3600]),
+            'graph.microsoft.com/v1.0/users/*/sendMail' => Http::response($cuerpo ?? '', $estado),
+        ]);
+    }
+
     public function test_fallo_de_transporte_da_422_sin_la_contrasena(): void
     {
         $this->activarSmtp();
         Sanctum::actingAs($this->admin);
 
-        $mailer = Mockery::mock();
-        $mailer->shouldReceive('send')->andThrow(new \RuntimeException('Auth failed for usuario:secreta'));
-        Mail::shouldReceive('to')->andReturn($mailer);
-        Mail::shouldReceive('purge')->zeroOrMoreTimes();
+        $this->transporteQueFalla('falla', 'fallo con secreta dentro');
+        config(['mail.mailers.smtp.transport' => 'falla']);
+        Mail::purge('smtp');
 
         $respuesta = $this->postJson('/api/admin/settings/mail/test')->assertStatus(422);
 
-        $this->assertSame('No se pudo enviar el correo: Auth failed for usuario:***', $respuesta->json('message'));
-        $this->assertSame(['to' => 'admin@x.com', 'ok' => false], ActivityLog::where('action', 'mail_test')->sole()->new_values);
+        $this->assertStringStartsWith('No se pudo enviar por SMTP: ', $respuesta->json('message'));
+        $this->assertStringContainsString('***', $respuesta->json('message'));
+        $this->assertStringNotContainsString('secreta', $respuesta->json('message'));
+        $this->assertSame(['to' => 'admin@x.com', 'via' => 'smtp', 'ok' => false], ActivityLog::where('action', 'mail_test')->sole()->new_values);
+    }
+
+    public function test_fallo_graph_redacta_el_secreto(): void
+    {
+        $this->credencialesGraph();
+        $this->activarSmtp(['mail.transport' => 'graph']);
+        Sanctum::actingAs($this->admin);
+
+        // apply() rearma graph_prueba entero; se sustituye el transporte «graph».
+        $this->transporteQueFalla('graph', 'fallo con SECRETO-XYZ dentro');
+
+        $respuesta = $this->postJson('/api/admin/settings/mail/test', ['via' => 'graph'])->assertStatus(422);
+
+        $this->assertStringStartsWith('No se pudo enviar por Microsoft Graph: ', $respuesta->json('message'));
+        $this->assertStringContainsString('***', $respuesta->json('message'));
+        $this->assertStringNotContainsString('SECRETO-XYZ', $respuesta->json('message'));
+        $this->assertSame(['to' => 'admin@x.com', 'via' => 'graph', 'ok' => false], ActivityLog::where('action', 'mail_test')->sole()->new_values);
+    }
+
+    public function test_prueba_graph_llama_a_sendmail(): void
+    {
+        $this->fakeGraph();
+        $this->credencialesGraph();
+        $this->activarSmtp(['mail.transport' => 'graph']);
+        Sanctum::actingAs($this->admin);
+
+        $this->postJson('/api/admin/settings/mail/test', ['via' => 'graph', 'to' => 'a@example.com'])
+            ->assertOk()
+            ->assertJsonPath('message', 'Correo de prueba enviado a a@example.com por Microsoft Graph.');
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMail'));
+        $this->assertSame(['to' => 'a@example.com', 'via' => 'graph', 'ok' => true], ActivityLog::where('action', 'mail_test')->sole()->new_values);
+    }
+
+    public function test_prueba_graph_con_403_no_cae_a_smtp_ni_registra_estado(): void
+    {
+        $this->fakeGraph(403, ['error' => ['code' => 'ErrorAccessDenied', 'message' => 'Access is denied.']]);
+        $this->credencialesGraph();
+        $this->activarSmtp(['mail.transport' => 'graph']);
+        $this->smtpEnMemoria();
+        Sanctum::actingAs($this->admin);
+
+        $respuesta = $this->postJson('/api/admin/settings/mail/test', ['via' => 'graph'])->assertStatus(422);
+
+        $this->assertStringStartsWith('No se pudo enviar por Microsoft Graph: ', $respuesta->json('message'));
+        $this->assertStringContainsString('ErrorAccessDenied', $respuesta->json('message'));
+        $this->assertCount(0, $this->memoria);
+        $this->assertNull(app(SettingsService::class)->graphFalla());
+    }
+
+    public function test_prueba_via_por_defecto_es_el_canal_configurado(): void
+    {
+        $this->fakeGraph();
+        $this->credencialesGraph();
+        $this->activarSmtp(['mail.transport' => 'graph']);
+        Sanctum::actingAs($this->admin);
+
+        $this->postJson('/api/admin/settings/mail/test', ['to' => 'a@example.com'])
+            ->assertOk()
+            ->assertJsonPath('message', 'Correo de prueba enviado a a@example.com por Microsoft Graph.');
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/sendMail'));
+    }
+
+    public function test_prueba_graph_sin_credenciales_da_422(): void
+    {
+        $this->activarSmtp();
+        Sanctum::actingAs($this->admin);
+
+        $this->postJson('/api/admin/settings/mail/test', ['via' => 'graph', 'to' => 'a@example.com'])
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Faltan las credenciales de Microsoft Graph en el servidor (.env).');
+    }
+
+    public function test_prueba_smtp_sin_host_da_422(): void
+    {
+        $this->credencialesGraph();
+        $this->activarSmtp(['mail.transport' => 'graph', 'mail.smtp_fallback' => false, 'mail.host' => '']);
+        Sanctum::actingAs($this->admin);
+
+        $this->postJson('/api/admin/settings/mail/test', ['via' => 'smtp', 'to' => 'a@example.com'])
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Configura el servidor SMTP antes de probarlo.');
+    }
+
+    public function test_via_invalido_da_422(): void
+    {
+        $this->activarSmtp();
+        Sanctum::actingAs($this->admin);
+
+        $this->postJson('/api/admin/settings/mail/test', ['via' => 'otro'])
+            ->assertStatus(422)->assertJsonValidationErrors('via');
     }
 
     public function test_usuario_normal_no_puede_enviar_prueba(): void
