@@ -55,17 +55,31 @@ class GraphTransport extends AbstractTransport
         try {
             $email = MessageConverter::toEmail($sent->getOriginalMessage());
 
-            $cuerpo = [
-                'message' => $this->mensaje($email, $sent->getEnvelope()->getRecipients()),
-                'saveToSentItems' => $this->guardarEnEnviados,
-            ];
-
-            if (strlen($this->codificar($cuerpo)) > self::LIMITE_JSON) {
-                // La Tarea 4 reemplaza esto por el modo borrador.
-                throw new GraphTransportException('Microsoft Graph: el correo es demasiado grande (pendiente modo borrador).', 'pendiente modo borrador');
+            // Antes de codificar nada: un adjunto así de grande necesitaría una sesión de carga.
+            foreach ($email->getAttachments() as $parte) {
+                if (strlen($parte->getBody()) > self::LIMITE_ADJUNTO) {
+                    throw new GraphTransportException(
+                        'Un adjunto pesa más de 3 MB; Microsoft Graph necesita una sesión de carga.',
+                        'adjunto > 3 MB',
+                    );
+                }
             }
 
-            $this->peticion('POST', $this->rutaBuzon('/sendMail'), $cuerpo, [202]);
+            $mensaje = $this->mensaje($email, $sent->getEnvelope()->getRecipients());
+            $json = $this->codificar([
+                'message' => $mensaje,
+                'saveToSentItems' => $this->guardarEnEnviados,
+            ]);
+
+            if (strlen($json) > self::LIMITE_JSON) {
+                $adjuntos = $mensaje['attachments'] ?? [];
+                unset($mensaje['attachments']);
+
+                $this->enviarComoBorrador($mensaje, $adjuntos);
+            } else {
+                // El cuerpo medido es el cuerpo enviado: no se codifica dos veces.
+                $this->peticion('POST', $this->rutaBuzon('/sendMail'), $json, [202]);
+            }
         } catch (GraphTransportException $e) {
             $this->registrarFallo($e->motivo);
 
@@ -90,12 +104,12 @@ class GraphTransport extends AbstractTransport
      * Cualquier respuesta fuera de $exitos lanza GraphTransportException. Un
      * ConnectionException sube tal cual: doSend() lo convierte.
      *
-     * @param  array<string, mixed>|null  $json
+     * @param  array<string, mixed>|string|null  $json  arreglo (se codifica aquí) o JSON ya codificado
      * @param  list<int>  $exitos
      */
-    protected function peticion(string $metodo, string $ruta, ?array $json, array $exitos): Response
+    protected function peticion(string $metodo, string $ruta, array|string|null $json, array $exitos): Response
     {
-        $cuerpo = $json === null ? null : $this->codificar($json);
+        $cuerpo = is_array($json) ? $this->codificar($json) : $json;
 
         for ($intento = 1; ; $intento++) {
             $pendiente = Http::withToken($this->tokens->token())
@@ -120,6 +134,47 @@ class GraphTransport extends AbstractTransport
             }
 
             throw $this->errorDeGraph($respuesta);
+        }
+    }
+
+    /**
+     * Modo borrador (correos de más de LIMITE_JSON): crea el mensaje sin
+     * adjuntos, sube un adjunto por petición y lo envía. Tras /send el id del
+     * borrador ya no sirve para borrarlo, así que la copia queda siempre en
+     * «Elementos enviados» (save_to_sent_items no se aplica aquí).
+     *
+     * @param  array<string, mixed>  $mensajeSinAdjuntos
+     * @param  list<array<string, mixed>>  $adjuntos
+     */
+    private function enviarComoBorrador(array $mensajeSinAdjuntos, array $adjuntos): void
+    {
+        $id = $this->peticion('POST', $this->rutaBuzon('/messages'), $mensajeSinAdjuntos, [201])->json('id');
+
+        if (! is_string($id) || $id === '') {
+            throw new GraphTransportException('Microsoft Graph no devolvió el id del borrador.', 'borrador sin id');
+        }
+
+        $ruta = $this->rutaBuzon('/messages/'.rawurlencode($id));
+
+        try {
+            foreach ($adjuntos as $adjunto) {
+                $this->peticion('POST', $ruta.'/attachments', $adjunto, [201]);
+            }
+
+            $this->peticion('POST', $ruta.'/send', null, [202]);
+        } catch (Throwable $e) {
+            $this->borrarBorrador($ruta);
+
+            throw $e;
+        }
+    }
+
+    /** Mejor esfuerzo: un error al borrar nunca reemplaza la excepción original. */
+    private function borrarBorrador(string $ruta): void
+    {
+        try {
+            $this->peticion('DELETE', $ruta, null, [204]);
+        } catch (Throwable) {
         }
     }
 
@@ -271,9 +326,11 @@ class GraphTransport extends AbstractTransport
                 continue;
             }
 
-            $html = preg_replace(
-                '/cid:'.preg_quote($nombre, '/').'(?=["\'\s>)]|$)/',
-                'cid:'.str_replace('\\', '\\\\', $parte->getContentId()),
+            // preg_replace_callback: `$` o `\` del contentId nunca se leen como referencia.
+            $contentId = $parte->getContentId();
+            $html = preg_replace_callback(
+                '/cid:'.preg_quote($nombre, '/').'(?=["\'\s>)\/]|$)/',
+                static fn (array $coincidencia) => 'cid:'.$contentId,
                 $html,
             ) ?? $html;
         }

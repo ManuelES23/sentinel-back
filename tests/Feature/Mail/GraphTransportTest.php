@@ -17,6 +17,7 @@ use Symfony\Component\Mailer\Envelope;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
+use Symfony\Component\Mime\Part\DataPart;
 use Tests\TestCase;
 
 /**
@@ -385,9 +386,12 @@ class GraphTransportTest extends TestCase
         try {
             $this->transporte(false)->send($this->correo());
             $this->fail('Debía lanzar TransportException.');
-        } catch (TransportException) {
+        } catch (TransportException $e) {
+            // Prueba que el 403 de Graph llegó (y no un «error interno» por una petición sin fake).
+            $this->assertStringContainsString('ErrorAccessDenied', $e->getMessage());
         }
 
+        $this->assertCount(1, Http::recorded(fn (Request $r) => $r->url() === self::SEND_MAIL));
         $this->assertNull(app(SettingsService::class)->graphFalla());
     }
 
@@ -486,7 +490,7 @@ class GraphTransportTest extends TestCase
         ]);
         $tokens = Mockery::mock(GraphTokenProvider::class);
         $tokens->shouldReceive('token')->andReturn('tok');
-        $tokens->shouldReceive('olvidar')->andThrow(new \RuntimeException('cache rota'));
+        $tokens->shouldReceive('olvidar')->once()->andThrow(new \RuntimeException('cache rota: secreto-interno'));
         $transporte = new GraphTransport($tokens, 'sistema@example.com');
 
         try {
@@ -494,7 +498,12 @@ class GraphTransportTest extends TestCase
             $this->fail('Debía lanzar TransportException.');
         } catch (TransportException $e) {
             $this->assertNull($e->getPrevious());
+            $this->assertStringNotContainsString('secreto-interno', $e->getMessage());
+            $this->assertStringContainsString('error interno', $e->getMessage());
         }
+
+        // El 401 sí llegó a Graph (una sola petición): el fallo es el de olvidar(), no una petición sin fake.
+        $this->assertCount(1, Http::recorded(fn (Request $r) => $r->url() === self::SEND_MAIL));
     }
 
     public function test_un_error_al_guardar_el_estado_no_cambia_la_excepcion(): void
@@ -526,6 +535,204 @@ class GraphTransportTest extends TestCase
         $transporte->send($this->correo());
 
         Http::assertSentCount(2);
+    }
+
+    public function test_cid_seguido_de_barra_se_reescribe(): void
+    {
+        Http::fake([
+            'login.microsoftonline.com/*' => $this->token(),
+            'graph.microsoft.com/*' => Http::response('', 202),
+        ]);
+
+        $email = $this->correo()
+            ->html('<img src=cid:grafica/>')
+            ->embed('png', 'grafica', 'image/png');
+
+        $this->transporte()->send($email);
+
+        Http::assertSent(function (Request $request) {
+            if ($request->url() !== self::SEND_MAIL) {
+                return false;
+            }
+            $id = $request['message']['attachments'][0]['contentId'];
+
+            return $request['message']['body']['content'] === '<img src=cid:'.$id.'/>';
+        });
+    }
+
+    public function test_content_id_con_signos_de_regex_no_se_lee_como_referencia(): void
+    {
+        Http::fake([
+            'login.microsoftonline.com/*' => $this->token(),
+            'graph.microsoft.com/*' => Http::response('', 202),
+        ]);
+
+        $parte = (new DataPart('png', 'grafica', 'image/png'))->asInline()->setContentId('a$1\\0${1}z@example.com');
+        $email = $this->correo()->html('<img src="cid:grafica">')->addPart($parte);
+
+        $this->transporte()->send($email);
+
+        Http::assertSent(function (Request $request) use ($parte) {
+            if ($request->url() !== self::SEND_MAIL) {
+                return false;
+            }
+
+            return $request['message']['attachments'][0]['contentId'] === $parte->getContentId()
+                && $request['message']['body']['content'] === '<img src="cid:'.$parte->getContentId().'">';
+        });
+    }
+
+    /** @return list<array{string, string}> método y ruta (sin el prefijo de Graph) de cada petición a Graph, en orden */
+    private function peticionesAGraph(): array
+    {
+        $prefijo = 'https://graph.microsoft.com/v1.0/users/sistema%40example.com';
+
+        return Http::recorded()
+            ->map(fn (array $par) => $par[0])
+            ->filter(fn (Request $r) => str_starts_with($r->url(), $prefijo))
+            ->map(fn (Request $r) => [$r->method(), substr($r->url(), strlen($prefijo))])
+            ->values()
+            ->all();
+    }
+
+    private function fakeBorrador(int $adjuntos = 201, int $enviar = 202, int $borrar = 204): void
+    {
+        Http::fake([
+            'login.microsoftonline.com/*' => $this->token(),
+            'graph.microsoft.com/v1.0/users/*/messages/AAA/attachments' => Http::response('', $adjuntos),
+            'graph.microsoft.com/v1.0/users/*/messages/AAA/send' => Http::response('', $enviar),
+            'graph.microsoft.com/v1.0/users/*/messages/AAA' => Http::response('', $borrar),
+            'graph.microsoft.com/v1.0/users/*/messages' => Http::response(['id' => 'AAA'], 201),
+        ]);
+    }
+
+    private function correoGrande(): Email
+    {
+        return $this->correo()
+            ->html('<img src="cid:grafica">')
+            ->embed(random_bytes(2 * 1024 * 1024), 'grafica', 'image/png')
+            ->attach(random_bytes(2 * 1024 * 1024), 'datos.bin', 'application/octet-stream');
+    }
+
+    public function test_correo_grande_usa_modo_borrador(): void
+    {
+        $this->fakeBorrador();
+
+        $this->transporte()->send($this->correoGrande());
+
+        $this->assertSame([
+            ['POST', '/messages'],
+            ['POST', '/messages/AAA/attachments'],
+            ['POST', '/messages/AAA/attachments'],
+            ['POST', '/messages/AAA/send'],
+        ], $this->peticionesAGraph());
+
+        $recorridas = Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/attachments'))->map(fn ($par) => $par[0])->values();
+        $this->assertSame([true, false], $recorridas->map(fn (Request $r) => (bool) ($r['isInline'] ?? false))->all());
+        $this->assertSame('#microsoft.graph.fileAttachment', $recorridas[0]['@odata.type']);
+
+        $borrador = Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/messages'))->first()[0];
+        $this->assertArrayNotHasKey('attachments', $borrador->data());
+        $this->assertSame('Asunto', $borrador['subject']);
+        $this->assertSame('a@example.com', $borrador['toRecipients'][0]['emailAddress']['address']);
+        $this->assertStringContainsString('cid:'.$recorridas[0]['contentId'], $borrador['body']['content']);
+
+        $this->assertNull(app(SettingsService::class)->graphFalla());
+    }
+
+    public function test_modo_borrador_no_cuenta_como_falla_y_borra_una_previa(): void
+    {
+        $this->fakeBorrador();
+        app(SettingsService::class)->guardarGraphFalla(['at' => now()->toIso8601String(), 'motivo' => 'HTTP 503']);
+
+        $this->transporte()->send($this->correoGrande());
+
+        $this->assertNull(app(SettingsService::class)->graphFalla());
+    }
+
+    public function test_adjunto_de_mas_de_3_mb_lanza_sin_llamar_a_graph(): void
+    {
+        Http::fake();
+        $email = $this->correo()->attach(str_repeat('x', 3 * 1024 * 1024 + 1), 'enorme.bin', 'application/octet-stream');
+
+        try {
+            $this->transporte()->send($email);
+            $this->fail('Debía lanzar TransportException.');
+        } catch (TransportException $e) {
+            $this->assertStringContainsString('Un adjunto pesa más de 3 MB', $e->getMessage());
+            $this->assertNull($e->getPrevious());
+        }
+
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'graph.microsoft.com'));
+        $this->assertSame('adjunto > 3 MB', app(SettingsService::class)->graphFalla()['motivo']);
+    }
+
+    public function test_fallo_al_subir_adjunto_borra_el_borrador(): void
+    {
+        $this->fakeBorrador(adjuntos: 500);
+
+        try {
+            $this->transporte()->send($this->correoGrande());
+            $this->fail('Debía lanzar TransportException.');
+        } catch (TransportException $e) {
+            $this->assertStringContainsString('HTTP 500', $e->getMessage());
+            $this->assertNull($e->getPrevious());
+        }
+
+        $this->assertSame([
+            ['POST', '/messages'],
+            ['POST', '/messages/AAA/attachments'],
+            ['DELETE', '/messages/AAA'],
+        ], $this->peticionesAGraph());
+        $this->assertSame('HTTP 500', app(SettingsService::class)->graphFalla()['motivo']);
+    }
+
+    public function test_si_el_delete_del_borrador_falla_la_excepcion_sigue_siendo_la_del_adjunto(): void
+    {
+        $this->fakeBorrador(adjuntos: 500, borrar: 503);
+
+        try {
+            $this->transporte()->send($this->correoGrande());
+            $this->fail('Debía lanzar TransportException.');
+        } catch (TransportException $e) {
+            $this->assertStringContainsString('HTTP 500', $e->getMessage());
+            $this->assertStringNotContainsString('503', $e->getMessage());
+        }
+
+        $this->assertSame(['DELETE', '/messages/AAA'], $this->peticionesAGraph()[2]);
+        $this->assertSame('HTTP 500', app(SettingsService::class)->graphFalla()['motivo']);
+    }
+
+    public function test_fallo_en_send_del_borrador_lo_borra(): void
+    {
+        $this->fakeBorrador(enviar: 503);
+
+        try {
+            $this->transporte()->send($this->correoGrande());
+            $this->fail('Debía lanzar TransportException.');
+        } catch (TransportException $e) {
+            $this->assertStringContainsString('HTTP 503', $e->getMessage());
+        }
+
+        $this->assertSame(['DELETE', '/messages/AAA'], $this->peticionesAGraph()[4]);
+    }
+
+    public function test_borrador_sin_id_lanza(): void
+    {
+        Http::fake([
+            'login.microsoftonline.com/*' => $this->token(),
+            'graph.microsoft.com/*' => Http::response(['otro' => 'x'], 201),
+        ]);
+
+        try {
+            $this->transporte()->send($this->correoGrande());
+            $this->fail('Debía lanzar TransportException.');
+        } catch (TransportException $e) {
+            $this->assertNull($e->getPrevious());
+        }
+
+        $this->assertSame([['POST', '/messages']], $this->peticionesAGraph());
+        $this->assertSame('borrador sin id', app(SettingsService::class)->graphFalla()['motivo']);
     }
 
     public function test_to_string(): void
@@ -599,9 +806,11 @@ class GraphTransportTest extends TestCase
         try {
             Mail::mailer('graph')->getSymfonyTransport()->send($this->correo());
             $this->fail('Debía lanzar TransportException.');
-        } catch (TransportException) {
+        } catch (TransportException $e) {
+            $this->assertStringContainsString('ErrorAccessDenied', $e->getMessage());
         }
 
+        $this->assertCount(1, Http::recorded(fn (Request $r) => $r->url() === self::SEND_MAIL));
         $this->assertNull(app(SettingsService::class)->graphFalla());
     }
 }
