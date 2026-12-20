@@ -13,7 +13,7 @@ return new class extends Migration
                 $table->id();
                 $table->foreignId('requisicion_campo_id')->constrained('requisiciones_campo')->cascadeOnDelete();
                 $table->foreignId('supplier_id')->constrained('suppliers');
-                $table->char('token_hash', 64)->unique();
+                $table->char('token_hash', 64);
                 $table->date('fecha_limite');
                 $table->json('renglones_ids');
                 $table->foreignId('created_by')->constrained('users');
@@ -23,9 +23,16 @@ return new class extends Migration
                 $table->foreignId('cotizacion_id')->nullable()->constrained('requisicion_cotizaciones')->nullOnDelete();
                 $table->timestamp('revocada_at')->nullable();
                 $table->timestamps();
-
-                $table->index(['requisicion_campo_id', 'supplier_id']);
             });
+        }
+
+        // Índices con nombre corto (MySQL admite 64 caracteres) y fuera del create: si una corrida se
+        // interrumpe a medias (MySQL no revierte DDL), volver a correrla completa lo que falte.
+        if (! Schema::hasIndex('solicitudes_cotizacion_proveedor', 'sol_cot_token_hash_unique')) {
+            Schema::table('solicitudes_cotizacion_proveedor', fn (Blueprint $t) => $t->unique('token_hash', 'sol_cot_token_hash_unique'));
+        }
+        if (! Schema::hasIndex('solicitudes_cotizacion_proveedor', 'sol_cot_req_sup_index')) {
+            Schema::table('solicitudes_cotizacion_proveedor', fn (Blueprint $t) => $t->index(['requisicion_campo_id', 'supplier_id'], 'sol_cot_req_sup_index'));
         }
 
         if (! Schema::hasColumn('requisicion_cotizaciones', 'solicitud_id')) {
