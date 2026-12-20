@@ -127,4 +127,19 @@ class CotizacionProveedorPublicaTest extends TestCase
         }
         $this->getJson($this->url('adivinando-final'))->assertStatus(429);
     }
+
+    public function test_proveedor_o_requisicion_borrados_dan_el_mismo_404(): void
+    {
+        $invalido = $this->getJson($this->url('no-existe'))->assertNotFound();
+
+        $this->proveedor->delete();
+        $conProveedorBorrado = $this->getJson($this->url())->assertNotFound();
+        $this->assertSame($invalido->getContent(), $conProveedorBorrado->getContent());
+
+        $this->proveedor->restore();
+        $this->getJson($this->url())->assertOk();
+        $this->req->delete();
+        $this->getJson($this->url())->assertNotFound();
+        $this->postJson($this->url(), $this->cuerpo())->assertNotFound();
+    }
 }

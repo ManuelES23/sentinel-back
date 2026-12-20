@@ -120,4 +120,12 @@ class EnviarOrdenPorCorreoTest extends TestCase
         $this->actingAs($this->crearUsuarioDeCampo([$this->almacenA]))->postJson($this->url(), ['to' => 'a@b.test'], $this->headersEmpresa())->assertForbidden();
         Mail::assertNothingSent();
     }
+
+    public function test_la_vista_previa_respeta_el_destinatario_que_se_escribio(): void
+    {
+        $r = $this->actingAs($this->compras)
+            ->postJson($this->url('send/vista-previa'), ['to' => 'otro@agro.test'], $this->headersEmpresa())->assertOk();
+
+        $this->assertSame('otro@agro.test', $r->json('data.to'));
+    }
 }

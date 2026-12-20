@@ -46,7 +46,9 @@ class SolicitudesCotizacion
             if (! $renglones) {
                 throw ValidationException::withMessages(['requisicion' => 'No hay productos pendientes de cotizar.']);
             }
-            if (SolicitudCotizacionProveedor::vigentes()->where('requisicion_campo_id', $req->id)->where('supplier_id', $supplier->id)->exists()) {
+            // Una solicitud vencida o cerrada no bloquea pedir otra al mismo proveedor.
+            $abiertas = SolicitudCotizacionProveedor::vigentes()->where('requisicion_campo_id', $req->id)->where('supplier_id', $supplier->id)->get();
+            if ($abiertas->contains(fn (SolicitudCotizacionProveedor $s) => $this->estado($s) === 'vigente')) {
                 throw ValidationException::withMessages(['supplier_id' => 'Ya hay una solicitud vigente para ese proveedor. Reenvía el enlace o revócala.']);
             }
 
@@ -84,7 +86,9 @@ class SolicitudesCotizacion
             return null;
         }
 
-        return SolicitudCotizacionProveedor::vigentes()->where('token_hash', hash('sha256', $token))->first();
+        return SolicitudCotizacionProveedor::vigentes()
+            ->whereHas('requisicion')->whereHas('supplier')
+            ->where('token_hash', hash('sha256', $token))->first();
     }
 
     public function urlPublica(string $token): string

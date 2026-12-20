@@ -141,6 +141,7 @@ class SolicitudCotizacionController extends Controller
     private function exigirVigente(SolicitudCotizacionProveedor $solicitud): void
     {
         abort_if($solicitud->revocada_at, 422, 'La solicitud está revocada.');
+        abort_unless($solicitud->supplier && $solicitud->requisicion, 422, 'El proveedor o la requisición de esta solicitud ya no existe.');
     }
 
     private function armar(SolicitudCotizacionProveedor $s, Request $request, array $datos, string $enlace): SolicitudCotizacionMail

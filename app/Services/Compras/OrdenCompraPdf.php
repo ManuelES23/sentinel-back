@@ -54,9 +54,9 @@ class OrdenCompraPdf
             'renglones' => $renglones,
             'moneda' => $oc->currency_code ?: 'MXN',
             'subtotal' => $renglones->sum('base'),
-            'descuento' => $renglones->sum('descuento'),
+            'descuento' => $renglones->sum('descuento') + (float) $oc->discount_amount,
             'iva' => $renglones->sum('iva'),
-            'total' => $renglones->sum('total'),
+            'total' => $renglones->sum('total') - (float) $oc->discount_amount,
         ];
     }
 }

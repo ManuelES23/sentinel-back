@@ -341,8 +341,8 @@ class PurchaseOrderController extends Controller
      */
     public function pdf(Request $request, PurchaseOrder $order, \App\Services\Compras\OrdenCompraPdf $pdf)
     {
-        $empresa = $this->acceso($request, $order);
-        $this->exigirCompras($request, $empresa);
+        // Es lectura: basta con poder ver la orden (aprobadores, solicitante…); enviar sí es de Compras.
+        $this->acceso($request, $order);
 
         return response($pdf->contenido($order), 200, [
             'Content-Type' => 'application/pdf',
@@ -591,11 +591,11 @@ class PurchaseOrderController extends Controller
             return response()->json(['success' => false, 'message' => 'Solo se puede enviar una orden aprobada.'], 422);
         }
 
-        $datos = $request->validate(['asunto' => 'nullable|string|max:190', 'mensaje' => 'nullable|string|max:3000']);
+        $datos = $request->validate(['to' => 'nullable|email|max:190', 'asunto' => 'nullable|string|max:190', 'mensaje' => 'nullable|string|max:3000']);
         $correo = $this->armarCorreo($order, $request, $datos);
 
         return response()->json(['success' => true, 'data' => [
-            'to' => $this->correoDelProveedor($order),
+            'to' => $datos['to'] ?? $this->correoDelProveedor($order),
             'asunto' => $correo->asunto,
             'mensaje' => $correo->mensaje,
             'adjunto' => $correo->nombreArchivo,

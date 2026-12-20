@@ -54,4 +54,23 @@ class OrdenCompraPdfTest extends TestCase
             $this->assertStringContainsString($esperado, $html, $esperado);
         }
     }
+
+    public function test_quien_ve_la_oc_sin_ser_de_compras_puede_descargar_el_pdf(): void
+    {
+        $oc = $this->crearOrden(['status' => 'approved']);
+
+        $this->actingAs($this->crearUsuarioDeCampo([$this->almacenA]))
+            ->get("/api/splendidfarms/administration/compras/ordenes/{$oc->id}/pdf", $this->headersEmpresa())->assertOk();
+    }
+
+    public function test_el_pdf_resta_el_descuento_general_de_la_orden(): void
+    {
+        $oc = $this->crearOrden(['status' => 'approved', 'discount_amount' => 100], 10, 100);
+        $oc->recalculateTotals();
+
+        $html = app(OrdenCompraPdf::class)->html($oc->fresh());
+
+        $this->assertStringContainsString('1,060.00', $html); // 1,000 + 160 de IVA − 100 de descuento general
+        $this->assertStringContainsString('-$100.00', $html);
+    }
 }

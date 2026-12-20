@@ -160,4 +160,21 @@ class SolicitudCotizacionApiTest extends TestCase
         }
         Mail::assertNothingSent();
     }
+
+    public function test_un_proveedor_con_solicitud_vencida_puede_recibir_otra(): void
+    {
+        $this->crear()->assertCreated();
+        SolicitudCotizacionProveedor::query()->update(['fecha_limite' => now()->subDays(2)->toDateString()]);
+
+        $this->crear()->assertCreated();
+    }
+
+    public function test_proveedor_borrado_da_422_en_la_vista_previa_y_no_revienta_la_lista(): void
+    {
+        $id = $this->crear()->assertCreated()->json('data.id');
+        $this->proveedor->delete();
+
+        $this->actingAs($this->compras)->postJson($this->url("/$id/correo/vista-previa"), [], $this->headersEmpresa())->assertStatus(422);
+        $this->actingAs($this->compras)->getJson($this->url(), $this->headersEmpresa())->assertOk();
+    }
 }
