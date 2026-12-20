@@ -5,6 +5,7 @@ namespace Tests\Feature\Combustible;
 use App\Models\ActivityLog;
 use App\Models\Combustible\CombustibleMovimiento;
 use App\Services\Combustible\LibroTanque;
+use App\Services\Combustible\VerificadorTanques;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -539,7 +540,7 @@ class LibroTanqueCadenaTest extends TestCase
     /** El libro está coherente: reproducirlo desde el principio no cambia nada. */
     private function assertLibroCoherente(): void
     {
-        $this->assertSame([], $this->libro()->verificar(false));
+        $this->assertSame([], app(VerificadorTanques::class)->verificar(false));
     }
 
     public function test_editar_la_fecha_de_un_traspaso_hacia_adelante_deja_bien_la_existencia_del_destino(): void

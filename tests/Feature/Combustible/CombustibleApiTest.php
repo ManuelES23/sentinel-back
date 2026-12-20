@@ -78,7 +78,7 @@ class CombustibleApiTest extends TestCase
         $rutas = collect(app('router')->getRoutes()->getRoutes())
             ->filter(fn ($r) => str_contains($r->uri(), 'maquinaria/combustible'));
 
-        $this->assertCount(24, $rutas);
+        $this->assertCount(28, $rutas);
         foreach ($rutas as $ruta) {
             $this->assertStringStartsWith('api/splendidfarms/operacion-agricola/maquinaria/combustible/', $ruta->uri());
             $this->assertStringStartsWith('combustible.', $ruta->getName());

@@ -382,8 +382,11 @@ class SincronizadorDispensador
         return $contexto['destinos'][$id];
     }
 
-    /** Usuario configurado para las corridas programadas (debe existir). */
-    private function usuarioConfigurado(): ?int
+    /**
+     * Usuario configurado para las corridas programadas (DISPENSADOR_USUARIO_ID), solo si existe.
+     * También lo usa RepartoCombustible::aplicar como último responsable de las líneas del reparto.
+     */
+    public static function usuarioConfigurado(): ?int
     {
         $id = (int) config('combustible.dispensador.usuario_id');
 

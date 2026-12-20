@@ -2,7 +2,7 @@
 
 namespace App\Console\Commands;
 
-use App\Services\Combustible\LibroTanque;
+use App\Services\Combustible\VerificadorTanques;
 use Illuminate\Console\Command;
 
 class VerificarTanquesCombustible extends Command
@@ -11,10 +11,10 @@ class VerificarTanquesCombustible extends Command
 
     protected $description = 'Compara existencia, valor y costo promedio de cada tanque de combustible contra su libro y lista diferencias';
 
-    public function handle(LibroTanque $libro): int
+    public function handle(VerificadorTanques $verificador): int
     {
         $corregir = (bool) $this->option('corregir');
-        $diferencias = $libro->verificar($corregir);
+        $diferencias = $verificador->verificar($corregir);
 
         if ($diferencias === []) {
             $this->info('Sin diferencias en los tanques de combustible.');
