@@ -31,6 +31,9 @@ class MailSettingsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Http::preventStrayRequests();
+        // Aislar las pruebas del .env local: sin credenciales de Graph salvo que la prueba las ponga.
+        config(['services.microsoft_mail' => ['tenant_id' => null, 'client_id' => null, 'client_secret' => null]]);
         $this->admin = User::factory()->create(['role' => 'admin', 'email' => 'admin@x.com']);
     }
 
