@@ -98,6 +98,8 @@ class CotizacionesTest extends TestCase
         $path = RequisicionCotizacion::find($id)->archivo_path;
         Storage::disk('public')->assertExists($path);
 
+        // Todos los renglones ya están en una OC: no queda nada por cotizar.
+        $this->req->detalles()->update(['purchase_order_id' => $this->crearOrden(['requisicion_campo_id' => $this->req->id])->id]);
         $this->req->update(['status' => 'orden_generada']);
         $this->cotizar($this->proveedor2->id, 90)->assertStatus(422);
         $this->actingAs($this->compras)->deleteJson($this->url("/$id"), [], $this->headersEmpresa())->assertStatus(422);
