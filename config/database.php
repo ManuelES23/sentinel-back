@@ -124,8 +124,12 @@ return [
             'charset' => 'utf8',
             'prefix' => '',
             'prefix_indexes' => true,
-            'encrypt' => env('LEGACY_DB_ENCRYPT', 'yes'),
-            'trust_server_certificate' => env('LEGACY_DB_TRUST_CERT', 'false'),
+            // env() convierte «true»/«false» del .env en booleano y el DSN se arma con sprintf: se normaliza a texto
+            // (pdo_sqlsrv: Encrypt=yes|no, TrustServerCertificate=true|false). Lo que no se entienda (o vacío) cae en lo
+            // seguro: cifrar y no confiar en cualquier certificado.
+            'encrypt' => env('LEGACY_DB_ENCRYPT') === false
+                || in_array(strtolower(trim((string) env('LEGACY_DB_ENCRYPT'))), ['no', '0', 'off'], true) ? 'no' : 'yes',
+            'trust_server_certificate' => filter_var(env('LEGACY_DB_TRUST_CERT', false), FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) === true ? 'true' : 'false',
         ],
 
     ],

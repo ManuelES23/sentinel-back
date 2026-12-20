@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\Combustible\ImportadorFacturas;
 use App\Services\Combustible\SincronizadorDispensador;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
 /** Importa las facturas de la pipa (Excel) como rellenos del tanque. Todo o nada; idempotente por folio. */
@@ -53,6 +54,12 @@ class ImportarFacturasCombustible extends Command
             $r = $importador->importar((string) $this->argument('archivo'), $tanque, $usuarioId, $dryRun);
         } catch (InvalidArgumentException $e) {
             $this->error($e->getMessage());
+
+            return self::FAILURE;
+        } catch (\Throwable $e) {
+            // Solo la clase: el mensaje o el trace pueden traer SQL con valores o rutas.
+            Log::error('Combustible: la importación de facturas falló por un error inesperado.', ['excepcion' => $e::class]);
+            $this->error('La importación falló por un error inesperado. Revisa el registro de la aplicación.');
 
             return self::FAILURE;
         }

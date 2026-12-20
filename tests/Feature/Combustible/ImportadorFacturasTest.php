@@ -459,4 +459,23 @@ class ImportadorFacturasTest extends TestCase
 
         $this->assertSame(0, CombustibleMovimiento::count());
     }
+
+    public function test_comando_con_error_inesperado_da_un_mensaje_generico_y_solo_registra_la_clase(): void
+    {
+        \Illuminate\Support\Facades\Log::spy();
+        $this->mock(\App\Services\Combustible\ImportadorFacturas::class, function ($mock) {
+            $mock->shouldReceive('importar')->andThrow(new \RuntimeException('secreto-de-prueba'));
+        });
+
+        $this->artisan('combustible:importar-facturas', ['archivo' => 'facturas.xlsx', '--usuario' => $this->usuario->id])
+            ->expectsOutputToContain('La importación falló por un error inesperado. Revisa el registro de la aplicación.')
+            ->doesntExpectOutputToContain('secreto-de-prueba')
+            ->assertExitCode(1);
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')->once()->withArgs(
+            fn ($mensaje, $contexto = []) => ! str_contains((string) $mensaje, 'secreto-de-prueba')
+                && $contexto === ['excepcion' => \RuntimeException::class]
+        );
+        $this->assertSame(0, CombustibleMovimiento::count());
+    }
 }

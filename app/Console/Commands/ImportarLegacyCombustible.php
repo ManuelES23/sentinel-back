@@ -20,7 +20,7 @@ use InvalidArgumentException;
 class ImportarLegacyCombustible extends Command
 {
     protected $signature = 'combustible:importar-legacy
-        {--empresa=splendidfarms : Slug de la empresa}
+        {--empresa= : Slug de la empresa (por omisión COMBUSTIBLE_LEGACY_EMPRESA, o splendidfarms)}
         {--usuario= : Id del usuario que firma lo importado (por omisión, el configurado para el dispensador)}
         {--dry-run : Muestra el reporte sin escribir nada}';
 
@@ -39,7 +39,7 @@ class ImportarLegacyCombustible extends Command
             return self::FAILURE;
         }
 
-        $slug = (string) $this->option('empresa');
+        $slug = (string) ($this->option('empresa') ?: config('combustible.legacy.empresa'));
         $empresa = Enterprise::where('slug', $slug)->first();
         if (! $empresa) {
             $this->error("No existe la empresa «{$slug}».");
@@ -97,8 +97,14 @@ class ImportarLegacyCombustible extends Command
         ));
         if (($r['traspasos_con_un_lado_importado'] ?? 0) > 0) {
             $this->warn(sprintf(
-                '%d traspaso(s) con un solo lado ya importado: el relleno tardío del móvil no se importó (para corregirlo, edita el traspaso en pantalla).',
+                '%d relleno(s) tardío(s) del móvil no se importaron: empatan con una salida del tanque con dispensador ya importada (si el litraje no cuadra, corrige el traspaso en pantalla).',
                 $r['traspasos_con_un_lado_importado'],
+            ));
+        }
+        if (($r['salidas_tardias_importadas'] ?? 0) > 0) {
+            $this->warn(sprintf(
+                '%d salida(s) del tanque con dispensador capturada(s) tarde se importaron como traspaso al otro tanque, sin relleno propio: el relleno con el que empatan ya estaba importado con otra salida.',
+                $r['salidas_tardias_importadas'],
             ));
         }
         foreach ($r['invalidas'] as $i) {

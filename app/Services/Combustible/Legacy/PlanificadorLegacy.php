@@ -43,11 +43,16 @@ class PlanificadorLegacy
 
         usort($filas, fn (array $a, array $b) => [(string) $a['fecha_hora'], (int) $a['id']] <=> [(string) $b['fecha_hora'], (int) $b['id']]);
 
-        // Regla 1: litros no positivos, tanque desconocido e id_externo repetido (queda el primero).
+        // Regla 1: fecha ilegible, litros no positivos, tanque desconocido e id_externo repetido (queda el primero).
         $validas = [];
         $vistos = [];
         foreach ($filas as $fila) {
             $id = (int) $fila['id'];
+            if ($fila['fecha_hora'] === null || $fila['fecha_hora'] === '') {
+                $reporte['invalidas'][] = ['id' => $id, 'motivo' => 'Fecha ilegible.'];
+
+                continue;
+            }
             if ((float) $fila['litros'] <= 0) {
                 $reporte['invalidas'][] = ['id' => $id, 'motivo' => 'Litros menores o iguales a cero.'];
 
@@ -302,16 +307,22 @@ class PlanificadorLegacy
             'fixed_asset_id' => $fixedAssetId,
             'lote_id' => $loteId,
             'es_todos' => $esTodos,
-            'operador_nombre' => $fila['operador'],
-            'actividad' => $fila['actividad'],
-            'vehiculo_externo' => $vehiculoExterno,
-            'lote_externo' => $loteExterno,
+            // Las columnas son de 255 caracteres: se recorta lo que traiga de más la base vieja.
+            'operador_nombre' => $this->recortar($fila['operador']),
+            'actividad' => $this->recortar($fila['actividad']),
+            'vehiculo_externo' => $this->recortar($vehiculoExterno),
+            'lote_externo' => $this->recortar($loteExterno),
             'motivo_revision' => $motivo,
             'observaciones' => $fila['observaciones'],
             'origen' => $this->origen($fila),
             'id_externo' => $this->externo($fila),
             'legacy_id' => (int) $fila['id'],
         ];
+    }
+
+    private function recortar(?string $texto): ?string
+    {
+        return $texto === null ? null : mb_substr($texto, 0, 255);
     }
 
     /** Cuenta un despacho para el nombre sin ligar; el nombre mostrado es el primero que se vio. */

@@ -575,11 +575,88 @@ class ImportadorLegacyTest extends TestCase
         $this->assertSame(0, $r['nuevos']);
         $this->assertSame(1, $r['ya_importados']);
         $this->assertSame(1, $r['traspasos_con_un_lado_importado']);
+        $this->assertSame(0, $r['salidas_tardias_importadas']);
         $this->assertSame($movimientos, CombustibleMovimiento::count());
         $this->assertSame(0, CombustibleMovimiento::where('legacy_id', '4')->count());
 
         $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
-            ->expectsOutputToContain('1 traspaso(s) con un solo lado ya importado')
+            ->expectsOutputToContain('1 relleno(s) tardío(s) del móvil no se importaron')
+            ->doesntExpectOutputToContain('salida(s) del tanque con dispensador capturada(s) tarde')
+            ->assertExitCode(0);
+    }
+
+    public function test_una_salida_del_taller_capturada_tarde_se_importa_aunque_su_relleno_ya_este_ligado(): void
+    {
+        $this->rellenar($this->taller, '2026-03-01 00:00:00', 1000, 25000);
+        $salida = fn (int $id, string $fechaHora) => $this->vieja($id, 'DESPACHO', $fechaHora, self::TALLER, 100, [
+            'maquina_codigo' => self::MOVIL, 'maquina_nombre' => 'Tanque móvil',
+        ]);
+        // Corrida 1: el relleno R1 (4) empata con la salida D1 (3).
+        $this->filasViejas = [
+            $salida(3, '2026-03-10 09:00:00'),
+            $this->vieja(4, 'RELLENO', '2026-03-10 10:00:00', self::MOVIL, 100),
+        ];
+        $primera = $this->importar();
+        $this->assertSame(1, $primera['nuevos']);
+        $this->assertSame('4', $this->legacy(3)->par->legacy_id);
+
+        // Se captura tarde la salida D2 (5), más temprana: el planificador ahora junta R1 con D2 y deja D1 sola.
+        $this->filasViejas[] = $salida(5, '2026-03-10 08:00:00');
+
+        $r = $this->importar();
+
+        $this->assertSame(1, $r['nuevos']);
+        $this->assertSame(1, $r['salidas_tardias_importadas']);
+        $this->assertSame(0, $r['traspasos_con_un_lado_importado']);
+        $this->assertSame(1, $r['ya_importados']); // (D1, sin relleno)
+        $d2 = $this->legacy(5);
+        $this->assertSame(CombustibleMovimiento::TIPO_TRASPASO_SALIDA, $d2->tipo);
+        $this->assertSame($this->movil->id, $d2->par->tanque_id);
+        $this->assertNull($d2->par->legacy_id);
+        $this->assertSame(1, CombustibleMovimiento::where('legacy_id', '4')->count());
+        $this->assertEquals(800, $this->taller->refresh()->existencia_litros);
+        $this->assertEquals(200, $this->movil->refresh()->existencia_litros);
+        $this->assertSame([], app(VerificadorTanques::class)->verificar(false));
+
+        $movimientos = CombustibleMovimiento::count();
+        $tercera = $this->importar();
+
+        $this->assertSame(0, $tercera['nuevos']);
+        $this->assertSame(0, $tercera['salidas_tardias_importadas']);
+        $this->assertSame(0, $tercera['traspasos_con_un_lado_importado']);
+        $this->assertSame($movimientos, CombustibleMovimiento::count());
+        $this->assertEquals(800, $this->taller->refresh()->existencia_litros);
+        $this->assertEquals(200, $this->movil->refresh()->existencia_litros);
+    }
+
+    public function test_el_comando_avisa_de_las_salidas_tardias_importadas(): void
+    {
+        $this->rellenar($this->taller, '2026-03-01 00:00:00', 1000, 25000);
+        $salida = fn (int $id, string $fechaHora) => $this->vieja($id, 'DESPACHO', $fechaHora, self::TALLER, 100, [
+            'maquina_codigo' => self::MOVIL, 'maquina_nombre' => 'Tanque móvil',
+        ]);
+        $this->filasViejas = [$salida(3, '2026-03-10 09:00:00'), $this->vieja(4, 'RELLENO', '2026-03-10 10:00:00', self::MOVIL, 100)];
+        $this->importar();
+        $this->filasViejas[] = $salida(5, '2026-03-10 08:00:00');
+
+        $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
+            ->expectsOutputToContain('1 salida(s) del tanque con dispensador capturada(s) tarde')
+            ->doesntExpectOutputToContain('relleno(s) tardío(s)')
+            ->assertExitCode(0);
+    }
+
+    public function test_la_empresa_por_omision_del_comando_sale_de_la_configuracion(): void
+    {
+        $this->historialBasico();
+        config(['combustible.legacy.empresa' => 'empresa-que-no-existe']);
+
+        $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
+            ->expectsOutputToContain('No existe la empresa «empresa-que-no-existe»')
+            ->assertExitCode(1);
+
+        // --empresa explícita gana sobre la configuración.
+        $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id, '--empresa' => 'splendidfarms'])
+            ->expectsOutputToContain('Nuevos: 4')
             ->assertExitCode(0);
     }
 

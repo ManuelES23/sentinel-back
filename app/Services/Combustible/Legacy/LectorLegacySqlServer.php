@@ -84,10 +84,16 @@ class LectorLegacySqlServer implements LectorLegacy
         return $limpio === '' ? null : $limpio;
     }
 
-    /** Une FECHA y HORA («05:29:51.0000000» → «05:29:51»); sin hora válida queda 00:00:00. */
-    private function fechaHora(mixed $fecha, mixed $hora): string
+    /**
+     * Une FECHA y HORA («05:29:51.0000000» → «05:29:51»); sin hora válida queda 00:00:00. Una FECHA ilegible
+     * devuelve null: el planificador la manda a inválidas («Fecha ilegible.»), nunca a una fecha inventada.
+     */
+    private function fechaHora(mixed $fecha, mixed $hora): ?string
     {
-        $dia = preg_match('/\d{4}-\d{2}-\d{2}/', (string) $fecha, $m) === 1 ? $m[0] : '1970-01-01';
+        if (preg_match('/(\d{4})-(\d{2})-(\d{2})/', (string) $fecha, $m) !== 1 || ! checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            return null;
+        }
+        $dia = $m[0];
 
         $horaTexto = '00:00:00';
         if ($hora !== null && preg_match('/(\d{1,2}):(\d{2})(?::(\d{2}))?/', (string) $hora, $h) === 1) {

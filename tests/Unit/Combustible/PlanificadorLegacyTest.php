@@ -439,4 +439,36 @@ class PlanificadorLegacyTest extends TestCase
         $this->assertSame($ordenadas, $fechas);
         $this->assertCount(4, $plan['filas']);
     }
+
+    public function test_una_fecha_ilegible_va_a_invalidas_con_su_motivo(): void
+    {
+        $plan = $this->planificar([
+            $this->fila(1, ['fecha_hora' => null]),
+            $this->fila(2, ['tipo' => 'RELLENO', 'tanque_codigo' => '0200996', 'maquina_codigo' => null, 'fecha_hora' => null]),
+            $this->fila(3),
+        ]);
+
+        $this->assertSame([
+            ['id' => 1, 'motivo' => 'Fecha ilegible.'],
+            ['id' => 2, 'motivo' => 'Fecha ilegible.'],
+        ], $plan['reporte']['invalidas']);
+        $this->assertSame([3], array_column($plan['filas'], 'legacy_id'));
+        $this->assertSame([], $plan['reporte']['rellenos_sin_salida']);
+    }
+
+    public function test_los_textos_largos_del_despacho_se_recortan_a_255_caracteres(): void
+    {
+        $largo = str_repeat('ñ', 300);
+        $plan = $this->planificar([$this->fila(1, [
+            'maquina_codigo' => null, 'maquina_nombre' => $largo, 'operador' => $largo,
+            'actividad' => $largo, 'lote_nombre' => 'Lote '.$largo,
+        ])]);
+
+        $fila = $plan['filas'][0];
+        foreach (['vehiculo_externo', 'operador_nombre', 'actividad', 'lote_externo'] as $campo) {
+            $this->assertSame(255, mb_strlen($fila[$campo]), $campo);
+        }
+        $this->assertSame(str_repeat('ñ', 255), $fila['vehiculo_externo']);
+        $this->assertSame('Lote '.str_repeat('ñ', 250), $fila['lote_externo']);
+    }
 }
