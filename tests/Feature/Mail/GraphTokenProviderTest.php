@@ -3,6 +3,7 @@
 namespace Tests\Feature\Mail;
 
 use App\Mail\Transport\GraphTokenProvider;
+use App\Mail\Transport\GraphTransportException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
@@ -156,7 +157,54 @@ class GraphTokenProviderTest extends TestCase
         }
     }
 
-    public function test_el_secreto_no_aparece_en_la_traza(): void
+    public function test_codigo_de_error_raro_no_se_interpola(): void
+    {
+        Http::fake([
+            'login.microsoftonline.com/*' => Http::response([
+                'error' => "invalid_client\nSECRETO-XYZ <script>",
+            ], 401),
+        ]);
+
+        try {
+            (new GraphTokenProvider('t', 'c', 'SECRETO-XYZ'))->token();
+            $this->fail('Debía lanzar TransportException.');
+        } catch (TransportException $e) {
+            $this->assertSame(
+                'Microsoft Graph: no se pudo obtener el token (desconocido, HTTP 401).',
+                $e->getMessage(),
+            );
+        }
+    }
+
+    public function test_codigo_de_error_demasiado_largo_no_se_interpola(): void
+    {
+        Http::fake([
+            'login.microsoftonline.com/*' => Http::response(['error' => str_repeat('a', 65)], 400),
+        ]);
+
+        try {
+            (new GraphTokenProvider('t', 'c', 's'))->token();
+            $this->fail('Debía lanzar TransportException.');
+        } catch (TransportException $e) {
+            $this->assertStringContainsString('(desconocido, HTTP 400)', $e->getMessage());
+        }
+    }
+
+    public function test_el_motivo_del_estado_lleva_el_prefijo_token(): void
+    {
+        Http::fake([
+            'login.microsoftonline.com/*' => Http::response(['error' => 'invalid_client'], 401),
+        ]);
+
+        try {
+            (new GraphTokenProvider('t', 'c', 's'))->token();
+            $this->fail('Debía lanzar TransportException.');
+        } catch (GraphTransportException $e) {
+            $this->assertSame('token: invalid_client', $e->motivo);
+        }
+    }
+
+    public function test_el_secreto_no_aparece_ni_en_el_mensaje_ni_se_registra_en_trazas(): void
     {
         Http::fake([
             'login.microsoftonline.com/*' => Http::response([
@@ -165,11 +213,17 @@ class GraphTokenProviderTest extends TestCase
             ], 401),
         ]);
 
+        // El constructor ya no está en la pila cuando se crea la excepción, así que
+        // lo que protege al secreto en cualquier traza es el atributo del parámetro.
+        $parametro = (new \ReflectionMethod(GraphTokenProvider::class, '__construct'))->getParameters()[2];
+        $this->assertSame('clientSecret', $parametro->getName());
+        $this->assertNotEmpty($parametro->getAttributes(\SensitiveParameter::class));
+
         try {
             (new GraphTokenProvider('t', 'c', 'SECRETO-XYZ'))->token();
             $this->fail('Debía lanzar TransportException.');
         } catch (TransportException $e) {
-            $this->assertFalse(str_contains($e->getTraceAsString(), 'SECRETO-XYZ'));
+            $this->assertStringNotContainsString('SECRETO-XYZ', $e->getMessage());
         }
     }
 }

@@ -18,7 +18,7 @@ use Throwable;
  */
 class GraphTokenProvider
 {
-    /** Prefijo del motivo que la Tarea 3 guarda en el estado de falla («token: invalid_client»). */
+    /** Prefijo del motivo que se guarda en el estado de falla («token: invalid_client»). */
     public const MOTIVO_PREFIJO = 'token';
 
     private const SCOPE = 'https://graph.microsoft.com/.default';
@@ -68,18 +68,21 @@ class GraphTokenProvider
 
             if (! $respuesta->successful()) {
                 $codigo = $respuesta->json('error');
-                $codigo = is_string($codigo) && $codigo !== '' ? $codigo : 'desconocido';
+                // Solo un código corto de Entra (invalid_client...); cualquier otra cosa no se interpola.
+                $codigo = is_string($codigo) && preg_match('/^[A-Za-z_]{1,64}$/', $codigo) === 1 ? $codigo : 'desconocido';
 
-                throw new TransportException(
-                    "Microsoft Graph: no se pudo obtener el token ({$codigo}, HTTP {$respuesta->status()})."
+                throw new GraphTransportException(
+                    "Microsoft Graph: no se pudo obtener el token ({$codigo}, HTTP {$respuesta->status()}).",
+                    self::MOTIVO_PREFIJO.': '.$codigo,
                 );
             }
 
             $token = $respuesta->json('access_token');
 
             if (! is_string($token) || $token === '') {
-                throw new TransportException(
-                    "Microsoft Graph: no se pudo obtener el token (sin_token, HTTP {$respuesta->status()})."
+                throw new GraphTransportException(
+                    "Microsoft Graph: no se pudo obtener el token (sin_token, HTTP {$respuesta->status()}).",
+                    self::MOTIVO_PREFIJO.': sin_token',
                 );
             }
 
@@ -91,7 +94,10 @@ class GraphTokenProvider
             throw $e;
         } catch (Throwable) {
             // Sin `previous`: la excepción original puede traer el secreto en su traza.
-            throw new TransportException('Microsoft Graph: no se pudo conectar para obtener el token.');
+            throw new GraphTransportException(
+                'Microsoft Graph: no se pudo conectar para obtener el token.',
+                self::MOTIVO_PREFIJO.': conexión',
+            );
         }
     }
 }
