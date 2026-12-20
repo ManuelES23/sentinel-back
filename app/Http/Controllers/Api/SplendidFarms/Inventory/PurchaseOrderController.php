@@ -331,6 +331,20 @@ class PurchaseOrderController extends Controller
     }
 
     /**
+     * PDF de la orden de compra (el mismo que se adjunta al correo del proveedor).
+     */
+    public function pdf(Request $request, PurchaseOrder $order, \App\Services\Compras\OrdenCompraPdf $pdf)
+    {
+        $empresa = $this->acceso($request, $order);
+        $this->exigirCompras($request, $empresa);
+
+        return response($pdf->contenido($order), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="' . $pdf->nombreArchivo($order) . '"',
+        ]);
+    }
+
+    /**
      * Eliminar orden de compra
      */
     public function destroy(Request $request, PurchaseOrder $order): JsonResponse
