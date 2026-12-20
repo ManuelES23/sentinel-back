@@ -145,4 +145,108 @@ class MailSettingsTest extends TestCase
 
         $this->postJson('/api/admin/settings/mail/test')->assertForbidden();
     }
+
+    private function credencialesGraph(): void
+    {
+        config(['services.microsoft_mail' => ['tenant_id' => 't', 'client_id' => 'c', 'client_secret' => 'SECRETO-XYZ']]);
+    }
+
+    public function test_ajustes_nuevos_tienen_sus_valores_por_defecto(): void
+    {
+        $mail = app(SettingsService::class)->forClient()['mail'];
+
+        $this->assertSame('smtp', $mail['transport']);
+        $this->assertTrue($mail['smtp_fallback']);
+        $this->assertFalse($mail['graph_ready']);
+        $this->assertNull($mail['graph_falla']);
+    }
+
+    public function test_graph_ready_con_las_tres_credenciales(): void
+    {
+        $this->credencialesGraph();
+        Sanctum::actingAs($this->admin);
+
+        $this->assertTrue(app(SettingsService::class)->forClient()['mail']['graph_ready']);
+
+        $cuerpo = $this->getJson('/api/admin/settings')->assertOk();
+        $this->assertTrue($cuerpo->json('data.mail.graph_ready'));
+        $this->assertStringNotContainsString('SECRETO-XYZ', $cuerpo->getContent());
+        $this->assertStringNotContainsString('client_secret', $cuerpo->getContent());
+
+        config(['services.microsoft_mail.client_id' => '']);
+        $this->assertFalse(app(SettingsService::class)->forClient()['mail']['graph_ready']);
+    }
+
+    public function test_guardar_graph_sin_credenciales_da_422(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        $r = $this->putJson('/api/admin/settings', ['mail' => [
+            'enabled' => true,
+            'transport' => 'graph',
+            'host' => 'smtp.example.com',
+            'from_address' => 'sistema@example.com',
+        ]]);
+        $r->assertStatus(422);
+        $this->assertSame('Faltan las credenciales de Microsoft Graph en el servidor (.env). Pide al administrador del servidor que las configure.', $r->json('errors')['mail.transport'][0]);
+    }
+
+    public function test_host_no_es_obligatorio_con_graph_sin_respaldo(): void
+    {
+        $this->credencialesGraph();
+        Sanctum::actingAs($this->admin);
+
+        $this->putJson('/api/admin/settings', ['mail' => [
+            'enabled' => true,
+            'transport' => 'graph',
+            'smtp_fallback' => false,
+            'host' => '',
+            'from_address' => 'sistema@example.com',
+        ]])->assertOk();
+    }
+
+    public function test_host_obligatorio_con_graph_y_respaldo(): void
+    {
+        $this->credencialesGraph();
+        Sanctum::actingAs($this->admin);
+
+        $r = $this->putJson('/api/admin/settings', ['mail' => [
+            'enabled' => true,
+            'transport' => 'graph',
+            'smtp_fallback' => true,
+            'host' => '',
+            'from_address' => 'sistema@example.com',
+        ]]);
+        $r->assertStatus(422);
+        $this->assertSame('Este campo es obligatorio.', $r->json('errors')['mail.host'][0]);
+    }
+
+    public function test_graph_falla_se_guarda_y_se_borra(): void
+    {
+        $servicio = app(SettingsService::class);
+        $falla = ['at' => '2026-12-19T14:05:00-07:00', 'motivo' => 'ErrorAccessDenied'];
+
+        $servicio->guardarGraphFalla($falla);
+        $this->assertSame($falla, $servicio->forClient()['mail']['graph_falla']);
+        $this->assertSame($falla, $servicio->graphFalla());
+
+        $servicio->guardarGraphFalla(null);
+        $this->assertNull($servicio->forClient()['mail']['graph_falla']);
+        $this->assertDatabaseMissing('system_settings', ['key' => 'estado_correo.graph_falla']);
+    }
+
+    public function test_update_ignora_claves_derivadas(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        $this->putJson('/api/admin/settings', [
+            'mail' => ['graph_ready' => true, 'graph_falla' => 'x'],
+            'estado_correo' => ['graph_falla' => 'x'],
+        ])->assertOk();
+
+        $this->assertDatabaseMissing('system_settings', ['key' => 'mail.graph_ready']);
+        $this->assertDatabaseMissing('system_settings', ['key' => 'mail.graph_falla']);
+        $this->assertDatabaseMissing('system_settings', ['key' => 'estado_correo.graph_falla']);
+        $this->assertSame(0, \App\Models\SystemSetting::count());
+    }
 }

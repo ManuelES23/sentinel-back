@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Validator;
 use Throwable;
 
 /**
@@ -29,11 +30,17 @@ class SystemSettingsController extends Controller
 
     public function update(Request $request): JsonResponse
     {
-        $validated = $request->validate(
+        $validated = Validator::make(
+            $request->all(),
             SettingsService::rulesForRequest(),
             SettingsService::messagesForRequest(),
             SettingsService::attributesForRequest(),
-        );
+        )->after(function ($v) use ($request) {
+            $errores = $this->settings->erroresCorreo(Arr::dot($request->input()), $this->settings->all());
+            foreach ($errores as $clave => $mensaje) {
+                $v->errors()->add($clave, $mensaje);
+            }
+        })->validate();
 
         $cambios = $this->settings->update(Arr::dot($validated), $request->user());
 
