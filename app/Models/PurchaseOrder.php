@@ -49,6 +49,7 @@ class PurchaseOrder extends Model
         'approved_at',
         'sent_by',
         'sent_at',
+        'sent_email_to',
         'rejected_by',
         'rejected_at',
         'rejection_reason',

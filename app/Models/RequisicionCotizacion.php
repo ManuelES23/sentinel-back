@@ -16,7 +16,7 @@ class RequisicionCotizacion extends Model
     protected $fillable = [
         'requisicion_campo_id', 'supplier_id', 'folio_proveedor', 'fecha', 'vigencia',
         'dias_entrega', 'condiciones_pago', 'archivo_path', 'notas',
-        'subtotal', 'iva', 'total', 'es_ganadora', 'created_by',
+        'subtotal', 'iva', 'total', 'es_ganadora', 'created_by', 'solicitud_id',
     ];
 
     protected $casts = [
@@ -29,7 +29,12 @@ class RequisicionCotizacion extends Model
         'es_ganadora' => 'boolean',
     ];
 
-    protected $appends = ['archivo_url'];
+    protected $appends = ['archivo_url', 'capturada_por_proveedor'];
+
+    public function getCapturadaPorProveedorAttribute(): bool
+    {
+        return $this->solicitud_id !== null;
+    }
 
     public function getArchivoUrlAttribute(): ?string
     {

@@ -383,6 +383,13 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::post('requisiciones/{requisicion}/renglones/{detalle}/no-comprado', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCampoController::class, 'noComprado']);
                 Route::delete('requisiciones/{requisicion}/renglones/{detalle}/no-comprado', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCampoController::class, 'reabrirRenglon']);
                 Route::get('requisiciones/{requisicion}/seguimiento', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCampoController::class, 'seguimiento']);
+                // Solicitudes de cotización por enlace público (Entrega 3)
+                Route::get('requisiciones/{requisicion}/solicitudes-cotizacion', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'index']);
+                Route::post('requisiciones/{requisicion}/solicitudes-cotizacion', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'store']);
+                Route::post('requisiciones/{requisicion}/solicitudes-cotizacion/{solicitud}/enlace', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'enlace']);
+                Route::post('requisiciones/{requisicion}/solicitudes-cotizacion/{solicitud}/correo/vista-previa', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'vistaPrevia']);
+                Route::post('requisiciones/{requisicion}/solicitudes-cotizacion/{solicitud}/correo', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'correo']);
+                Route::delete('requisiciones/{requisicion}/solicitudes-cotizacion/{solicitud}', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'destroy']);
                 Route::get('requisiciones/{requisicion}/cotizaciones', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCotizacionController::class, 'index']);
                 Route::post('requisiciones/{requisicion}/cotizaciones', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCotizacionController::class, 'store']);
                 Route::put('requisiciones/{requisicion}/cotizaciones/{cotizacion}', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCotizacionController::class, 'update']);
