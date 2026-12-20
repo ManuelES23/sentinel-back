@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Validator;
 use Throwable;
 
 /**
@@ -29,11 +30,17 @@ class SystemSettingsController extends Controller
 
     public function update(Request $request): JsonResponse
     {
-        $validated = $request->validate(
+        $validated = Validator::make(
+            $request->all(),
             SettingsService::rulesForRequest(),
             SettingsService::messagesForRequest(),
             SettingsService::attributesForRequest(),
-        );
+        )->after(function ($v) use ($request) {
+            $errores = $this->settings->erroresCorreo(Arr::dot($request->input()), $this->settings->all());
+            foreach ($errores as $clave => $mensaje) {
+                $v->errors()->add($clave, $mensaje);
+            }
+        })->validate();
 
         $cambios = $this->settings->update(Arr::dot($validated), $request->user());
 
@@ -52,8 +59,13 @@ class SystemSettingsController extends Controller
 
     public function sendTestMail(Request $request): JsonResponse
     {
-        $validated = $request->validate(['to' => 'nullable|email|max:255']);
+        $validated = $request->validate([
+            'to' => 'nullable|email|max:255',
+            'via' => 'nullable|in:graph,smtp',
+        ]);
         $to = $validated['to'] ?? $request->user()->email;
+        $via = $validated['via'] ?? $this->settings->get('mail.transport');
+        $canal = $via === 'graph' ? 'Microsoft Graph' : 'SMTP';
 
         if (! $this->settings->get('mail.enabled')) {
             return response()->json([
@@ -62,27 +74,47 @@ class SystemSettingsController extends Controller
             ], 422);
         }
 
-        $this->mail->apply();
-
-        try {
-            Mail::to($to)->send(new PruebaConfiguracionCorreo());
-        } catch (Throwable $e) {
-            ActivityLog::log('mail_test', 'system_settings', null, null, ['to' => $to, 'ok' => false]);
-
-            $secreto = (string) $this->settings->get('mail.password');
-            $detalle = $secreto !== '' ? str_replace($secreto, '***', $e->getMessage()) : $e->getMessage();
-
+        if ($via === 'graph' && ! $this->settings->graphListo()) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'No se pudo enviar el correo: '.$detalle,
+                'message' => 'Faltan las credenciales de Microsoft Graph en el servidor (.env).',
             ], 422);
         }
 
-        ActivityLog::log('mail_test', 'system_settings', null, null, ['to' => $to, 'ok' => true]);
+        if ($via === 'smtp' && blank($this->settings->get('mail.host'))) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Configura el servidor SMTP antes de probarlo.',
+            ], 422);
+        }
+
+        $this->mail->apply();
+
+        // Mailer explícito, nunca la cadena de respaldo: la prueba de Graph tiene
+        // que probar Graph. graph_prueba no escribe ni borra el aviso de fallo.
+        try {
+            Mail::mailer($via === 'graph' ? 'graph_prueba' : 'smtp')->to($to)->send(new PruebaConfiguracionCorreo());
+        } catch (Throwable $e) {
+            ActivityLog::log('mail_test', 'system_settings', null, null, ['to' => $to, 'via' => $via, 'ok' => false]);
+
+            $detalle = $e->getMessage();
+            foreach ([(string) $this->settings->get('mail.password'), (string) config('services.microsoft_mail.client_secret')] as $secreto) {
+                if ($secreto !== '') {
+                    $detalle = str_replace($secreto, '***', $detalle);
+                }
+            }
+
+            return response()->json([
+                'status' => 'error',
+                'message' => "No se pudo enviar por {$canal}: ".$detalle,
+            ], 422);
+        }
+
+        ActivityLog::log('mail_test', 'system_settings', null, null, ['to' => $to, 'via' => $via, 'ok' => true]);
 
         return response()->json([
             'success' => true,
-            'message' => "Correo de prueba enviado a {$to}.",
+            'message' => "Correo de prueba enviado a {$to} por {$canal}.",
         ]);
     }
 }

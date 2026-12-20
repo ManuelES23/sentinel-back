@@ -55,6 +55,14 @@ return [
         'frontend_url' => env('FRONTEND_URL', env('APP_URL')),
     ],
 
+    // App de Entra solo para el correo del sistema (Microsoft Graph, client credentials).
+    // No es la app de Outlook del CRM (`microsoft`).
+    'microsoft_mail' => [
+        'tenant_id' => env('MAIL_GRAPH_TENANT_ID'),
+        'client_id' => env('MAIL_GRAPH_CLIENT_ID'),
+        'client_secret' => env('MAIL_GRAPH_CLIENT_SECRET'),
+    ],
+
     'dialpad' => [
         'api_key' => env('CRM_DIALPAD_API_KEY'),
         'base_url' => env('CRM_DIALPAD_BASE_URL', 'https://dialpad.com/api/v2'),
