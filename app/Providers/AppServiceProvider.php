@@ -85,6 +85,14 @@ class AppServiceProvider extends ServiceProvider
         // Portal de vacaciones: 60/min por sesión y no por IP, porque varios
         // empleados entran desde la misma IP de la oficina. Sin token, por IP.
         // El login tiene además su propio throttle por IP (routes/api.php).
+        // Página pública donde un proveedor captura su cotización (Compras SF): por IP, sin importar el token.
+        RateLimiter::for('cotizacion-proveedor', function (Request $request) {
+            return Limit::perMinute(30)->by('cotizacion-proveedor:' . $request->ip())->response(fn (Request $request, array $headers) => response()->json([
+                'success' => false,
+                'message' => 'Demasiados intentos. Espera un momento e inténtalo de nuevo.',
+            ], 429, $headers));
+        });
+
         RateLimiter::for('portal-vacaciones', function (Request $request) {
             $token = (string) $request->header('X-Portal-Token');
             $clave = $token !== '' ? 'portal:'.hash('sha256', $token) : 'portal-ip:'.$request->ip();

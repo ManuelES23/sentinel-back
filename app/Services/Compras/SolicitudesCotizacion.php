@@ -198,15 +198,39 @@ class SolicitudesCotizacion
 
             $cot->update(['solicitud_id' => $s->id]);
             if ($archivo) {
-                if ($cot->archivo_path) {
-                    Storage::disk('public')->delete($cot->archivo_path);
-                }
-                $cot->update(['archivo_path' => $archivo->store('cotizaciones', 'public')]);
+                $this->guardarArchivo($cot, $archivo);
             }
             $s->update(['respondida_at' => now(), 'cotizacion_id' => $cot->id]);
 
             return $cot->fresh(['supplier', 'detalles']);
         });
+    }
+
+    /** Adjunta (o reemplaza) el archivo de una cotización ya capturada. */
+    public function adjuntar(SolicitudCotizacionProveedor $s, UploadedFile $archivo): RequisicionCotizacion
+    {
+        return DB::transaction(function () use ($s, $archivo) {
+            RequisicionCampo::whereKey($s->requisicion_campo_id)->lockForUpdate()->first();
+            $s = $s->fresh(['requisicion', 'cotizacion']);
+
+            if ($this->estado($s) !== 'vigente') {
+                throw ValidationException::withMessages(['solicitud' => 'Esta solicitud ya no admite cambios.']);
+            }
+            if (! $s->cotizacion) {
+                throw ValidationException::withMessages(['archivo' => 'Primero envía tus precios y después adjunta el archivo.']);
+            }
+            $this->guardarArchivo($s->cotizacion, $archivo);
+
+            return $s->cotizacion->fresh();
+        });
+    }
+
+    private function guardarArchivo(RequisicionCotizacion $cot, UploadedFile $archivo): void
+    {
+        if ($cot->archivo_path) {
+            Storage::disk('public')->delete($cot->archivo_path);
+        }
+        $cot->update(['archivo_path' => $archivo->store('cotizaciones', 'public')]);
     }
 
     /** Renglones de la solicitud que siguen pendientes. */

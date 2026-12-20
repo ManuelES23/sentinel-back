@@ -5,6 +5,7 @@ namespace App\Services\Compras;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseReceipt;
 use App\Models\RequisicionCampo;
+use App\Models\SolicitudCotizacionProveedor;
 use App\Models\User;
 use App\Services\NotificationService;
 
@@ -31,6 +32,22 @@ class AvisosCompras
             $this->enviar($user, 'Nueva requisición por cotizar',
                 "{$req->numero_requisicion} de {$req->solicitante?->name} para {$req->almacen?->name}",
                 $this->rutas->url($req->empresa->slug, 'requisiciones'));
+        }
+    }
+
+    public function cotizacionCapturada(SolicitudCotizacionProveedor $s): void
+    {
+        $s->loadMissing(['requisicion.empresa', 'supplier']);
+        $empresa = $s->requisicion?->empresa;
+        if (! $empresa) {
+            return;
+        }
+
+        $proveedor = $s->supplier?->trade_name ?: ($s->supplier?->business_name ?? 'Un proveedor');
+        foreach ($this->permisos->usuariosQueCotizan($empresa) as $user) {
+            $this->enviar($user, 'Cotización capturada por un proveedor',
+                "{$proveedor} cotizó {$s->requisicion->numero_requisicion}",
+                $this->rutas->url($empresa->slug, 'requisiciones'));
         }
     }
 
