@@ -383,6 +383,13 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::post('requisiciones/{requisicion}/renglones/{detalle}/no-comprado', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCampoController::class, 'noComprado']);
                 Route::delete('requisiciones/{requisicion}/renglones/{detalle}/no-comprado', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCampoController::class, 'reabrirRenglon']);
                 Route::get('requisiciones/{requisicion}/seguimiento', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCampoController::class, 'seguimiento']);
+                // Solicitudes de cotización por enlace público (Entrega 3)
+                Route::get('requisiciones/{requisicion}/solicitudes-cotizacion', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'index']);
+                Route::post('requisiciones/{requisicion}/solicitudes-cotizacion', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'store']);
+                Route::post('requisiciones/{requisicion}/solicitudes-cotizacion/{solicitud}/enlace', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'enlace']);
+                Route::post('requisiciones/{requisicion}/solicitudes-cotizacion/{solicitud}/correo/vista-previa', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'vistaPrevia']);
+                Route::post('requisiciones/{requisicion}/solicitudes-cotizacion/{solicitud}/correo', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'correo']);
+                Route::delete('requisiciones/{requisicion}/solicitudes-cotizacion/{solicitud}', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\SolicitudCotizacionController::class, 'destroy']);
                 Route::get('requisiciones/{requisicion}/cotizaciones', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCotizacionController::class, 'index']);
                 Route::post('requisiciones/{requisicion}/cotizaciones', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCotizacionController::class, 'store']);
                 Route::put('requisiciones/{requisicion}/cotizaciones/{cotizacion}', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\RequisicionCotizacionController::class, 'update']);
@@ -397,10 +404,12 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::get('contexto', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'contexto']);
                 Route::get('ordenes/{order}/capacidades', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'capacidades']);
                 // Órdenes de Compra
+                Route::get('ordenes/{order}/pdf', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'pdf']);
                 Route::post('ordenes/{order}/submit', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'submit']);
                 Route::post('ordenes/{order}/approve', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'approve']);
                 Route::post('ordenes/{order}/reject', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'reject']);
                 Route::post('ordenes/{order}/send', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'send']);
+                Route::post('ordenes/{order}/send/vista-previa', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'vistaPreviaEnvio']);
                 Route::post('ordenes/{order}/confirm', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'confirm']);
                 Route::post('ordenes/{order}/cancel', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'cancel']);
                 Route::post('ordenes/{order}/duplicate', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'duplicate']);
@@ -995,10 +1004,12 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::prefix('compras')->group(function () {
                 Route::get('contexto', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'contexto']);
                 Route::get('ordenes/{order}/capacidades', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'capacidades']);
+                Route::get('ordenes/{order}/pdf', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'pdf']);
                 Route::post('ordenes/{order}/submit', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'submit']);
                 Route::post('ordenes/{order}/approve', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'approve']);
                 Route::post('ordenes/{order}/reject', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'reject']);
                 Route::post('ordenes/{order}/send', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'send']);
+                Route::post('ordenes/{order}/send/vista-previa', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'vistaPreviaEnvio']);
                 Route::post('ordenes/{order}/confirm', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'confirm']);
                 Route::post('ordenes/{order}/cancel', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'cancel']);
                 Route::post('ordenes/{order}/duplicate', [App\Http\Controllers\Api\SplendidFarms\Inventory\PurchaseOrderController::class, 'duplicate']);
@@ -1307,6 +1318,16 @@ Route::prefix('checador-campo')->middleware('throttle:30,1')->group(function () 
 // 'portal-vacaciones' limita por sesión (AppServiceProvider); el tercer
 // segmento de 'throttle:10,1,portal-login' le da al login su propia clave por IP.
 // =====================================================
+// =====================================================
+// COTIZACIÓN POR PROVEEDOR (público, sin usuario): el enlace trae un token de un solo
+// uso por proveedor y requisición (solo se guarda su sha256); ver SolicitudesCotizacion.
+// =====================================================
+Route::prefix('cotizacion-proveedor/{token}')->middleware('throttle:cotizacion-proveedor')->where(['token' => '[A-Za-z0-9_-]{1,100}'])->group(function () {
+    Route::get('/', [App\Http\Controllers\Api\Portal\CotizacionProveedorController::class, 'show']);
+    Route::post('/', [App\Http\Controllers\Api\Portal\CotizacionProveedorController::class, 'store']);
+    Route::post('archivo', [App\Http\Controllers\Api\Portal\CotizacionProveedorController::class, 'archivo']);
+});
+
 Route::prefix('portal-vacaciones')->middleware('throttle:portal-vacaciones')->group(function () {
     Route::post('login', [App\Http\Controllers\Api\Portal\VacationPortalController::class, 'login'])
         ->middleware('throttle:10,1,portal-login');
