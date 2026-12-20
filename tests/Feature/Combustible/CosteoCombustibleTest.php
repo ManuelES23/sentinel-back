@@ -9,6 +9,7 @@ use App\Models\Temporada;
 use App\Services\Combustible\CosteoCombustible;
 use App\Services\Combustible\LibroTanque;
 use App\Services\Combustible\TemporadaDeLote;
+use App\Services\Combustible\VerificadorTanques;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\CreatesCombustibleFixtures;
 use Tests\TestCase;
@@ -395,7 +396,7 @@ class CosteoCombustibleTest extends TestCase
         CombustibleMovimiento::whereKey($d->id)->update(['costo_unitario' => 99, 'importe' => 3960]);
         CosteoAgricola::where('fuente_id', $d->id)->where('tipo_fuente', 'combustible')->update(['costo_total' => 3960]);
 
-        app(LibroTanque::class)->verificar(true);
+        app(VerificadorTanques::class)->verificar(true);
 
         $this->assertEquals(1000.00, $this->lineas($d)->sole()->costo_total);
     }

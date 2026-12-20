@@ -24,12 +24,24 @@ class RequisicionCampoDetalle extends Model
         'lote_id',
         'visita_campo_recomendacion_id',
         'observaciones',
+        'cotizacion_ganadora_id',
+        'purchase_order_id',
+        'no_comprado_at',
+        'no_comprado_por',
+        'no_comprado_motivo',
     ];
+
+    protected $appends = ['estado'];
+
+    const ESTADO_PENDIENTE = 'pendiente';
+    const ESTADO_EN_OC = 'en_oc';
+    const ESTADO_NO_COMPRADO = 'no_comprado';
 
     protected $casts = [
         'cantidad' => 'decimal:2',
         'precio_estimado' => 'decimal:2',
         'subtotal_estimado' => 'decimal:2',
+        'no_comprado_at' => 'datetime',
     ];
 
     // ═══════ BOOT ═══════
@@ -45,7 +57,39 @@ class RequisicionCampoDetalle extends Model
         });
     }
 
+    // ═══════ ESTADO ═══════
+
+    /** Pendiente: ni está en una OC ni se marcó «no comprado». */
+    public function getEstadoAttribute(): string
+    {
+        if ($this->no_comprado_at) {
+            return self::ESTADO_NO_COMPRADO;
+        }
+
+        return $this->purchase_order_id ? self::ESTADO_EN_OC : self::ESTADO_PENDIENTE;
+    }
+
+    public function scopePendientes($query)
+    {
+        return $query->whereNull('purchase_order_id')->whereNull('no_comprado_at');
+    }
+
     // ═══════ RELACIONES ═══════
+
+    public function ordenCompra(): BelongsTo
+    {
+        return $this->belongsTo(PurchaseOrder::class, 'purchase_order_id');
+    }
+
+    public function cotizacionGanadora(): BelongsTo
+    {
+        return $this->belongsTo(RequisicionCotizacion::class, 'cotizacion_ganadora_id')->withTrashed();
+    }
+
+    public function noCompradoPor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'no_comprado_por');
+    }
 
     public function requisicion(): BelongsTo
     {

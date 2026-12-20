@@ -83,6 +83,25 @@ class RequisicionCotizacionController extends Controller
         return response()->json(['success' => true, 'message' => 'Cotización ganadora elegida', 'data' => $cotizacion->fresh(['supplier', 'detalles'])]);
     }
 
+    /** Elige, por producto, la cotización que gana (null la quita). */
+    public function ganadores(Request $request, RequisicionCampo $requisicion): JsonResponse
+    {
+        $this->autorizarEscritura($request, $requisicion);
+        $datos = $request->validate([
+            'ganadores' => 'required|array|min:1',
+            'ganadores.*.requisicion_detalle_id' => 'required|integer|distinct',
+            'ganadores.*.cotizacion_id' => 'nullable|integer',
+        ]);
+
+        $this->cotizaciones->elegirGanadores($requisicion, $datos['ganadores']);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Ganadores guardados',
+            'data' => $requisicion->fresh()->detalles()->get(['id', 'cotizacion_ganadora_id', 'purchase_order_id', 'no_comprado_at']),
+        ]);
+    }
+
     public function archivo(Request $request, RequisicionCampo $requisicion, RequisicionCotizacion $cotizacion): JsonResponse
     {
         $this->autorizarEscritura($request, $requisicion, $cotizacion);
@@ -104,7 +123,7 @@ class RequisicionCotizacionController extends Controller
         abort_unless($this->alcance->puedeVer($user, $empresa, $requisicion, 'almacen_id'), 403, 'No tienes acceso a esta requisición');
         abort_if($cotizacion && (int) $cotizacion->requisicion_campo_id !== (int) $requisicion->id, 404);
 
-        if (! in_array($requisicion->status, RequisicionCampo::STATUS_EN_COMPRAS, true)) {
+        if (! $requisicion->admiteCotizaciones()) {
             throw ValidationException::withMessages(['requisicion' => 'La requisición ya no admite cambios en sus cotizaciones.']);
         }
     }

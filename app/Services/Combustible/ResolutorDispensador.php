@@ -194,12 +194,15 @@ class ResolutorDispensador
             ->where('estado', CombustibleMovimiento::ESTADO_POR_REVISAR)
             ->whereIn('motivo_revision', self::MOTIVOS_DE_TEMPORADA)
             ->select(['id'])
-            ->chunkById(self::TANDA, function ($tanda) use (&$revisados, &$resueltos) {
+            ->chunkById(self::TANDA, function ($tanda) use ($enterpriseId, &$revisados, &$resueltos) {
                 $ids = $tanda->pluck('id')->map(fn ($id) => (int) $id)->all();
                 $revisados += count($ids);
 
                 try {
-                    DB::transaction(fn () => $this->costeo->rehacer($ids));
+                    DB::transaction(function () use ($enterpriseId, $ids) {
+                        CandadoTanques::empresa($enterpriseId);
+                        $this->costeo->rehacer($ids);
+                    });
                 } catch (Throwable $e) {
                     $this->registrarError(null, $e);
 
@@ -300,6 +303,14 @@ class ResolutorDispensador
      */
     private function bloquearPendiente(int $id, bool $estricto, ?string $motivo = null): ?CombustibleMovimiento
     {
+        // Orden global de candados: tanques de la empresa (por id) → movimientos → ajuste de máquina
+        // → repartos. Aquí no se pasa por el libro, así que el candado de tanques se toma antes de
+        // bloquear el movimiento (rehacer lo repite sin efecto).
+        $empresaId = CombustibleMovimiento::whereKey($id)->value('enterprise_id');
+        if ($empresaId !== null) {
+            CandadoTanques::empresa((int) $empresaId);
+        }
+
         $m = CombustibleMovimiento::whereKey($id)->lockForUpdate()->first();
 
         $sirve = $m !== null

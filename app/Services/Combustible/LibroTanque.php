@@ -25,9 +25,6 @@ class LibroTanque
         CombustibleMovimiento::TIPO_TRASPASO_ENTRADA,
     ];
 
-    /** Fecha anterior a cualquier movimiento: reproducir desde el primer renglón del tanque. */
-    private const DESDE_EL_PRINCIPIO = '1000-01-01 00:00:00';
-
     /** Campos que se pueden cambiar a un movimiento vigente, por tipo (no el tanque ni el tipo). */
     private const CAMPOS_EDITABLES = [
         CombustibleMovimiento::TIPO_RELLENO => ['fecha_hora', 'litros', 'importe', 'factura_folio', 'proveedor', 'observaciones'],
@@ -50,7 +47,8 @@ class LibroTanque
         }
 
         return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo) {
-            $tanque = $this->bloquear($t);
+            $this->bloquearEmpresa($t->enterprise_id, $t);
+            $tanque = $t;
 
             $mov = CombustibleMovimiento::create([
                 'enterprise_id' => $tanque->enterprise_id,
@@ -96,17 +94,10 @@ class LibroTanque
         }
 
         return $this->conRefrescoSiFalla([$origen, $destino], fn () => DB::transaction(function () use ($origen, $destino, $d, $userId, $permitirNegativo) {
-            // Se bloquean en orden de id para que dos traspasos cruzados no se interbloqueen.
-            $bloqueados = [];
-            foreach ([$origen->id, $destino->id] as $id) {
-                $bloqueados[$id] = null;
-            }
-            ksort($bloqueados);
-            foreach (array_keys($bloqueados) as $id) {
-                $bloqueados[$id] = $this->bloquear($id === $origen->id ? $origen : $destino);
-            }
-            $tanqueOrigen = $bloqueados[$origen->id];
-            $tanqueDestino = $bloqueados[$destino->id];
+            // Los tanques de la empresa se bloquean en orden de id (CandadoTanques) antes de leer nada.
+            $this->bloquearEmpresa($origen->enterprise_id, $origen, $destino);
+            $tanqueOrigen = $origen;
+            $tanqueDestino = $destino;
 
             $base = [
                 'enterprise_id' => $tanqueOrigen->enterprise_id,
@@ -156,7 +147,8 @@ class LibroTanque
         $motivoRevision = ($d['motivo_revision'] ?? null) ?: null;
 
         return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo, $motivoRevision) {
-            $tanque = $this->bloquear($t);
+            $this->bloquearEmpresa($t->enterprise_id, $t);
+            $tanque = $t;
 
             $mov = CombustibleMovimiento::create([
                 'enterprise_id' => $tanque->enterprise_id,
@@ -211,12 +203,8 @@ class LibroTanque
         $origen = $despacho->tanque ?? CombustibleTanque::findOrFail($despacho->tanque_id);
 
         return $this->conRefrescoSiFalla([$origen, $destino], fn () => DB::transaction(function () use ($despacho, $origen, $destino, $userId, $soloPorRevisar) {
-            // Se bloquean en orden de id (como registrarTraspaso) y recién entonces se relee el despacho.
-            $porId = [$origen->id => $origen, $destino->id => $destino];
-            ksort($porId);
-            foreach ($porId as $tanque) {
-                $this->bloquear($tanque);
-            }
+            // Se bloquean los tanques de la empresa en orden de id y recién entonces se relee el despacho.
+            $this->bloquearEmpresa($origen->enterprise_id, $origen, $destino);
 
             $mov = CombustibleMovimiento::whereKey($despacho->id)->lockForUpdate()->firstOrFail();
             if ($mov->estado === CombustibleMovimiento::ESTADO_CANCELADO) {
@@ -314,7 +302,7 @@ class LibroTanque
         $tanques = $this->tanquesDe($m);
 
         $tocados = $this->conRefrescoSiFalla(array_values($tanques), fn () => DB::transaction(function () use ($m, $motivo, $userId, $tanques) {
-            $this->bloquearEnOrden($tanques);
+            $this->bloquearEmpresa($m->enterprise_id, ...array_values($tanques));
             [$mov, $par] = $this->recargarVigentes($m);
 
             $estadoAntes = $mov->estado;
@@ -369,7 +357,7 @@ class LibroTanque
         $tanques = $this->tanquesDe($m);
 
         $tocados = $this->conRefrescoSiFalla(array_values($tanques), fn () => DB::transaction(function () use ($m, $cambios, $motivo, $userId, $tanques) {
-            $this->bloquearEnOrden($tanques);
+            $this->bloquearEmpresa($m->enterprise_id, ...array_values($tanques));
             [$mov, $par] = $this->recargarVigentes($m);
 
             // Lo que se reenvía igual que como está guardado no es un cambio: ni reproduce ni queda en la bitácora.
@@ -434,107 +422,6 @@ class LibroTanque
     }
 
     /**
-     * Revisa cada tanque contra lo que daría reproducir su libro desde el principio y
-     * lista las diferencias (existencia, valor, promedio y el cálculo de cada movimiento).
-     * Con `$corregir` deja guardado el resultado de la reproducción; sin él lo deshace.
-     * Usa reproducir() para todo el cálculo: aquí solo se compara antes contra después.
-     *
-     * @return list<string> una línea por diferencia, con el nombre del tanque
-     */
-    public function verificar(bool $corregir): array
-    {
-        DB::beginTransaction();
-        $cerrada = false;
-        try {
-            $tanques = CombustibleTanque::orderBy('id')->get();
-            $bloqueados = $tanques->map(fn (CombustibleTanque $t) => $this->bloquear($t));
-            $antes = $this->fotoLibro();
-
-            $despachos = [];
-            foreach ($bloqueados as $tanque) {
-                array_push($despachos, ...$this->reproducir($tanque, self::DESDE_EL_PRINCIPIO, true));
-            }
-
-            $diferencias = $this->compararFotos($antes, $this->fotoLibro());
-
-            if ($corregir) {
-                $this->costear($despachos);
-            }
-
-            $cerrada = true;
-            $corregir ? DB::commit() : DB::rollBack();
-
-            return $diferencias;
-        } catch (\Throwable $e) {
-            if (! $cerrada) {
-                DB::rollBack();
-            }
-            throw $e;
-        }
-    }
-
-    /** @return array{tanques: \Illuminate\Support\Collection, movimientos: \Illuminate\Support\Collection} */
-    private function fotoLibro(): array
-    {
-        return [
-            'tanques' => DB::table('combustible_tanques')
-                ->select('id', 'nombre', 'existencia_litros', 'valor_total', 'costo_promedio')
-                ->get()->keyBy('id'),
-            'movimientos' => DB::table('combustible_movimientos')
-                ->where('estado', '!=', CombustibleMovimiento::ESTADO_CANCELADO)
-                ->select('id', 'tanque_id', 'tipo', 'fecha_hora', 'costo_unitario', 'importe', 'existencia_despues', 'valor_despues', 'costo_promedio_despues')
-                ->orderBy('id')
-                ->get()->keyBy('id'),
-        ];
-    }
-
-    /** @return list<string> */
-    private function compararFotos(array $antes, array $despues): array
-    {
-        $diferencias = [];
-        $nombre = fn (int $id) => $despues['tanques']->get($id)->nombre ?? "#{$id}";
-
-        // [columna, etiqueta, decimales mostrados, tolerancia]
-        $camposTanque = [
-            ['existencia_litros', 'existencia', 3, 0.0005],
-            ['valor_total', 'valor', 4, 0.00005],
-            ['costo_promedio', 'costo promedio', 4, 0.00005],
-        ];
-        foreach ($despues['tanques'] as $id => $tanque) {
-            $previo = $antes['tanques']->get($id);
-            foreach ($camposTanque as [$campo, $etiqueta, $dec, $tol]) {
-                if (abs((float) $previo->$campo - (float) $tanque->$campo) > $tol) {
-                    $diferencias[] = sprintf('%s: %s guardado %s, correcto %s.', $tanque->nombre, $etiqueta,
-                        number_format((float) $previo->$campo, $dec, '.', ''), number_format((float) $tanque->$campo, $dec, '.', ''));
-                }
-            }
-        }
-
-        $camposMov = [
-            ['costo_unitario', 'costo unitario', 4, 0.00005],
-            ['importe', 'importe', 2, 0.005],
-            ['existencia_despues', 'existencia después', 3, 0.0005],
-            ['valor_despues', 'valor después', 4, 0.00005],
-            ['costo_promedio_despues', 'promedio después', 4, 0.00005],
-        ];
-        foreach ($despues['movimientos'] as $id => $mov) {
-            $previo = $antes['movimientos']->get($id);
-            if (! $previo) {
-                continue;
-            }
-            foreach ($camposMov as [$campo, $etiqueta, $dec, $tol]) {
-                if (abs((float) $previo->$campo - (float) $mov->$campo) > $tol) {
-                    $diferencias[] = sprintf('%s: %s #%d del %s: %s guardado %s, correcto %s.', $nombre($mov->tanque_id), $mov->tipo, $id,
-                        Carbon::parse($mov->fecha_hora)->format('d/m/Y H:i'), $etiqueta,
-                        number_format((float) $previo->$campo, $dec, '.', ''), number_format((float) $mov->$campo, $dec, '.', ''));
-                }
-            }
-        }
-
-        return $diferencias;
-    }
-
-    /**
      * Reproduce cada tanque de los lados recibidos (la salida de un traspaso primero).
      *
      * @param  list<CombustibleMovimiento>  $lados
@@ -581,11 +468,17 @@ class LibroTanque
         return $tanques;
     }
 
-    /** @param array<int, CombustibleTanque> $tanques por id, ya en orden */
-    private function bloquearEnOrden(array $tanques): void
+    /**
+     * Primer paso de toda escritura: bloquea los tanques de la empresa en orden de id y deja al
+     * día los modelos recibidos con lo que hay en la base.
+     */
+    private function bloquearEmpresa(int $enterpriseId, CombustibleTanque ...$modelos): void
     {
-        foreach ($tanques as $tanque) {
-            $this->bloquear($tanque);
+        $bloqueados = CandadoTanques::empresa($enterpriseId);
+        foreach ($modelos as $modelo) {
+            if ($bloqueado = $bloqueados->get($modelo->id)) {
+                $modelo->setRawAttributes($bloqueado->getAttributes(), true);
+            }
         }
     }
 
@@ -837,19 +730,10 @@ class LibroTanque
         app(CosteoCombustible::class)->rehacer($despachoIds);
     }
 
-    /** Relee el renglón del tanque con bloqueo de escritura y deja el modelo recibido al día. */
-    private function bloquear(CombustibleTanque|int $tanque): CombustibleTanque
+    /** Lee un tanque de los ya bloqueados por CandadoTanques en esta transacción (repetir el candado no cambia nada). */
+    private function bloquear(int $tanqueId): CombustibleTanque
     {
-        $id = $tanque instanceof CombustibleTanque ? $tanque->id : $tanque;
-        $bloqueado = CombustibleTanque::whereKey($id)->lockForUpdate()->firstOrFail();
-
-        if ($tanque instanceof CombustibleTanque) {
-            $tanque->setRawAttributes($bloqueado->getAttributes(), true);
-
-            return $tanque;
-        }
-
-        return $bloqueado;
+        return CombustibleTanque::whereKey($tanqueId)->lockForUpdate()->firstOrFail();
     }
 
     private function validarLitros(array $d): void

@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Combustible\CombustibleMaquina;
 use App\Models\Combustible\CombustibleMovimiento;
 use App\Models\FixedAsset;
+use App\Services\Combustible\CandadoTanques;
 use App\Services\Combustible\CosteoCombustible;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,6 +34,12 @@ class MaquinaController extends Controller
         $nuevo = (bool) $d['va_a_lotes'];
 
         DB::transaction(function () use ($activo, $nuevo, $costeo) {
+            // Todo bloqueo de movimientos, ajustes de máquina y repartos ocurre con CandadoTanques::empresa
+            // ya tomado: es la exclusión mutua por empresa. Aquí el ajuste se bloquea antes que los
+            // movimientos (el libro lo hace al revés), y eso no interbloquea solo porque el candado de
+            // tanques va primero.
+            CandadoTanques::empresa($this->empresaSf());
+
             $ajuste = CombustibleMaquina::where('enterprise_id', $this->empresaSf())
                 ->where('fixed_asset_id', $activo->id)
                 ->lockForUpdate()

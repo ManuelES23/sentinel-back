@@ -43,7 +43,7 @@ class RequisicionCampo extends Model
         'rechazada_at' => 'datetime',
     ];
 
-    protected $appends = ['status_label', 'prioridad_label', 'is_editable', 'total_estimado'];
+    protected $appends = ['status_label', 'prioridad_label', 'is_editable', 'total_estimado', 'productos_pendientes'];
 
     // ═══════ CONSTANTES ═══════
 
@@ -92,6 +92,29 @@ class RequisicionCampo extends Model
     public function getIsEditableAttribute(): bool
     {
         return in_array($this->status, [self::STATUS_BORRADOR, self::STATUS_RECHAZADA]);
+    }
+
+    /** Renglones sin OC y sin «no comprado» (null si los renglones no vienen cargados). */
+    public function getProductosPendientesAttribute(): ?int
+    {
+        if (! $this->relationLoaded('detalles')) {
+            return null;
+        }
+
+        return $this->detalles->filter(fn ($d) => $d->estado === RequisicionCampoDetalle::ESTADO_PENDIENTE)->count();
+    }
+
+    /**
+     * Compras puede seguir cotizando y eligiendo mientras la requisición esté
+     * en sus estados de trabajo, o ya con alguna OC pero con productos pendientes.
+     */
+    public function admiteCotizaciones(): bool
+    {
+        if (in_array($this->status, self::STATUS_EN_COMPRAS, true)) {
+            return true;
+        }
+
+        return $this->status === self::STATUS_ORDEN_GENERADA && $this->detalles()->pendientes()->exists();
     }
 
     public function getTotalEstimadoAttribute(): float
@@ -146,9 +169,10 @@ class RequisicionCampo extends Model
         return $this->hasMany(RequisicionCotizacion::class, 'requisicion_campo_id');
     }
 
-    public function cotizacionGanadora(): \Illuminate\Database\Eloquent\Relations\HasOne
+    /** Todas las OC de la requisición (una por proveedor ganador, de varias tandas). */
+    public function ordenes(): HasMany
     {
-        return $this->hasOne(RequisicionCotizacion::class, 'requisicion_campo_id')->where('es_ganadora', true);
+        return $this->hasMany(PurchaseOrder::class, 'requisicion_campo_id');
     }
 
     public function detalles(): HasMany

@@ -9,9 +9,11 @@ use App\Models\InventoryStock;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\RequisicionCampo;
+use App\Models\RequisicionCampoDetalle;
 use App\Models\Supplier;
 use App\Services\Compras\AlcanceCompras;
 use App\Services\Compras\AvisosCompras;
+use App\Services\Compras\EstadoRequisicion;
 use App\Services\Compras\GeneradorOrdenCompra;
 use App\Services\Compras\PermisosCompras;
 use App\Services\Inventory\AlmacenAccessService;
@@ -29,6 +31,7 @@ class RequisicionCampoController extends Controller
         private PermisosCompras $permisos,
         private AvisosCompras $avisos,
         private GeneradorOrdenCompra $generador,
+        private EstadoRequisicion $estado,
     ) {
     }
 
@@ -42,7 +45,9 @@ class RequisicionCampoController extends Controller
         'detalles.etapa.lote:id,nombre',
         'visitaCampo:id,fecha_visita',
         'purchaseOrder:id,order_number,status,approved_at,rejected_at,rejection_reason',
-        'cotizacionGanadora.supplier:id,business_name,trade_name',
+        'detalles.ordenCompra:id,order_number,status',
+        'detalles.cotizacionGanadora:id,supplier_id',
+        'detalles.cotizacionGanadora.supplier:id,business_name,trade_name',
     ];
 
     /** Resuelve la empresa y exige que la requisición sea visible (403). */
@@ -128,7 +133,10 @@ class RequisicionCampoController extends Controller
 
         if ($request->input('bandeja') === 'por_cotizar') {
             abort_unless($this->permisos->puedeCotizar($request->user(), $empresa), 403, 'No tienes permiso para cotizar');
-            $query->whereIn('status', RequisicionCampo::STATUS_EN_COMPRAS);
+            // Lo que Compras sigue trabajando: sus estados, y las que ya tienen alguna OC pero productos pendientes.
+            $query->where(fn ($q) => $q->whereIn('status', RequisicionCampo::STATUS_EN_COMPRAS)
+                ->orWhere(fn ($q2) => $q2->where('status', RequisicionCampo::STATUS_ORDEN_GENERADA)
+                    ->whereHas('detalles', fn ($d) => $d->pendientes())));
         } elseif ($request->filled('temporada_id')) {
             $query->byTemporada($request->temporada_id);
         }
@@ -388,36 +396,63 @@ class RequisicionCampoController extends Controller
     public function seguimiento(Request $request, RequisicionCampo $requisicion): JsonResponse
     {
         $this->empresaConAcceso($request, $requisicion);
-        $requisicion->load(['solicitante:id,name', 'cotizaciones', 'purchaseOrder.receipts', 'purchaseOrder.approvedByUser:id,name', 'purchaseOrder.rejectedByUser:id,name']);
-        $oc = $requisicion->purchaseOrder;
+        $requisicion->load([
+            'solicitante:id,name', 'cotizaciones',
+            'detalles.unit:id,abbreviation', 'detalles.ordenCompra:id,order_number', 'detalles.cotizacionGanadora.supplier:id,business_name,trade_name',
+            'ordenes' => fn ($q) => $q->orderBy('id'),
+            'ordenes.supplier:id,business_name,trade_name', 'ordenes.receipts',
+            'ordenes.approvedByUser:id,name', 'ordenes.rejectedByUser:id,name',
+        ]);
+        $ordenes = $requisicion->ordenes;
 
         $eventos = collect([
             ['tipo' => 'creada', 'fecha' => $requisicion->created_at, 'titulo' => 'Creada', 'detalle' => $requisicion->solicitante?->name],
             ['tipo' => 'enviada', 'fecha' => $requisicion->enviada_at, 'titulo' => 'Enviada a Compras', 'detalle' => null],
             ['tipo' => 'cotizaciones', 'fecha' => $requisicion->cotizaciones->min('created_at'), 'titulo' => 'En cotización', 'detalle' => $requisicion->cotizaciones->count() . ' cotización(es)'],
             ['tipo' => 'rechazada', 'fecha' => $requisicion->rechazada_at, 'titulo' => 'Regresada por Compras', 'detalle' => $requisicion->notas_rechazo],
-            ['tipo' => 'orden', 'fecha' => $oc?->created_at, 'titulo' => 'Orden de compra generada', 'detalle' => $oc?->order_number],
-            ['tipo' => 'aprobada', 'fecha' => $oc?->approved_at, 'titulo' => 'OC aprobada', 'detalle' => $oc?->approvedByUser?->name],
-            ['tipo' => 'oc_rechazada', 'fecha' => $oc?->rejected_at, 'titulo' => 'OC rechazada', 'detalle' => $oc?->rejection_reason],
         ]);
-        foreach ($oc?->receipts ?? [] as $rec) {
-            $eventos->push([
-                'tipo' => 'recepcion',
-                'fecha' => $rec->confirmada_at ?? $rec->created_at,
-                'titulo' => $rec->status === 'completed' ? 'Entrada confirmada' : 'Recepción capturada',
-                'detalle' => $rec->receipt_number,
-            ]);
+        foreach ($ordenes as $oc) {
+            $eventos->push(['tipo' => 'orden', 'fecha' => $oc->created_at, 'titulo' => 'Orden de compra generada', 'detalle' => $oc->order_number]);
+            $eventos->push(['tipo' => 'aprobada', 'fecha' => $oc->approved_at, 'titulo' => "OC {$oc->order_number} aprobada", 'detalle' => $oc->approvedByUser?->name]);
+            $eventos->push(['tipo' => 'oc_rechazada', 'fecha' => $oc->rejected_at, 'titulo' => "OC {$oc->order_number} rechazada", 'detalle' => $oc->rejection_reason]);
+            foreach ($oc->receipts as $rec) {
+                $eventos->push([
+                    'tipo' => 'recepcion',
+                    'fecha' => $rec->confirmada_at ?? $rec->created_at,
+                    'titulo' => $rec->status === 'completed' ? 'Entrada confirmada' : 'Recepción capturada',
+                    'detalle' => $rec->receipt_number,
+                ]);
+            }
         }
+
+        $nombreProveedor = fn ($supplier) => $supplier?->trade_name ?: $supplier?->business_name;
+        $campos = ['id', 'order_number', 'status', 'status_label', 'total_amount', 'approved_at', 'rejected_at', 'rejection_reason'];
+        $ultima = $ordenes->last();
 
         return response()->json(['success' => true, 'data' => [
             'eventos' => $eventos->filter(fn ($e) => $e['fecha'] !== null)->sortBy('fecha')->values(),
-            'orden' => $oc ? $oc->only(['id', 'order_number', 'status', 'status_label', 'total_amount', 'approved_at', 'rejected_at', 'rejection_reason']) : null,
-            'recepciones' => ($oc?->receipts ?? collect())->map->only(['id', 'receipt_number', 'status', 'status_label', 'confirmada_at'])->values(),
+            // Todas las OC de la requisición (una por proveedor ganador).
+            'ordenes' => $ordenes->map(fn ($oc) => $oc->only($campos) + ['proveedor' => $nombreProveedor($oc->supplier)])->values(),
+            'renglones' => $requisicion->detalles->map(fn ($d) => [
+                'id' => $d->id,
+                'nombre_producto' => $d->nombre_producto,
+                'cantidad' => (float) $d->cantidad,
+                'unidad' => $d->unit?->abbreviation,
+                'estado' => $d->estado,
+                'orden' => $d->ordenCompra ? $d->ordenCompra->only(['id', 'order_number']) : null,
+                'proveedor' => $nombreProveedor($d->cotizacionGanadora?->supplier),
+                'motivo_no_comprado' => $d->no_comprado_motivo,
+            ])->values(),
+            'productos_pendientes' => $requisicion->productos_pendientes,
+            // La más reciente, para el front anterior.
+            'orden' => $ultima ? $ultima->only($campos) : null,
+            'recepciones' => $ordenes->flatMap->receipts->map->only(['id', 'receipt_number', 'status', 'status_label', 'confirmada_at'])->values(),
         ]]);
     }
 
     /**
-     * Generar Orden de Compra a partir de la cotización ganadora.
+     * Generar las Órdenes de Compra (una por proveedor ganador) con los
+     * productos pendientes que ya tienen ganador.
      */
     public function generarOrden(Request $request, RequisicionCampo $requisicion): JsonResponse
     {
@@ -430,13 +465,80 @@ class RequisicionCampoController extends Controller
             'notes' => 'nullable|string',
         ]);
 
-        $orden = $this->generador->desdeCotizacion($requisicion->load('solicitante'), $datos, $request->user());
+        abort_unless($requisicion->admiteCotizaciones(), 422, 'La requisición ya no admite generar órdenes.');
+
+        $ordenes = $this->generador->desdeGanadores($requisicion->load('solicitante'), $datos, $request->user());
+        $folios = $ordenes->pluck('order_number')->implode(', ');
 
         return response()->json([
             'success' => true,
-            'message' => "Orden de compra {$orden->order_number} generada exitosamente",
-            'data' => ['requisicion' => $requisicion->fresh(self::RELACIONES), 'purchase_order' => $orden],
+            'message' => $ordenes->count() === 1
+                ? "Orden de compra {$folios} generada exitosamente"
+                : "{$ordenes->count()} órdenes de compra generadas: {$folios}",
+            'data' => [
+                'requisicion' => $requisicion->fresh(self::RELACIONES),
+                'purchase_orders' => $ordenes->values(),
+                'purchase_order' => $ordenes->first(), // front anterior
+            ],
         ]);
+    }
+
+    /** Compras decide que un producto ya no se compra (con motivo) para poder cerrar la requisición. */
+    public function noComprado(Request $request, RequisicionCampo $requisicion, RequisicionCampoDetalle $detalle): JsonResponse
+    {
+        $this->exigirRenglonDeCompras($request, $requisicion, $detalle);
+        $datos = $request->validate(['motivo' => 'required|string|max:500']);
+
+        DB::transaction(function () use ($requisicion, $detalle, $datos, $request) {
+            // Bloqueo en el mismo orden que generar-orden (requisición → renglón) y estado releído.
+            RequisicionCampo::whereKey($requisicion->id)->lockForUpdate()->first();
+            $detalle = RequisicionCampoDetalle::whereKey($detalle->id)->lockForUpdate()->firstOrFail();
+            if ($detalle->estado !== RequisicionCampoDetalle::ESTADO_PENDIENTE) {
+                throw ValidationException::withMessages(['detalle' => 'Solo se puede marcar un producto pendiente (sin orden de compra).']);
+            }
+
+            $detalle->update([
+                'cotizacion_ganadora_id' => null,
+                'no_comprado_at' => now(),
+                'no_comprado_por' => $request->user()->id,
+                'no_comprado_motivo' => $datos['motivo'],
+            ]);
+            $this->estado->recalcular($requisicion->fresh());
+        });
+
+        return response()->json(['success' => true, 'message' => 'Producto marcado como no comprado', 'data' => $requisicion->fresh(self::RELACIONES)]);
+    }
+
+    /** Vuelve a dejar pendiente un producto marcado «no comprado». */
+    public function reabrirRenglon(Request $request, RequisicionCampo $requisicion, RequisicionCampoDetalle $detalle): JsonResponse
+    {
+        $this->exigirRenglonDeCompras($request, $requisicion, $detalle);
+
+        DB::transaction(function () use ($requisicion, $detalle) {
+            RequisicionCampo::whereKey($requisicion->id)->lockForUpdate()->first();
+            $detalle = RequisicionCampoDetalle::whereKey($detalle->id)->lockForUpdate()->firstOrFail();
+            if ($detalle->estado !== RequisicionCampoDetalle::ESTADO_NO_COMPRADO) {
+                throw ValidationException::withMessages(['detalle' => 'Ese producto no está marcado como no comprado.']);
+            }
+
+            $detalle->update(['no_comprado_at' => null, 'no_comprado_por' => null, 'no_comprado_motivo' => null]);
+            $this->estado->recalcular($requisicion->fresh());
+        });
+
+        return response()->json(['success' => true, 'message' => 'Producto otra vez pendiente', 'data' => $requisicion->fresh(self::RELACIONES)]);
+    }
+
+    private function exigirRenglonDeCompras(Request $request, RequisicionCampo $requisicion, RequisicionCampoDetalle $detalle): void
+    {
+        $empresa = $this->empresaConAcceso($request, $requisicion);
+        abort_unless($this->permisos->puedeCotizar($request->user(), $empresa), 403, 'Solo Compras decide qué se compra');
+        abort_if((int) $detalle->requisicion_campo_id !== (int) $requisicion->id, 404);
+        // También con la requisición ya sin pendientes: un «no comprado» por error se puede corregir.
+        abort_unless(
+            in_array($requisicion->status, [...RequisicionCampo::STATUS_EN_COMPRAS, RequisicionCampo::STATUS_ORDEN_GENERADA, RequisicionCampo::STATUS_COMPLETADA], true),
+            422,
+            'La requisición ya no admite cambios.'
+        );
     }
 
     public function suppliers(): JsonResponse
