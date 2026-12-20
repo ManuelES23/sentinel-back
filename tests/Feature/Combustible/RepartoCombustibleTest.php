@@ -292,6 +292,25 @@ class RepartoCombustibleTest extends TestCase
         $this->assertEquals(400.00, $r->importe);
     }
 
+    public function test_litros_con_importe_cero_si_llevan_linea(): void
+    {
+        // Tanque a costo 0: el camión de 16 L vale $0.00, pero sus litros sí se reparten.
+        $this->rellenar($this->taller, '2026-02-01 08:00', 1000, 0);
+        $this->directo($this->taller, $this->lote);
+        $this->directo($this->taller, $this->loteB);
+        $this->despachar($this->taller, '2026-02-10 09:00', 16, ['fixed_asset_id' => $this->camion->id]);
+
+        $r = $this->servicio()->repartir($this->taller, '2026-02', $this->usuario->id);
+
+        $this->assertEquals(16.0, $r->litros);
+        $this->assertEquals(0.0, $r->importe);
+        $lineas = $this->lineasReparto()->where('fuente_id', $r->id)->orderBy('lote_id')->get();
+        $this->assertCount(2, $lineas);
+        $this->assertSame([$this->lote->id, $this->loteB->id], $lineas->pluck('lote_id')->all());
+        $this->assertSame(['0.00', '0.00'], $lineas->map(fn ($l) => number_format((float) $l->costo_total, 2, '.', ''))->all());
+        $this->assertEquals([12.0, 4.0], $lineas->map(fn ($l) => (float) $l->cantidad)->all());
+    }
+
     public function test_desactualizado_cuando_cambian_los_lotes(): void
     {
         $this->escenarioFebrero();

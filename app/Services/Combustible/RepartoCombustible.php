@@ -103,11 +103,10 @@ class RepartoCombustible
 
         $reparto = CombustibleReparto::whereKey($r->id)->lockForUpdate()->firstOrFail();
         // Quien repartió firma las líneas; si ya no existe (usuario borrado), quien hace la escritura
-        // que re-aplica el reparto; sin sesión (corridas programadas), el usuario de corridas.
-        $deCorridas = config('combustible.dispensador.usuario_id');
+        // que re-aplica el reparto; sin sesión (corridas programadas), el usuario de corridas (si existe).
         $responsable = $reparto->repartido_por
             ?? auth()->id()
-            ?? (filled($deCorridas) ? (int) $deCorridas : null);
+            ?? SincronizadorDispensador::usuarioConfigurado();
         if ($responsable === null) {
             throw ValidationException::withMessages(['mes' => 'No se puede aplicar el reparto: falta un usuario responsable.']);
         }
@@ -156,7 +155,9 @@ class RepartoCombustible
 
             CombustibleRepartoLote::whereKey($l->id)->update(['litros' => $litros, 'importe' => $importe]);
 
-            if ($importePorLote[$llave] <= 0) {
+            // Un lote con litros pero importe 0 (tanque a costo 0, o su parte redondea a 0 centavos)
+            // sí lleva línea: si no, sus litros desaparecerían del reporte. Solo se salta si no recibe nada.
+            if ($importePorLote[$llave] === 0 && $litrosPorLote[$llave] === 0) {
                 continue;
             }
 

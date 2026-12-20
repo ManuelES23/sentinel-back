@@ -33,10 +33,11 @@ class CosteoCombustible
      * el que cada movimiento tenía en `reparto_id` antes de re-aplicar y el de su (tanque, mes) si
      * hoy está por repartir. En orden de id del reparto.
      *
-     * Orden de candados: tanques de las empresas (CandadoTanques, por id) → movimientos →
-     * (ajuste de máquina en vaALotes) → repartos. Se toma aquí el candado de tanques porque
-     * MaquinaController y ResolutorDispensador llaman sin pasar por el libro; en el libro ya
-     * está tomado y repetirlo en la misma transacción no cambia nada.
+     * Candados: todo bloqueo de movimientos, ajustes de máquina y repartos ocurre con
+     * CandadoTanques::empresa ya tomado (exclusión mutua por empresa). Dentro de eso, aquí el orden
+     * es movimientos → ajuste de máquina (vaALotes) → repartos. Se toma aquí el candado de tanques
+     * (primero, en orden de empresa) aunque el libro, MaquinaController y ResolutorDispensador ya lo
+     * tomaron: repetirlo en la misma transacción no cambia nada y protege a cualquier otro llamador.
      *
      * @param  list<int>  $despachoIds
      */
@@ -165,7 +166,11 @@ class CosteoCombustible
         ]);
     }
 
-    /** Una máquina sin ajuste propio (o un despacho sin máquina) sí va a lotes. */
+    /**
+     * Una máquina sin ajuste propio (o un despacho sin máquina) sí va a lotes. Bloquea el ajuste
+     * con CandadoTanques::empresa ya tomado (ver rehacer), por eso no choca con MaquinaController,
+     * que bloquea el ajuste antes que los movimientos.
+     */
     private function vaALotes(CombustibleMovimiento $d): bool
     {
         if (! $d->fixed_asset_id) {

@@ -30,8 +30,8 @@ class ReporteController extends Controller
         $d = $request->validate([
             'desde' => 'required|date_format:Y-m-d',
             'hasta' => 'required|date_format:Y-m-d|after_or_equal:desde',
-            'temporada_id' => 'nullable|integer',
-            'lote_id' => 'nullable|integer',
+            'temporada_id' => 'nullable|integer|min:1',
+            'lote_id' => 'nullable|integer|min:1',
         ], $this->mensajesCombustible() + ['date_format' => 'El campo :attribute no es una fecha válida.'], $this->atributosCombustible() + ['temporada_id' => 'temporada']);
 
         $dias = Carbon::createFromFormat('Y-m-d', $d['desde'], 'UTC')->startOfDay()

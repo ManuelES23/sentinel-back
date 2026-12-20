@@ -146,6 +146,7 @@ class RepartoController extends Controller
         foreach ($tanques as $tanque) {
             $propuesta = $this->reparto->propuesta($tanque, $mes);
             $reparto = $repartos->get($tanque->id);
+            $propuestos = [];
 
             if (! $reparto && $propuesta['despachos'] === 0) {
                 continue;
@@ -153,6 +154,10 @@ class RepartoController extends Controller
 
             if ($reparto) {
                 $estado = $this->reparto->desactualizado($reparto) ? 'desactualizado' : 'repartido';
+                // Desactualizado: «Volver a repartir» creará los lotes de HOY, no los guardados.
+                if ($estado === 'desactualizado') {
+                    $propuestos = $propuesta['lotes'];
+                }
                 $lotes = $reparto->lotes->map(fn ($l) => [
                     'lote_id' => (int) $l->lote_id,
                     'temporada_id' => (int) $l->temporada_id,
@@ -166,15 +171,17 @@ class RepartoController extends Controller
                 $lotes = $propuesta['lotes'];
             }
 
-            $armadas[] = compact('tanque', 'propuesta', 'reparto', 'estado', 'lotes');
+            $armadas[] = compact('tanque', 'propuesta', 'reparto', 'estado', 'lotes', 'propuestos');
         }
 
         $loteIds = collect($armadas)->flatMap(fn ($a) => array_merge(
             array_column($a['lotes'], 'lote_id'),
+            array_column($a['propuestos'], 'lote_id'),
             array_column($a['propuesta']['excluidos'], 'lote_id'),
         ))->unique()->values();
         $temporadaIds = collect($armadas)->flatMap(fn ($a) => array_merge(
             array_column($a['lotes'], 'temporada_id'),
+            array_column($a['propuestos'], 'temporada_id'),
             array_column($a['propuesta']['excluidos'], 'temporada_id'),
         ))->unique()->values();
 
@@ -186,12 +193,26 @@ class RepartoController extends Controller
 
         $terminado = $this->mesTerminado($mes);
 
-        return array_map(function (array $a) use ($mes, $lote, $temporada, $terminado) {
+        // Renglones de lotes (los del reparto o de la propuesta); el porcentaje es sobre su propio total.
+        $renglones = function (array $lotes) use ($lote, $temporada): array {
+            $superficieTotal = array_sum(array_column($lotes, 'superficie'));
+
+            return array_map(fn (array $l) => [
+                'lote' => $lote($l['lote_id']),
+                'temporada' => $temporada($l['temporada_id']),
+                'superficie' => (float) $l['superficie'],
+                'fuente_superficie' => $l['fuente_superficie'],
+                'porcentaje' => $superficieTotal > 0 ? round($l['superficie'] / $superficieTotal * 100, 2) : 0.0,
+                'litros' => (float) $l['litros'],
+                'importe' => (float) $l['importe'],
+            ], $lotes);
+        };
+
+        return array_map(function (array $a) use ($mes, $lote, $temporada, $terminado, $renglones) {
             /** @var CombustibleTanque $tanque */
             $tanque = $a['tanque'];
             $reparto = $a['reparto'];
             $propuesta = $a['propuesta'];
-            $superficieTotal = array_sum(array_column($a['lotes'], 'superficie'));
 
             return [
                 'tanque' => ['id' => $tanque->id, 'nombre' => $tanque->nombre, 'locacion' => $tanque->locacion],
@@ -212,15 +233,9 @@ class RepartoController extends Controller
                         ? ['id' => $reparto->repartidoPor->id, 'name' => $reparto->repartidoPor->name]
                         : null,
                 ] : null,
-                'lotes' => array_map(fn (array $l) => [
-                    'lote' => $lote($l['lote_id']),
-                    'temporada' => $temporada($l['temporada_id']),
-                    'superficie' => (float) $l['superficie'],
-                    'fuente_superficie' => $l['fuente_superficie'],
-                    'porcentaje' => $superficieTotal > 0 ? round($l['superficie'] / $superficieTotal * 100, 2) : 0.0,
-                    'litros' => (float) $l['litros'],
-                    'importe' => (float) $l['importe'],
-                ], $a['lotes']),
+                'lotes' => $renglones($a['lotes']),
+                // Solo con estado desactualizado: los lotes que tomaría «Volver a repartir» hoy (vacío en otro caso).
+                'lotes_propuestos' => $renglones($a['propuestos']),
                 'excluidos' => array_map(fn (array $x) => [
                     'lote' => $lote($x['lote_id']),
                     'temporada' => $temporada($x['temporada_id']),

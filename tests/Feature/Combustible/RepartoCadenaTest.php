@@ -170,11 +170,15 @@ class RepartoCadenaTest extends TestCase
         app(LibroTanque::class)->editar($this->despachoCamion, ['fecha_hora' => '2026-02-03 08:00'], 'Fecha equivocada', $this->usuario->id);
 
         $this->assertSame(0, $this->lineas($this->enero));
-        $this->assertSame('0.00', (string) $this->enero->fresh()->importe);
+        $enero = $this->enero->fresh();
+        $this->assertSame('0.00', (string) $enero->importe);
+        $this->assertSame('0.000', (string) $enero->litros);
+        $this->assertSame(0, $enero->despachos);
 
-        $esperado = round((float) $this->despachoCamion->fresh()->importe + (float) $camionFebrero->fresh()->importe, 2);
-        $this->assertSame($esperado, $this->sumaLineas($febrero));
-        $this->assertSame(['A' => $esperado], $this->lineasPorLote($febrero));
+        // Camión de enero 100 L ($2,500) + camión de febrero 50 L ($1,250), todo a A.
+        $this->assertSame(3750.0, $this->sumaLineas($febrero));
+        $this->assertSame(['A' => 3750.0], $this->lineasPorLote($febrero));
+        $this->assertSame('1250.00', (string) $camionFebrero->fresh()->importe);
         $this->assertSame($febrero->id, $this->despachoCamion->fresh()->reparto_id);
 
         $this->assertSame(0, CombustibleMovimiento::where('fecha_hora', '<', '2026-02-01 00:00:00')
@@ -206,8 +210,50 @@ class RepartoCadenaTest extends TestCase
         $this->assertSame(CombustibleMovimiento::ESTADO_VIGENTE, $pendiente->estado);
         $this->assertSame($this->enero->id, $pendiente->reparto_id);
         $this->assertSame(2, $this->enero->fresh()->despachos);
-        $esperado = round((float) $this->despachoCamion->fresh()->importe + (float) $pendiente->importe, 2);
-        $this->assertSame($esperado, $this->sumaLineas($this->enero));
+        // Camión 100 L ($2,500) + pendiente 40 L ($1,000).
+        $this->assertSame(3500.0, $this->sumaLineas($this->enero));
+    }
+
+    public function test_convertir_en_traspaso_un_despacho_repartido_lo_saca_del_reparto(): void
+    {
+        $this->rellenar($this->taller, '2026-01-02 08:00', 1000, 25000);
+        $this->despachoCamion = $this->sinLote('2026-01-10 08:00', 100);
+        $this->directo($this->lote, '2026-01-11 08:00');
+        $this->directo($this->loteB, '2026-01-11 09:00');
+        // Carga del dispensador ya ligada a la máquina (vigente, sin lote): entra al reparto.
+        $carga = $this->despachar($this->taller, '2026-01-12 10:00', 40, [
+            'origen' => CombustibleMovimiento::ORIGEN_DISPENSADOR,
+            'id_externo' => 'TR-2',
+            'fixed_asset_id' => $this->camion->id,
+        ]);
+        $this->enero = $this->servicio()->repartir($this->taller, '2026-01', $this->usuario->id);
+        $this->assertSame($this->enero->id, $carga->fresh()->reparto_id);
+        $this->assertSame(3500.0, $this->sumaLineas($this->enero));
+
+        app(LibroTanque::class)->convertirEnTraspaso($carga->fresh(), $this->movil, $this->usuario->id, false);
+
+        $carga->refresh();
+        $this->assertSame(CombustibleMovimiento::TIPO_TRASPASO_SALIDA, $carga->tipo);
+        $this->assertNull($carga->reparto_id);
+        $r = $this->enero->fresh();
+        $this->assertSame(1, $r->despachos);
+        $this->assertSame('2500.00', (string) $r->importe);
+        $this->assertSame(['A' => 1875.0, 'B' => 625.0], $this->lineasPorLote($r));
+    }
+
+    public function test_el_usuario_de_corridas_inexistente_cuenta_como_ausente(): void
+    {
+        $this->escenarioBase();
+        CombustibleReparto::whereKey($this->enero->id)->update(['repartido_por' => null]);
+        config(['combustible.dispensador.usuario_id' => '999999']);
+
+        try {
+            $this->rellenar($this->taller, '2026-01-01 08:00', 1000, 27000);
+            $this->fail('Se esperaba ValidationException.');
+        } catch (ValidationException $e) {
+            $this->assertSame('No se puede aplicar el reparto: falta un usuario responsable.', $e->errors()['mes'][0]);
+        }
+        $this->assertSame(['A' => 1875.0, 'B' => 625.0], $this->lineasPorLote($this->enero));
     }
 
     public function test_marcar_maquina_no_va_a_lotes_la_saca_del_reparto(): void

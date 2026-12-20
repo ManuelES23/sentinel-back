@@ -135,6 +135,16 @@ class ReporteLotesTest extends TestCase
             ->assertStatus(422)->assertJsonValidationErrors(['desde']);
     }
 
+    public function test_lote_o_temporada_en_cero_da_422(): void
+    {
+        $this->dar('view');
+
+        $this->getJson($this->url(['desde' => '2026-01-01', 'hasta' => '2026-01-31', 'lote_id' => 0]))
+            ->assertStatus(422)->assertJsonValidationErrors(['lote_id']);
+        $this->getJson($this->url(['desde' => '2026-01-01', 'hasta' => '2026-01-31', 'temporada_id' => 0]))
+            ->assertStatus(422)->assertJsonValidationErrors(['temporada_id']);
+    }
+
     public function test_rango_de_mas_de_731_dias_da_422(): void
     {
         $this->dar('view');

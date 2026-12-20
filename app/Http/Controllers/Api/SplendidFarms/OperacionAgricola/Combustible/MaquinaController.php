@@ -34,9 +34,10 @@ class MaquinaController extends Controller
         $nuevo = (bool) $d['va_a_lotes'];
 
         DB::transaction(function () use ($activo, $nuevo, $costeo) {
-            // Orden global de candados: tanques (por id) → movimientos → ajuste de máquina → repartos.
-            // Los tanques van antes que el ajuste porque rehacer bloquea movimientos y, en el libro,
-            // vaALotes bloquea el ajuste después de ellos.
+            // Todo bloqueo de movimientos, ajustes de máquina y repartos ocurre con CandadoTanques::empresa
+            // ya tomado: es la exclusión mutua por empresa. Aquí el ajuste se bloquea antes que los
+            // movimientos (el libro lo hace al revés), y eso no interbloquea solo porque el candado de
+            // tanques va primero.
             CandadoTanques::empresa($this->empresaSf());
 
             $ajuste = CombustibleMaquina::where('enterprise_id', $this->empresaSf())

@@ -55,8 +55,8 @@ class ReporteLotesCombustible
             ->where('costeos_agricolas.fecha', '>=', $desde)
             // `< hasta + 1 día` y no `<= hasta`: en SQLite (pruebas) la fecha puede guardarse con hora.
             ->where('costeos_agricolas.fecha', '<', $diaSiguiente)
-            ->when($temporadaId, fn (Builder $q) => $q->where('costeos_agricolas.temporada_id', $temporadaId))
-            ->when($loteId, fn (Builder $q) => $q->where('costeos_agricolas.lote_id', $loteId))
+            ->when($temporadaId !== null, fn (Builder $q) => $q->where('costeos_agricolas.temporada_id', $temporadaId))
+            ->when($loteId !== null, fn (Builder $q) => $q->where('costeos_agricolas.lote_id', $loteId))
             ->selectRaw("costeos_agricolas.temporada_id as temporada_id, costeos_agricolas.lote_id as lote_id, {$mes} as mes")
             ->selectRaw('SUM(CASE WHEN costeos_agricolas.tipo_fuente = ? THEN costeos_agricolas.cantidad ELSE 0 END) as litros_directo', [$directo])
             ->selectRaw('SUM(CASE WHEN costeos_agricolas.tipo_fuente = ? THEN costeos_agricolas.costo_total ELSE 0 END) as importe_directo', [$directo])

@@ -235,6 +235,40 @@ class RepartoApiTest extends TestCase
         $this->assertSame([$this->lote->id], array_map(fn ($l) => $l['lote']['id'], $g['lotes']));
     }
 
+    public function test_desactualizado_trae_los_lotes_propuestos_de_hoy(): void
+    {
+        $this->dar('view');
+        $this->rellenar($this->taller, '2026-02-01 08:00', 1000, 25000);
+        $this->directo($this->taller, $this->lote);
+        $this->camionSinLote($this->taller); // 16 L, $400.00
+        $this->app->make(\App\Services\Combustible\RepartoCombustible::class)->repartir($this->taller, '2026-02', $this->usuario->id);
+
+        // Antes de cambiar nada: repartido, sin propuestos.
+        $f = $this->filaDe($this->getJson($this->url('reparto?mes=2026-02'))->assertOk()->json('data'), $this->taller->id);
+        $this->assertSame('repartido', $f['estado']);
+        $this->assertSame([], $f['lotes_propuestos']);
+
+        // Entra un lote nuevo (B) con diésel directo.
+        $this->directo($this->taller, $this->loteB, '2026-02-20 08:00');
+
+        $f = $this->filaDe($this->getJson($this->url('reparto?mes=2026-02'))->assertOk()->json('data'), $this->taller->id);
+        $this->assertSame('desactualizado', $f['estado']);
+        $this->assertSame([$this->lote->id], array_map(fn ($l) => $l['lote']['id'], $f['lotes']));
+        $this->assertSame([$this->lote->id, $this->loteB->id], array_map(fn ($l) => $l['lote']['id'], $f['lotes_propuestos']));
+
+        $b = $f['lotes_propuestos'][1];
+        $this->assertSame(['id' => $this->loteB->id, 'nombre' => 'Lote B'], $b['lote']);
+        $this->assertSame(['id' => $this->temporada->id, 'nombre' => 'Elote Mochis'], $b['temporada']);
+        $this->assertSame('lote', $b['fuente_superficie']);
+        $this->assertEquals(10.0, $b['superficie']);
+        $this->assertEquals(25.0, $b['porcentaje']);
+        $this->assertEquals(75.0, $f['lotes_propuestos'][0]['porcentaje']);
+
+        $this->assertEqualsWithDelta($f['por_repartir']['importe'], array_sum(array_column($f['lotes_propuestos'], 'importe')), 0.001);
+        $this->assertEqualsWithDelta($f['por_repartir']['litros'], array_sum(array_column($f['lotes_propuestos'], 'litros')), 0.0001);
+        $this->assertEquals(400.0, array_sum(array_column($f['lotes_propuestos'], 'importe')));
+    }
+
     public function test_get_muestra_los_excluidos_por_falta_de_superficie(): void
     {
         $this->dar('view');
