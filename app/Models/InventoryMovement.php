@@ -26,6 +26,7 @@ class InventoryMovement extends Model
         'reference_type',
         'reference_id',
         'reference_number',
+        'supplier_id',
         'description',
         'notes',
         'status',
@@ -48,6 +49,14 @@ class InventoryMovement extends Model
         'total_amount' => 'decimal:4',
         'metadata' => 'array',
     ];
+
+    /**
+     * Proveedor (opcional): entradas manuales y entradas por compra
+     */
+    public function supplier(): BelongsTo
+    {
+        return $this->belongsTo(Supplier::class, 'supplier_id');
+    }
 
     /**
      * Tipo de movimiento

@@ -1217,6 +1217,16 @@ DB_PASSWORD=MasterKey
   - Cancelar una entrada que cubrió un faltante abierto no es exactamente reversible (el faltante ya quedó saldado con el costo de esa entrada).
   - Las devoluciones a un destino no cubren el faltante abierto de ese destino.
 
+## Compras SF · Entrega 1: ajustes de captura (2026-12-19)
+
+Spec: `docs/superpowers/specs/2026-12-19-compras-sf-mejoras-design.md` (repo externo `SENTINEL3.0`).
+
+- **Caducidad opcional.** `LoteCaducidadValidator::errorEntrada` exige la fecha solo en el ajuste positivo (`direction = 'adjustment'`); las entradas (manuales y las de una recepción) y las transferencias aceptan el lote sin fecha. El LOTE sigue obligatorio si el producto tiene `track_lots` o `track_expiry` (el reparto FEFO de salidas depende de él). Un lote existente con fecha que recibe una entrada sin fecha conserva su caducidad (`InventoryStock::ajustarCantidad` solo escribe la fecha si llega). Un lote sin fecha no entra en `EnviarAlertasCaducidad`.
+- **Proveedor en el movimiento.** `inventory_movements.supplier_id` (nullable, FK `suppliers`, `nullOnDelete`; migración `2026_12_19_110000`). `POST`/`PUT movimientos` aceptan `supplier_id` (`nullable|integer|exists:suppliers,id`); en `PUT`, `null` lo quita y omitir la llave no lo toca (`array_key_exists`). `index`, `show`, `store`, `update` y `pdf` cargan `supplier:id,business_name,trade_name`. `ConfirmadorRecepcion` lo llena con el proveedor de la OC.
+- **Dos decimales.** `redondearEntrada` redondea a 2 decimales `quantity` y `unit_cost` de los movimientos con `direction = 'in'` (store y update). Salidas, transferencias y ajustes conservan su precisión. La recepción desde OC NO redondea el costo (sale de la OC con 4 decimales para que inventario cuadre con la OC y con CxP). El PDF del movimiento muestra la cantidad con 2 decimales en entradas.
+- **Cotización en imagen.** `POST …/cotizaciones/{cot}/archivo` acepta `pdf,jpg,jpeg,png` hasta 10 MB (disco público, un archivo por cotización).
+- **Despliegue:** `php artisan migrate --path=database/migrations/2026_12_19_110000_add_supplier_id_to_inventory_movements.php` (aditiva, repetible) y `optimize:clear`. Back antes que el front.
+
 ## Compras · Deshacer una entrada y cancelar una OC
 
 - **Deshacer una entrada confirmada**: `POST {compras}/recepciones/{id}/deshacer` `{motivo}` (≤ 500; permiso `puedeConfirmar`, el mismo de confirmar; rutas en el grupo de Splendid Farms y en el de SBP). `App\Services\Compras\ReversorRecepcion` es el inverso de `ConfirmadorRecepcion`, en una transacción (todo o nada): recepción `completed` (si no, 422 `recepcion`) → bloquea recepción, OC, renglones y CxP → 422 `recepcion` si la cuenta por pagar tiene pagos (`amount_paid > 0` o `partial`/`paid`) o si hay unidades de activo fijo vigentes → `revertirEntrada` por renglón (422 `movement` si ya se usó parte de las capas) y el movimiento COMPRA pasa a `cancelled` → resta `quantity_accepted` de `quantity_received` de la OC, `updateStatusFromReceipts` y `SincronizadorRequisicion` → CxP `cancelled` con `balance = 0` → recepción `cancelled` con `cancellation_reason`. Si el movimiento ya estaba cancelado (dato heredado de cuando Inventario lo permitía) no vuelve a tocar el stock: solo corrige OC, requisición y CxP.
