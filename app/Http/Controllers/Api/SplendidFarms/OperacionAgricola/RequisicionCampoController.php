@@ -9,9 +9,11 @@ use App\Models\InventoryStock;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\RequisicionCampo;
+use App\Models\RequisicionCampoDetalle;
 use App\Models\Supplier;
 use App\Services\Compras\AlcanceCompras;
 use App\Services\Compras\AvisosCompras;
+use App\Services\Compras\EstadoRequisicion;
 use App\Services\Compras\GeneradorOrdenCompra;
 use App\Services\Compras\PermisosCompras;
 use App\Services\Inventory\AlmacenAccessService;
@@ -29,6 +31,7 @@ class RequisicionCampoController extends Controller
         private PermisosCompras $permisos,
         private AvisosCompras $avisos,
         private GeneradorOrdenCompra $generador,
+        private EstadoRequisicion $estado,
     ) {
     }
 
@@ -42,7 +45,9 @@ class RequisicionCampoController extends Controller
         'detalles.etapa.lote:id,nombre',
         'visitaCampo:id,fecha_visita',
         'purchaseOrder:id,order_number,status,approved_at,rejected_at,rejection_reason',
-        'cotizacionGanadora.supplier:id,business_name,trade_name',
+        'detalles.ordenCompra:id,order_number,status',
+        'detalles.cotizacionGanadora:id,supplier_id',
+        'detalles.cotizacionGanadora.supplier:id,business_name,trade_name',
     ];
 
     /** Resuelve la empresa y exige que la requisición sea visible (403). */
@@ -417,7 +422,8 @@ class RequisicionCampoController extends Controller
     }
 
     /**
-     * Generar Orden de Compra a partir de la cotización ganadora.
+     * Generar las Órdenes de Compra (una por proveedor ganador) con los
+     * productos pendientes que ya tienen ganador.
      */
     public function generarOrden(Request $request, RequisicionCampo $requisicion): JsonResponse
     {
@@ -430,13 +436,68 @@ class RequisicionCampoController extends Controller
             'notes' => 'nullable|string',
         ]);
 
-        $orden = $this->generador->desdeCotizacion($requisicion->load('solicitante'), $datos, $request->user());
+        abort_unless($requisicion->admiteCotizaciones(), 422, 'La requisición ya no admite generar órdenes.');
+
+        $ordenes = $this->generador->desdeGanadores($requisicion->load('solicitante'), $datos, $request->user());
+        $folios = $ordenes->pluck('order_number')->implode(', ');
 
         return response()->json([
             'success' => true,
-            'message' => "Orden de compra {$orden->order_number} generada exitosamente",
-            'data' => ['requisicion' => $requisicion->fresh(self::RELACIONES), 'purchase_order' => $orden],
+            'message' => $ordenes->count() === 1
+                ? "Orden de compra {$folios} generada exitosamente"
+                : "{$ordenes->count()} órdenes de compra generadas: {$folios}",
+            'data' => [
+                'requisicion' => $requisicion->fresh(self::RELACIONES),
+                'purchase_orders' => $ordenes->values(),
+                'purchase_order' => $ordenes->first(), // front anterior
+            ],
         ]);
+    }
+
+    /** Compras decide que un producto ya no se compra (con motivo) para poder cerrar la requisición. */
+    public function noComprado(Request $request, RequisicionCampo $requisicion, RequisicionCampoDetalle $detalle): JsonResponse
+    {
+        $this->exigirRenglonDeCompras($request, $requisicion, $detalle);
+        $datos = $request->validate(['motivo' => 'required|string|max:500']);
+        if ($detalle->estado !== RequisicionCampoDetalle::ESTADO_PENDIENTE) {
+            throw ValidationException::withMessages(['detalle' => 'Solo se puede marcar un producto pendiente (sin orden de compra).']);
+        }
+
+        DB::transaction(function () use ($requisicion, $detalle, $datos, $request) {
+            $detalle->update([
+                'cotizacion_ganadora_id' => null,
+                'no_comprado_at' => now(),
+                'no_comprado_por' => $request->user()->id,
+                'no_comprado_motivo' => $datos['motivo'],
+            ]);
+            $this->estado->recalcular($requisicion->fresh());
+        });
+
+        return response()->json(['success' => true, 'message' => 'Producto marcado como no comprado', 'data' => $requisicion->fresh(self::RELACIONES)]);
+    }
+
+    /** Vuelve a dejar pendiente un producto marcado «no comprado». */
+    public function reabrirRenglon(Request $request, RequisicionCampo $requisicion, RequisicionCampoDetalle $detalle): JsonResponse
+    {
+        $this->exigirRenglonDeCompras($request, $requisicion, $detalle);
+        if ($detalle->estado !== RequisicionCampoDetalle::ESTADO_NO_COMPRADO) {
+            throw ValidationException::withMessages(['detalle' => 'Ese producto no está marcado como no comprado.']);
+        }
+
+        DB::transaction(function () use ($requisicion, $detalle) {
+            $detalle->update(['no_comprado_at' => null, 'no_comprado_por' => null, 'no_comprado_motivo' => null]);
+            $this->estado->recalcular($requisicion->fresh());
+        });
+
+        return response()->json(['success' => true, 'message' => 'Producto otra vez pendiente', 'data' => $requisicion->fresh(self::RELACIONES)]);
+    }
+
+    private function exigirRenglonDeCompras(Request $request, RequisicionCampo $requisicion, RequisicionCampoDetalle $detalle): void
+    {
+        $empresa = $this->empresaConAcceso($request, $requisicion);
+        abort_unless($this->permisos->puedeCotizar($request->user(), $empresa), 403, 'Solo Compras decide qué se compra');
+        abort_if((int) $detalle->requisicion_campo_id !== (int) $requisicion->id, 404);
+        abort_unless($requisicion->admiteCotizaciones() || $requisicion->status === RequisicionCampo::STATUS_COMPLETADA, 422, 'La requisición ya no admite cambios.');
     }
 
     public function suppliers(): JsonResponse
