@@ -184,6 +184,21 @@ class GanadoresPorProductoTest extends TestCase
         $this->assertSame('cotizada', $this->req->fresh()->status);
     }
 
+    public function test_la_bandeja_por_cotizar_incluye_las_que_tienen_oc_y_productos_pendientes(): void
+    {
+        $url = "/api/splendidfarms/administration/compras/requisiciones?bandeja=por_cotizar";
+        $ids = fn () => collect($this->actingAs($this->compras)->getJson($url, $this->headersEmpresa())->assertOk()->json("data"))->pluck("id")->all();
+
+        $oc = $this->crearOrden(["requisicion_campo_id" => $this->req->id]);
+        $this->d1->update(["purchase_order_id" => $oc->id]);
+        $this->req->update(["status" => "orden_generada"]);
+        $this->assertContains($this->req->id, $ids()); // quedan 2 pendientes
+
+        $this->d2->update(["purchase_order_id" => $oc->id]);
+        $this->d3->update(["no_comprado_at" => now()]);
+        $this->assertNotContains($this->req->id, $ids()); // ya no queda nada por cotizar
+    }
+
     public function test_con_orden_generada_y_pendientes_se_puede_seguir_cotizando_y_sin_pendientes_no(): void
     {
         $oc = $this->crearOrden(['requisicion_campo_id' => $this->req->id]);

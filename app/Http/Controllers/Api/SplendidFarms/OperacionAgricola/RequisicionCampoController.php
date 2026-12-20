@@ -133,7 +133,10 @@ class RequisicionCampoController extends Controller
 
         if ($request->input('bandeja') === 'por_cotizar') {
             abort_unless($this->permisos->puedeCotizar($request->user(), $empresa), 403, 'No tienes permiso para cotizar');
-            $query->whereIn('status', RequisicionCampo::STATUS_EN_COMPRAS);
+            // Lo que Compras sigue trabajando: sus estados, y las que ya tienen alguna OC pero productos pendientes.
+            $query->where(fn ($q) => $q->whereIn('status', RequisicionCampo::STATUS_EN_COMPRAS)
+                ->orWhere(fn ($q2) => $q2->where('status', RequisicionCampo::STATUS_ORDEN_GENERADA)
+                    ->whereHas('detalles', fn ($d) => $d->pendientes())));
         } elseif ($request->filled('temporada_id')) {
             $query->byTemporada($request->temporada_id);
         }
