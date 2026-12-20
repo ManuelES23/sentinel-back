@@ -4,6 +4,8 @@ namespace Tests\Feature\Combustible;
 
 use App\Models\ActivityLog;
 use App\Models\Combustible\CombustibleMovimiento;
+use App\Models\CosteoAgricola;
+use App\Services\Combustible\CosteoCombustible;
 use App\Services\Combustible\LibroTanque;
 use App\Services\Combustible\VerificadorTanques;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -22,6 +24,12 @@ class LibroTanqueCadenaTest extends TestCase
     {
         parent::setUp();
         $this->setUpCombustibleFixtures();
+    }
+
+    protected function tearDown(): void
+    {
+        CosteoCombustible::$tanda = 5000;
+        parent::tearDown();
     }
 
     private function libro(): LibroTanque
@@ -499,6 +507,41 @@ class LibroTanqueCadenaTest extends TestCase
             ->expectsOutputToContain('Tanque del taller')
             ->assertExitCode(0);
         $this->assertEquals(900, $this->taller->fresh()->existencia_litros);
+
+        $this->artisan('combustible:verificar-tanques')->assertExitCode(0);
+    }
+
+    public function test_verificar_corregir_con_tanda_chica_da_lo_mismo(): void
+    {
+        CosteoCombustible::$tanda = 2;
+        $this->rellenar($this->taller, '2026-01-01 08:00', 1000, 24000);
+        $this->despachar($this->taller, '2026-01-02 08:00', 100);
+        $conLote = [];
+        foreach (['2026-01-03', '2026-01-04', '2026-01-05'] as $dia) {
+            $conLote[] = $this->despachar($this->taller, "{$dia} 08:00", 10, [
+                'fixed_asset_id' => $this->tractor->id, 'lote_id' => $this->lote->id,
+            ]);
+        }
+        $this->assertEquals(870, $this->taller->fresh()->existencia_litros);
+        $lineas = CosteoAgricola::where('tipo_fuente', 'combustible')->orderBy('id')->pluck('id')->all();
+        $this->assertCount(3, $lineas);
+
+        DB::table('combustible_tanques')->where('id', $this->taller->id)->update(['existencia_litros' => 777]);
+
+        $this->artisan('combustible:verificar-tanques')
+            ->expectsOutputToContain('Tanque del taller')
+            ->assertExitCode(1);
+        $this->assertEquals(777, $this->taller->fresh()->existencia_litros, 'Sin --corregir no se guarda nada');
+
+        $this->artisan('combustible:verificar-tanques', ['--corregir' => true])
+            ->expectsOutputToContain('Tanque del taller')
+            ->assertExitCode(0);
+        $this->assertEquals(870, $this->taller->fresh()->existencia_litros);
+        // Las líneas de costeo siguen siendo las mismas (nada cambió en los despachos).
+        $this->assertSame($lineas, CosteoAgricola::where('tipo_fuente', 'combustible')->orderBy('id')->pluck('id')->all());
+        foreach ($conLote as $d) {
+            $this->assertEquals(240.00, CosteoAgricola::where('tipo_fuente', 'combustible')->where('fuente_id', $d->id)->sole()->costo_total);
+        }
 
         $this->artisan('combustible:verificar-tanques')->assertExitCode(0);
     }

@@ -19,7 +19,7 @@ use Illuminate\Validation\ValidationException;
  * Reparto mensual del combustible sin lote (camiones, «Todos los lotes») de un tanque entre los
  * pares lote + temporada que recibieron diésel directo ese mes en la misma locación, en proporción
  * a su superficie. «Repartir» congela qué pares reciben y con qué superficie; `aplicar` recalcula
- * los importes con lo por repartir actual y rehace las líneas `combustible_reparto` del costeo.
+ * los importes con lo por repartir actual y deja al día las líneas `combustible_reparto` del costeo.
  *
  * Un movimiento es del mes si su `fecha_hora` (guardada en la zona de la app) cae en
  * [día 1 00:00:00, día 1 del mes siguiente).
@@ -93,7 +93,8 @@ class RepartoCombustible
 
     /**
      * Recalcula los importes del reparto con lo por repartir ACTUAL de su tanque y mes, según las
-     * superficies guardadas, y rehace sus líneas de costeo. Debe llamarse dentro de una transacción
+     * superficies guardadas, y deja sus líneas de costeo al día sin recrear las que no cambian
+     * (LineasCosteo). Debe llamarse dentro de una transacción
      * con los tanques de la empresa ya bloqueados (CandadoTanques::empresa).
      */
     public function aplicar(CombustibleReparto $r): void
@@ -139,9 +140,11 @@ class RepartoCombustible
             CombustibleMovimiento::whereIn('id', $ids)->update(['reparto_id' => $reparto->id]);
         }
 
-        CosteoAgricola::where('tipo_fuente', CosteoAgricola::TIPO_FUENTE_COMBUSTIBLE_REPARTO)
+        $existentes = CosteoAgricola::where('tipo_fuente', CosteoAgricola::TIPO_FUENTE_COMBUSTIBLE_REPARTO)
             ->where('fuente_id', $reparto->id)
-            ->delete();
+            ->orderBy('id')
+            ->get();
+        $deseadas = [];
 
         $mes = $reparto->mesTexto();
         $nombreTanque = $tanque->nombre;
@@ -161,7 +164,7 @@ class RepartoCombustible
                 continue;
             }
 
-            CosteoAgricola::create([
+            $deseadas[] = [
                 'temporada_id' => $l->temporada_id,
                 'lote_id' => $l->lote_id,
                 'etapa_id' => null,
@@ -176,8 +179,11 @@ class RepartoCombustible
                 'costo_total' => $importe,
                 'fecha' => $fecha,
                 'user_id' => $responsable,
-            ]);
+            ];
         }
+
+        // Una línea por lote: la que ya está igual no se toca; solo se reemplaza la del lote que cambió.
+        LineasCosteo::sincronizar($existentes, $deseadas);
     }
 
     /** `true` si los pares (lote, temporada, superficie) de la propuesta de hoy no son los guardados. */

@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Combustible;
 
+use App\Models\ActivityLog;
 use App\Models\Combustible\CombustibleMaquina;
 use App\Models\Combustible\CombustibleMovimiento;
 use App\Models\CosteoAgricola;
+use App\Models\Lote;
 use App\Models\Temporada;
 use App\Services\Combustible\CosteoCombustible;
 use App\Services\Combustible\LibroTanque;
@@ -23,6 +25,23 @@ class CosteoCombustibleTest extends TestCase
     {
         parent::setUp();
         $this->setUpCombustibleFixtures();
+    }
+
+    protected function tearDown(): void
+    {
+        CosteoCombustible::$tanda = 5000;
+        parent::tearDown();
+    }
+
+    private function otroLote(string $nombre = 'Lote 2'): Lote
+    {
+        $lote = Lote::create([
+            'productor_id' => $this->lote->productor_id, 'zona_cultivo_id' => $this->lote->zona_cultivo_id,
+            'nombre' => $nombre, 'is_active' => true,
+        ]);
+        $this->sembrarLoteEnTemporada($lote, $this->temporada);
+
+        return $lote;
     }
 
     private function lineas(CombustibleMovimiento $d)
@@ -399,5 +418,74 @@ class CosteoCombustibleTest extends TestCase
         app(VerificadorTanques::class)->verificar(true);
 
         $this->assertEquals(1000.00, $this->lineas($d)->sole()->costo_total);
+    }
+
+    // --- Plan 4, tarea 1: volumen y líneas que no se tocan ---
+
+    public function test_rehacer_con_tanda_de_2_da_lo_mismo_que_con_tanda_grande(): void
+    {
+        $loteB = $this->otroLote();
+        $relleno = $this->rellenar($this->taller, '2026-02-01 08:00', 1000, 25000);
+        $ids = [$relleno->id];
+        for ($i = 1; $i <= 7; $i++) {
+            $ids[] = $this->despachar($this->taller, sprintf('2026-02-%02d 08:00', $i + 1), 10 * $i, [
+                'fixed_asset_id' => $this->tractor->id, 'lote_id' => $i % 2 ? $this->lote->id : $loteB->id,
+            ])->id;
+        }
+
+        $foto = fn () => CosteoAgricola::where('tipo_fuente', 'combustible')->orderBy('fuente_id')->get()
+            ->map(fn ($l) => [$l->fuente_id, $l->lote_id, $l->temporada_id, (string) $l->cantidad, (string) $l->costo_total])
+            ->all();
+        $original = $foto();
+        $this->assertCount(7, $original);
+
+        CosteoCombustible::$tanda = 2;
+        CosteoAgricola::where('tipo_fuente', 'combustible')->forceDelete();
+        app(CosteoCombustible::class)->rehacer(array_reverse($ids));
+        $conTandaChica = $foto();
+
+        CosteoCombustible::$tanda = 5000;
+        CosteoAgricola::where('tipo_fuente', 'combustible')->forceDelete();
+        app(CosteoCombustible::class)->rehacer($ids);
+        $conTandaGrande = $foto();
+
+        $this->assertSame($original, $conTandaChica);
+        $this->assertSame($conTandaChica, $conTandaGrande);
+    }
+
+    public function test_rehacer_no_toca_las_lineas_que_no_cambiaron(): void
+    {
+        $this->rellenar($this->taller, '2026-02-01 08:00', 1000, 25000);
+        $d = $this->despachoALote();
+        $linea = $this->lineas($d)->sole();
+        $logs = ActivityLog::count();
+
+        app(CosteoCombustible::class)->rehacer([$d->id]);
+
+        $this->assertSame($linea->id, $this->lineas($d)->sole()->id);
+        $this->assertSame(1, CosteoAgricola::withTrashed()->where('tipo_fuente', 'combustible')->count());
+        $this->assertSame($logs, ActivityLog::count());
+    }
+
+    public function test_rehacer_reemplaza_la_linea_si_cambia_el_costo_o_el_lote(): void
+    {
+        $this->rellenar($this->taller, '2026-02-01 08:00', 1000, 24000);
+        $d = $this->despachoALote('2026-02-03 08:00', 40);
+        $primera = $this->lineas($d)->sole();
+
+        // Un relleno atrasado sube el promedio: la línea se reemplaza por una con el importe nuevo.
+        $this->rellenar($this->taller, '2026-02-02 08:00', 1000, 26000);
+        $vigente = $this->lineas($d)->sole();
+        $this->assertNotSame($primera->id, $vigente->id);
+        $this->assertEquals(1000.00, $vigente->costo_total);
+        $this->assertTrue(CosteoAgricola::withTrashed()->find($primera->id)->trashed());
+
+        // El despacho cambia de lote: una sola línea vigente, en el lote nuevo; la vieja queda borrada.
+        $loteB = $this->otroLote();
+        app(LibroTanque::class)->editar($d, ['lote_id' => $loteB->id], 'Era el otro lote', $this->usuario->id);
+        $nueva = $this->lineas($d)->sole();
+        $this->assertSame($loteB->id, $nueva->lote_id);
+        $this->assertEquals(1000.00, $nueva->costo_total);
+        $this->assertTrue(CosteoAgricola::withTrashed()->find($vigente->id)->trashed());
     }
 }
