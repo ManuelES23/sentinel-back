@@ -393,31 +393,57 @@ class RequisicionCampoController extends Controller
     public function seguimiento(Request $request, RequisicionCampo $requisicion): JsonResponse
     {
         $this->empresaConAcceso($request, $requisicion);
-        $requisicion->load(['solicitante:id,name', 'cotizaciones', 'purchaseOrder.receipts', 'purchaseOrder.approvedByUser:id,name', 'purchaseOrder.rejectedByUser:id,name']);
-        $oc = $requisicion->purchaseOrder;
+        $requisicion->load([
+            'solicitante:id,name', 'cotizaciones',
+            'detalles.unit:id,abbreviation', 'detalles.ordenCompra:id,order_number', 'detalles.cotizacionGanadora.supplier:id,business_name,trade_name',
+            'ordenes' => fn ($q) => $q->orderBy('id'),
+            'ordenes.supplier:id,business_name,trade_name', 'ordenes.receipts',
+            'ordenes.approvedByUser:id,name', 'ordenes.rejectedByUser:id,name',
+        ]);
+        $ordenes = $requisicion->ordenes;
 
         $eventos = collect([
             ['tipo' => 'creada', 'fecha' => $requisicion->created_at, 'titulo' => 'Creada', 'detalle' => $requisicion->solicitante?->name],
             ['tipo' => 'enviada', 'fecha' => $requisicion->enviada_at, 'titulo' => 'Enviada a Compras', 'detalle' => null],
             ['tipo' => 'cotizaciones', 'fecha' => $requisicion->cotizaciones->min('created_at'), 'titulo' => 'En cotización', 'detalle' => $requisicion->cotizaciones->count() . ' cotización(es)'],
             ['tipo' => 'rechazada', 'fecha' => $requisicion->rechazada_at, 'titulo' => 'Regresada por Compras', 'detalle' => $requisicion->notas_rechazo],
-            ['tipo' => 'orden', 'fecha' => $oc?->created_at, 'titulo' => 'Orden de compra generada', 'detalle' => $oc?->order_number],
-            ['tipo' => 'aprobada', 'fecha' => $oc?->approved_at, 'titulo' => 'OC aprobada', 'detalle' => $oc?->approvedByUser?->name],
-            ['tipo' => 'oc_rechazada', 'fecha' => $oc?->rejected_at, 'titulo' => 'OC rechazada', 'detalle' => $oc?->rejection_reason],
         ]);
-        foreach ($oc?->receipts ?? [] as $rec) {
-            $eventos->push([
-                'tipo' => 'recepcion',
-                'fecha' => $rec->confirmada_at ?? $rec->created_at,
-                'titulo' => $rec->status === 'completed' ? 'Entrada confirmada' : 'Recepción capturada',
-                'detalle' => $rec->receipt_number,
-            ]);
+        foreach ($ordenes as $oc) {
+            $eventos->push(['tipo' => 'orden', 'fecha' => $oc->created_at, 'titulo' => 'Orden de compra generada', 'detalle' => $oc->order_number]);
+            $eventos->push(['tipo' => 'aprobada', 'fecha' => $oc->approved_at, 'titulo' => "OC {$oc->order_number} aprobada", 'detalle' => $oc->approvedByUser?->name]);
+            $eventos->push(['tipo' => 'oc_rechazada', 'fecha' => $oc->rejected_at, 'titulo' => "OC {$oc->order_number} rechazada", 'detalle' => $oc->rejection_reason]);
+            foreach ($oc->receipts as $rec) {
+                $eventos->push([
+                    'tipo' => 'recepcion',
+                    'fecha' => $rec->confirmada_at ?? $rec->created_at,
+                    'titulo' => $rec->status === 'completed' ? 'Entrada confirmada' : 'Recepción capturada',
+                    'detalle' => $rec->receipt_number,
+                ]);
+            }
         }
+
+        $nombreProveedor = fn ($supplier) => $supplier?->trade_name ?: $supplier?->business_name;
+        $campos = ['id', 'order_number', 'status', 'status_label', 'total_amount', 'approved_at', 'rejected_at', 'rejection_reason'];
+        $ultima = $ordenes->last();
 
         return response()->json(['success' => true, 'data' => [
             'eventos' => $eventos->filter(fn ($e) => $e['fecha'] !== null)->sortBy('fecha')->values(),
-            'orden' => $oc ? $oc->only(['id', 'order_number', 'status', 'status_label', 'total_amount', 'approved_at', 'rejected_at', 'rejection_reason']) : null,
-            'recepciones' => ($oc?->receipts ?? collect())->map->only(['id', 'receipt_number', 'status', 'status_label', 'confirmada_at'])->values(),
+            // Todas las OC de la requisición (una por proveedor ganador).
+            'ordenes' => $ordenes->map(fn ($oc) => $oc->only($campos) + ['proveedor' => $nombreProveedor($oc->supplier)])->values(),
+            'renglones' => $requisicion->detalles->map(fn ($d) => [
+                'id' => $d->id,
+                'nombre_producto' => $d->nombre_producto,
+                'cantidad' => (float) $d->cantidad,
+                'unidad' => $d->unit?->abbreviation,
+                'estado' => $d->estado,
+                'orden' => $d->ordenCompra ? $d->ordenCompra->only(['id', 'order_number']) : null,
+                'proveedor' => $nombreProveedor($d->cotizacionGanadora?->supplier),
+                'motivo_no_comprado' => $d->no_comprado_motivo,
+            ])->values(),
+            'productos_pendientes' => $requisicion->productos_pendientes,
+            // La más reciente, para el front anterior.
+            'orden' => $ultima ? $ultima->only($campos) : null,
+            'recepciones' => $ordenes->flatMap->receipts->map->only(['id', 'receipt_number', 'status', 'status_label', 'confirmada_at'])->values(),
         ]]);
     }
 

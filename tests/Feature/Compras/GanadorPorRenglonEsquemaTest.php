@@ -72,9 +72,11 @@ class GanadorPorRenglonEsquemaTest extends TestCase
 
         $this->assertSame($cot->id, $d1->fresh()->cotizacion_ganadora_id);
         $this->assertSame($oc->id, $d1->fresh()->purchase_order_id);
-        // El renglón que la cotización no surte y que no está en la OC queda pendiente.
+        // El renglón que la cotización no surte y que no está en la OC no se compró: queda cerrado,
+        // para que la requisición no se quede con «productos pendientes» que nunca tuvieron cómo cumplirse.
         $this->assertNull($otro->fresh()->cotizacion_ganadora_id);
         $this->assertNull($otro->fresh()->purchase_order_id);
+        $this->assertSame('no_comprado', $otro->fresh()->estado);
         $this->assertSame($oc->id, $costeo->fresh()->purchase_order_id);
     }
 }

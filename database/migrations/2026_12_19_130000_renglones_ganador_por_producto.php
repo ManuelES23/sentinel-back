@@ -67,6 +67,15 @@ return new class extends Migration
             DB::table('costeos_agricolas')
                 ->where('tipo_fuente', 'requisicion')->where('fuente_id', $req->id)->whereNull('purchase_order_id')
                 ->update(['purchase_order_id' => $req->purchase_order_id]);
+
+            // Antes una requisición tenía una sola OC: lo que no quedó en ella (p. ej. un renglón sin
+            // producto) no se compró; si no, la requisición quedaría con «productos pendientes» para siempre.
+            DB::table('requisicion_campo_detalles')
+                ->where('requisicion_campo_id', $req->id)->whereNull('purchase_order_id')->whereNull('no_comprado_at')
+                ->update([
+                    'no_comprado_at' => now(),
+                    'no_comprado_motivo' => 'No quedó en la orden de compra de la requisición (anterior al cambio de varios proveedores).',
+                ]);
         });
     }
 

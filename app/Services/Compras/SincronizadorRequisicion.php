@@ -7,20 +7,20 @@ use App\Models\RequisicionCampo;
 use App\Models\User;
 
 /**
- * Deja la requisición de campo (y su costeo estimado) de acuerdo con el
- * estado de su OC. Se llama dentro de la transacción de quien cambió la OC
- * (cancelarla o deshacer una recepción).
+ * Deja la requisición de campo (sus renglones y su costeo estimado) de acuerdo
+ * con el estado de UNA de sus OC. Se llama dentro de la transacción de quien
+ * cambió la OC (cancelarla o deshacer una recepción). Las otras OC de la
+ * misma requisición no se tocan.
  *
- *   OC cancelada sin nada recibido → requisición «cotizada» (se puede volver
- *                                    a generar la OC) y costeo anulado.
- *   OC cancelada con algo recibido → requisición «completada» y costeo
- *                                    ajustado a lo recibido.
- *   OC completada                  → «completada».
- *   Cualquier otro estado          → «orden_generada».
+ *   OC cancelada sin nada recibido → sus renglones vuelven a pendientes (sin
+ *                                    ganador) y su costeo se anula.
+ *   OC cancelada con algo recibido → sus renglones quedan cerrados con lo
+ *                                    recibido y su costeo se ajusta a eso.
+ *   Cualquier otro estado          → solo se recalcula el estado de la requisición.
  */
 class SincronizadorRequisicion
 {
-    public function __construct(private CosteoRequisicion $costeo)
+    public function __construct(private CosteoRequisicion $costeo, private EstadoRequisicion $estado)
     {
     }
 
@@ -31,29 +31,20 @@ class SincronizadorRequisicion
         }
 
         $req = RequisicionCampo::whereKey($oc->requisicion_campo_id)->lockForUpdate()->first();
-        // Solo la requisición que sigue ligada a esta OC (no la que ya pasó a otra).
-        if (! $req
-            || ! in_array($req->status, [RequisicionCampo::STATUS_ORDEN_GENERADA, RequisicionCampo::STATUS_COMPLETADA], true)
-            || ($req->purchase_order_id && (int) $req->purchase_order_id !== (int) $oc->id)) {
+        if (! $req || ! in_array($req->status, [RequisicionCampo::STATUS_ORDEN_GENERADA, RequisicionCampo::STATUS_COMPLETADA], true)) {
             return;
         }
-
-        $recibido = (float) $oc->details()->sum('quantity_received');
 
         if ($oc->status === PurchaseOrder::STATUS_CANCELLED) {
-            if ($recibido > 0) {
-                $req->update(['status' => RequisicionCampo::STATUS_COMPLETADA]);
+            if ((float) $oc->details()->sum('quantity_received') > 0) {
                 $this->costeo->ajustarARecibido($req, $oc, $user);
             } else {
-                $req->update(['status' => RequisicionCampo::STATUS_COTIZADA, 'purchase_order_id' => null]);
-                $this->costeo->anular($req);
+                $req->detalles()->where('purchase_order_id', $oc->id)
+                    ->update(['purchase_order_id' => null, 'cotizacion_ganadora_id' => null]);
+                $this->costeo->anular($req, $oc);
             }
-
-            return;
         }
 
-        $req->update(['status' => $oc->status === PurchaseOrder::STATUS_COMPLETED
-            ? RequisicionCampo::STATUS_COMPLETADA
-            : RequisicionCampo::STATUS_ORDEN_GENERADA]);
+        $this->estado->recalcular($req->fresh());
     }
 }
