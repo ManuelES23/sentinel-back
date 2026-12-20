@@ -629,6 +629,46 @@ class ImportadorLegacyTest extends TestCase
         $this->assertEquals(200, $this->movil->refresh()->existencia_litros);
     }
 
+    public function test_la_salida_tardia_de_un_relleno_sin_salida_no_se_cuenta_doble(): void
+    {
+        $this->rellenar($this->taller, '2026-03-01 00:00:00', 1000, 25000);
+        // Corrida 1: solo el relleno del móvil → traspaso automático desde el taller (salida sin legacy_id).
+        $this->filasViejas = [$this->vieja(4, 'RELLENO', '2026-03-10 10:00:00', self::MOVIL, 100)];
+        $primera = $this->importar();
+        $this->assertSame([4], $primera['rellenos_sin_salida']);
+        $this->assertNull($this->legacy(4)->par->legacy_id);
+        $saldos = [$this->taller->refresh()->existencia_litros, $this->movil->refresh()->existencia_litros];
+        $movimientos = CombustibleMovimiento::count();
+
+        // Se captura tarde la salida real del taller, mismo día y litros: el planificador la junta con el relleno 4.
+        $this->filasViejas[] = $this->vieja(5, 'DESPACHO', '2026-03-10 09:00:00', self::TALLER, 100, [
+            'maquina_codigo' => self::MOVIL, 'maquina_nombre' => 'Tanque móvil',
+        ]);
+
+        $r = $this->importar();
+
+        $this->assertSame(0, $r['nuevos']);
+        $this->assertSame(1, $r['salidas_tardias_de_relleno_sin_salida']);
+        $this->assertSame(0, $r['salidas_tardias_importadas']);
+        $this->assertSame(0, $r['traspasos_con_un_lado_importado']);
+        $this->assertSame($movimientos, CombustibleMovimiento::count());
+        $this->assertSame(0, CombustibleMovimiento::where('legacy_id', '5')->count());
+        $this->assertEquals($saldos, [$this->taller->refresh()->existencia_litros, $this->movil->refresh()->existencia_litros]);
+        $this->assertSame([], app(VerificadorTanques::class)->verificar(false));
+
+        $tercera = $this->importar();
+        $this->assertSame(0, $tercera['nuevos']);
+        $this->assertSame(1, $tercera['salidas_tardias_de_relleno_sin_salida']);
+        $this->assertSame($movimientos, CombustibleMovimiento::count());
+        $this->assertEquals($saldos, [$this->taller->refresh()->existencia_litros, $this->movil->refresh()->existencia_litros]);
+
+        $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
+            ->expectsOutputToContain('1 salida(s) real(es) del tanque con dispensador no se importaron')
+            ->doesntExpectOutputToContain('se importaron como traspaso')
+            ->assertExitCode(0);
+        $this->assertSame($movimientos, CombustibleMovimiento::count());
+    }
+
     public function test_el_comando_avisa_de_las_salidas_tardias_importadas(): void
     {
         $this->rellenar($this->taller, '2026-03-01 00:00:00', 1000, 25000);
@@ -641,7 +681,9 @@ class ImportadorLegacyTest extends TestCase
 
         $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
             ->expectsOutputToContain('1 salida(s) del tanque con dispensador capturada(s) tarde')
+            ->expectsOutputToContain('si es un duplicado de otra salida, cancélala en pantalla')
             ->doesntExpectOutputToContain('relleno(s) tardío(s)')
+            ->doesntExpectOutputToContain('no se importaron para no contar')
             ->assertExitCode(0);
     }
 

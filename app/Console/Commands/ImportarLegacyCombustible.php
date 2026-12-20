@@ -106,6 +106,15 @@ class ImportarLegacyCombustible extends Command
                 '%d salida(s) del tanque con dispensador capturada(s) tarde se importaron como traspaso al otro tanque, sin relleno propio: el relleno con el que empatan ya estaba importado con otra salida.',
                 $r['salidas_tardias_importadas'],
             ));
+            $this->warn('  Revísalas: si es un duplicado de otra salida, cancélala en pantalla.');
+        }
+        if (($r['salidas_tardias_de_relleno_sin_salida'] ?? 0) > 0) {
+            $this->warn(sprintf(
+                '%d salida(s) real(es) del tanque con dispensador no se importaron para no contar los litros dos veces.',
+                $r['salidas_tardias_de_relleno_sin_salida'],
+            ));
+            $this->warn('  El relleno del móvil con el que empatan ya se había importado con una salida automática del taller.');
+            $this->warn('  Revísalas a mano: si quieres el par exacto, cancela el traspaso automático y registra el real.');
         }
         foreach ($r['invalidas'] as $i) {
             $this->warn("Fila vieja #{$i['id']}: {$i['motivo']}");
