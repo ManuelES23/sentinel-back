@@ -113,6 +113,21 @@ return [
             // 'trust_server_certificate' => env('DB_TRUST_SERVER_CERTIFICATE', 'false'),
         ],
 
+        // Base del sistema viejo de combustible: solo lectura (importación del historial). Sin valores por omisión.
+        'legacy_sqlsrv' => [
+            'driver' => 'sqlsrv',
+            'host' => env('LEGACY_DB_HOST'),
+            'port' => env('LEGACY_DB_PORT', '1433'),
+            'database' => env('LEGACY_DB_DATABASE'),
+            'username' => env('LEGACY_DB_USERNAME'),
+            'password' => env('LEGACY_DB_PASSWORD'),
+            'charset' => 'utf8',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'encrypt' => env('LEGACY_DB_ENCRYPT', 'yes'),
+            'trust_server_certificate' => env('LEGACY_DB_TRUST_CERT', 'false'),
+        ],
+
     ],
 
     /*
