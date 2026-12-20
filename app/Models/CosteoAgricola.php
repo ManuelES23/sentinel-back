@@ -30,6 +30,7 @@ class CosteoAgricola extends Model
         'fecha',
         'user_id',
         'notas',
+        'purchase_order_id',
     ];
 
     protected $casts = [

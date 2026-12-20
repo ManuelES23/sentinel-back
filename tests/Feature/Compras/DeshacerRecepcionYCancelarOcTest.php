@@ -41,7 +41,9 @@ class DeshacerRecepcionYCancelarOcTest extends TestCase
         $this->req = $this->crearRequisicion($this->encargado, $this->almacenA, 'orden_generada');
         $this->oc = $this->crearOrden(['status' => 'approved', 'requisicion_campo_id' => $this->req->id], 10, 100);
         $this->req->update(['purchase_order_id' => $this->oc->id]);
+        $this->req->detalles()->update(['purchase_order_id' => $this->oc->id]);
         CosteoAgricola::create([
+            'purchase_order_id' => $this->oc->id,
             'temporada_id' => $this->temporada->id, 'tipo_fuente' => CosteoAgricola::TIPO_FUENTE_REQUISICION,
             'fuente_id' => $this->req->id, 'product_id' => $this->insumo->id, 'descripcion' => 'Insumo',
             'categoria' => 'otro', 'cantidad' => 10, 'costo_unitario' => 100, 'costo_total' => 1160,
@@ -189,15 +191,18 @@ class DeshacerRecepcionYCancelarOcTest extends TestCase
         $this->assertEquals(6, $this->stock());
     }
 
-    public function test_cancelar_oc_sin_recibir_regresa_la_requisicion_a_cotizada_y_anula_el_costeo(): void
+    public function test_cancelar_oc_sin_recibir_libera_los_renglones_sin_ganador_y_anula_el_costeo(): void
     {
         $this->actingAs($this->compras)->postJson(self::URL_OC . "/{$this->oc->id}/cancel", ['reason' => 'Proveedor sin existencia'], $this->headersEmpresa())
             ->assertOk();
 
         $this->assertSame('cancelled', $this->oc->fresh()->status);
         $req = $this->req->fresh();
-        $this->assertSame('cotizada', $req->status);
+        // Los renglones vuelven a pendientes con su ganador borrado (sin cotizaciones en este caso: «enviada»).
+        $this->assertSame('enviada', $req->status);
         $this->assertNull($req->purchase_order_id);
+        $this->assertSame('pendiente', $req->detalles()->first()->estado);
+        $this->assertNull($req->detalles()->first()->cotizacion_ganadora_id);
         $this->assertSame(0, CosteoAgricola::where('fuente_id', $req->id)->count());
         $this->assertSame(1, CosteoAgricola::onlyTrashed()->where('fuente_id', $req->id)->count());
     }
@@ -223,7 +228,7 @@ class DeshacerRecepcionYCancelarOcTest extends TestCase
         $this->actingAs($this->compras)->postJson(self::URL . "/$id/deshacer", ['motivo' => 'Se devolvió'], $this->headersEmpresa())->assertOk();
 
         $this->assertSame(PurchaseOrder::STATUS_CANCELLED, $this->oc->fresh()->status);
-        $this->assertSame('cotizada', $this->req->fresh()->status);
+        $this->assertSame('enviada', $this->req->fresh()->status);
         $this->assertEquals(0, $this->costeoVigente());
     }
 

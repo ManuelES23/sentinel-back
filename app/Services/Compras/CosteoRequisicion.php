@@ -9,21 +9,24 @@ use App\Models\User;
 
 /**
  * Costeo agrícola estimado de una requisición (tipo_fuente «requisicion»).
- * Se registra al generar la OC; si la OC se cancela, se anula (no llegó
- * nada) o se ajusta a lo que sí se recibió.
+ * Se registra por OC al generarla (columna purchase_order_id); si esa OC se
+ * cancela, se anula (no llegó nada) o se ajusta a lo que sí se recibió, sin
+ * tocar el costeo de las otras OC de la misma requisición.
  */
 class CosteoRequisicion
 {
-    /** Borra (lógico) todo el costeo estimado de la requisición. */
-    public function anular(RequisicionCampo $req): void
+    /** Borra (lógico) el costeo estimado de la OC (o, sin OC, todo el de la requisición). */
+    public function anular(RequisicionCampo $req, ?PurchaseOrder $oc = null): void
     {
-        $req->costeos()->get()->each->delete();
+        $req->costeos()
+            ->when($oc, fn ($q) => $q->where('purchase_order_id', $oc->id))
+            ->get()->each->delete();
     }
 
     /** Reemplaza el costeo estimado por el de lo que sí se recibió de la OC. */
     public function ajustarARecibido(RequisicionCampo $req, PurchaseOrder $oc, User $user): void
     {
-        $this->anular($req);
+        $this->anular($req, $oc);
         $this->registrar($req, $oc, $user, true);
     }
 
@@ -34,7 +37,11 @@ class CosteoRequisicion
     public function registrar(RequisicionCampo $req, PurchaseOrder $oc, User $user, bool $soloRecibido = false): void
     {
         $oc->load(['details.product.category']);
-        $detallesRequisicion = $req->detalles()->with('product.category')->get();
+        // Los renglones que tomó esta OC dan el lote y la etapa; si no hay ligados (datos anteriores), todos.
+        $detallesRequisicion = $req->detalles()->where('purchase_order_id', $oc->id)->with('product.category')->get();
+        if ($detallesRequisicion->isEmpty()) {
+            $detallesRequisicion = $req->detalles()->with('product.category')->get();
+        }
 
         // Renglones de la requisición por producto, en orden: se van
         // consumiendo para que dos partidas del mismo producto en etapas
@@ -62,6 +69,7 @@ class CosteoRequisicion
                 'etapa_id' => $det?->etapa_id,
                 'tipo_fuente' => CosteoAgricola::TIPO_FUENTE_REQUISICION,
                 'fuente_id' => $req->id,
+                'purchase_order_id' => $oc->id,
                 'product_id' => $linea->product_id,
                 'descripcion' => $det?->nombre_producto ?? $linea->product?->name,
                 'categoria' => $this->mapearCategoria($linea->product?->category?->name),
