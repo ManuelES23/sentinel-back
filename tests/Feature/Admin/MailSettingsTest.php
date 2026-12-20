@@ -4,10 +4,12 @@ namespace Tests\Feature\Admin;
 
 use App\Mail\PruebaConfiguracionCorreo;
 use App\Models\ActivityLog;
+use App\Models\SystemSetting;
 use App\Models\User;
 use App\Services\MailSettings;
 use App\Services\SettingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
 use Mockery;
@@ -175,6 +177,74 @@ class MailSettingsTest extends TestCase
 
         config(['services.microsoft_mail.client_id' => '']);
         $this->assertFalse(app(SettingsService::class)->forClient()['mail']['graph_ready']);
+    }
+
+    public function test_transporte_smtp_por_defecto(): void
+    {
+        $this->activarSmtp();
+
+        app(MailSettings::class)->apply();
+
+        $this->assertSame('smtp', config('mail.default'));
+    }
+
+    public function test_graph_con_respaldo_arma_la_cadena(): void
+    {
+        $this->credencialesGraph();
+        $this->activarSmtp(['mail.transport' => 'graph']);
+
+        app(MailSettings::class)->apply();
+
+        $this->assertSame('sentinel_failover', config('mail.default'));
+        $this->assertSame('failover', config('mail.mailers.sentinel_failover.transport'));
+        $this->assertSame(['graph', 'smtp'], config('mail.mailers.sentinel_failover.mailers'));
+        $this->assertArrayNotHasKey('retry_after', config('mail.mailers.sentinel_failover'));
+        $this->assertSame('graph', config('mail.mailers.graph.transport'));
+        $this->assertSame('no-reply@x.com', config('mail.mailers.graph.mailbox'));
+        $this->assertTrue(config('mail.mailers.graph.registrar_estado'));
+        $this->assertSame('graph', config('mail.mailers.graph_prueba.transport'));
+        $this->assertFalse(config('mail.mailers.graph_prueba.registrar_estado'));
+        $this->assertSame('smtp.x.com', config('mail.mailers.smtp.host'));
+    }
+
+    public function test_graph_sin_respaldo(): void
+    {
+        $this->credencialesGraph();
+        $this->activarSmtp(['mail.transport' => 'graph', 'mail.smtp_fallback' => false]);
+
+        app(MailSettings::class)->apply();
+
+        $this->assertSame('graph', config('mail.default'));
+    }
+
+    public function test_graph_con_respaldo_pero_sin_host_usa_solo_graph(): void
+    {
+        $this->credencialesGraph();
+        $this->activarSmtp(['mail.transport' => 'graph', 'mail.smtp_fallback' => false]);
+        // El respaldo se enciende después, directo: la validación exigiría host.
+        SystemSetting::updateOrCreate(['key' => 'mail.smtp_fallback'], ['value' => json_encode(true)]);
+        SystemSetting::updateOrCreate(['key' => 'mail.host'], ['value' => json_encode('')]);
+        app(SettingsService::class)->flush();
+
+        app(MailSettings::class)->apply();
+
+        $this->assertSame('graph', config('mail.default'));
+    }
+
+    public function test_graph_sin_credenciales_usa_smtp(): void
+    {
+        $this->activarSmtp();
+        // La validación impediría guardarlo, así que se inserta la fila directo.
+        SystemSetting::updateOrCreate(['key' => 'mail.transport'], ['value' => json_encode('graph')]);
+        app(SettingsService::class)->flush();
+        Log::spy();
+
+        app(MailSettings::class)->apply();
+
+        $this->assertSame('smtp', config('mail.default'));
+        Log::shouldHaveReceived('warning')
+            ->with('Correo: se eligió Graph pero faltan credenciales en el servidor; se usa SMTP.')
+            ->once();
     }
 
     public function test_guardar_graph_sin_credenciales_da_422(): void
