@@ -26,4 +26,10 @@ return [
         // Espera entre reintentos de la consulta, en milisegundos.
         'reintento_ms' => (int) env('DISPENSADOR_REINTENTO_MS', 2000),
     ],
+
+    // Importación del historial del sistema viejo (SQL Server, solo lectura).
+    'legacy' => [
+        'conexion' => 'legacy_sqlsrv',
+        'empresa' => env('COMBUSTIBLE_LEGACY_EMPRESA', 'splendidfarms'),
+    ],
 ];

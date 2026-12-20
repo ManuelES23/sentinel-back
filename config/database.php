@@ -113,6 +113,25 @@ return [
             // 'trust_server_certificate' => env('DB_TRUST_SERVER_CERTIFICATE', 'false'),
         ],
 
+        // Base del sistema viejo de combustible: solo lectura (importación del historial). Sin valores por omisión.
+        'legacy_sqlsrv' => [
+            'driver' => 'sqlsrv',
+            'host' => env('LEGACY_DB_HOST'),
+            'port' => env('LEGACY_DB_PORT', '1433'),
+            'database' => env('LEGACY_DB_DATABASE'),
+            'username' => env('LEGACY_DB_USERNAME'),
+            'password' => env('LEGACY_DB_PASSWORD'),
+            'charset' => 'utf8',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            // env() convierte «true»/«false» del .env en booleano y el DSN se arma con sprintf: se normaliza a texto
+            // (pdo_sqlsrv: Encrypt=yes|no, TrustServerCertificate=true|false). Lo que no se entienda (o vacío) cae en lo
+            // seguro: cifrar y no confiar en cualquier certificado.
+            'encrypt' => env('LEGACY_DB_ENCRYPT') === false
+                || in_array(strtolower(trim((string) env('LEGACY_DB_ENCRYPT'))), ['no', '0', 'off'], true) ? 'no' : 'yes',
+            'trust_server_certificate' => filter_var(env('LEGACY_DB_TRUST_CERT', false), FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) === true ? 'true' : 'false',
+        ],
+
     ],
 
     /*

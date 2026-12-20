@@ -41,34 +41,13 @@ class LibroTanque
      */
     public function registrarRelleno(CombustibleTanque $t, array $d, int $userId, bool $permitirNegativo = false): CombustibleMovimiento
     {
-        $this->validarLitros($d);
-        if (! isset($d['importe']) || ! is_numeric($d['importe']) || (float) $d['importe'] < 0) {
-            throw ValidationException::withMessages(['importe' => 'El importe del relleno no puede ser negativo.']);
-        }
+        $this->validarRelleno($d);
 
         return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo) {
             $this->bloquearEmpresa($t->enterprise_id, $t);
             $tanque = $t;
 
-            $mov = CombustibleMovimiento::create([
-                'enterprise_id' => $tanque->enterprise_id,
-                'tanque_id' => $tanque->id,
-                'tipo' => CombustibleMovimiento::TIPO_RELLENO,
-                'fecha_hora' => $d['fecha_hora'],
-                'litros' => $d['litros'],
-                'costo_unitario' => $this->costoDeEntrada((float) $d['litros'], (float) $d['importe']),
-                'importe' => round((float) $d['importe'], 2),
-                'existencia_despues' => 0,
-                'valor_despues' => 0,
-                'costo_promedio_despues' => 0,
-                'factura_folio' => $d['factura_folio'] ?? null,
-                'proveedor' => $d['proveedor'] ?? null,
-                'origen' => $d['origen'] ?? CombustibleMovimiento::ORIGEN_MANUAL,
-                'legacy_id' => $d['legacy_id'] ?? null,
-                'estado' => CombustibleMovimiento::ESTADO_VIGENTE,
-                'observaciones' => $d['observaciones'] ?? null,
-                'created_by' => $userId,
-            ]);
+            $mov = CombustibleMovimiento::create($this->datosRelleno($tanque, $d, $userId));
 
             $this->costear($this->reproducir($tanque, $this->texto($d['fecha_hora']), $permitirNegativo));
             $t->refresh();
@@ -86,50 +65,17 @@ class LibroTanque
     public function registrarTraspaso(CombustibleTanque $origen, CombustibleTanque $destino, array $d, ?int $userId, bool $permitirNegativo = false): array
     {
         $this->validarLitros($d);
-        if ($origen->id === $destino->id) {
-            throw ValidationException::withMessages(['tanque_destino' => 'El traspaso debe ser entre tanques distintos.']);
-        }
-        if ($origen->enterprise_id !== $destino->enterprise_id) {
-            throw ValidationException::withMessages(['tanque_destino' => 'El traspaso debe ser entre tanques de la misma empresa.']);
-        }
+        $this->validarTanquesTraspaso($origen, $destino);
 
         return $this->conRefrescoSiFalla([$origen, $destino], fn () => DB::transaction(function () use ($origen, $destino, $d, $userId, $permitirNegativo) {
             // Los tanques de la empresa se bloquean en orden de id (CandadoTanques) antes de leer nada.
             $this->bloquearEmpresa($origen->enterprise_id, $origen, $destino);
-            $tanqueOrigen = $origen;
-            $tanqueDestino = $destino;
 
-            $base = [
-                'enterprise_id' => $tanqueOrigen->enterprise_id,
-                'fecha_hora' => $d['fecha_hora'],
-                'litros' => $d['litros'],
-                'existencia_despues' => 0,
-                'valor_despues' => 0,
-                'costo_promedio_despues' => 0,
-                'origen' => $d['origen'] ?? CombustibleMovimiento::ORIGEN_MANUAL,
-                'estado' => CombustibleMovimiento::ESTADO_VIGENTE,
-                'observaciones' => $d['observaciones'] ?? null,
-                'created_by' => $userId,
-            ];
-
-            $salida = CombustibleMovimiento::create($base + [
-                'tanque_id' => $tanqueOrigen->id,
-                'tipo' => CombustibleMovimiento::TIPO_TRASPASO_SALIDA,
-                'tanque_contraparte_id' => $tanqueDestino->id,
-                'id_externo' => $d['id_externo'] ?? null,
-                'legacy_id' => $d['legacy_id'] ?? null,
-            ]);
-            $entrada = CombustibleMovimiento::create($base + [
-                'tanque_id' => $tanqueDestino->id,
-                'tipo' => CombustibleMovimiento::TIPO_TRASPASO_ENTRADA,
-                'tanque_contraparte_id' => $tanqueOrigen->id,
-                'traspaso_par_id' => $salida->id,
-            ]);
-            $salida->update(['traspaso_par_id' => $entrada->id]);
+            [$salida, $entrada] = $this->crearParTraspaso($origen, $destino, $d, $userId);
 
             // reproducir() del origen calcula el costo de la salida, se lo pasa a la entrada
             // y reproduce el destino desde esa fecha.
-            $this->costear($this->reproducir($tanqueOrigen, $this->texto($d['fecha_hora']), $permitirNegativo));
+            $this->costear($this->reproducir($origen,$this->texto($d['fecha_hora']), $permitirNegativo));
             $origen->refresh();
             $destino->refresh();
 
@@ -143,46 +89,348 @@ class LibroTanque
     public function registrarDespacho(CombustibleTanque $t, array $d, ?int $userId, bool $permitirNegativo = false): CombustibleMovimiento
     {
         $this->validarLitros($d);
-        // Con motivo, el despacho nace por revisar: baja la existencia pero no se costea.
-        $motivoRevision = ($d['motivo_revision'] ?? null) ?: null;
 
-        return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo, $motivoRevision) {
+        return $this->conRefrescoSiFalla([$t], fn () => DB::transaction(function () use ($t, $d, $userId, $permitirNegativo) {
             $this->bloquearEmpresa($t->enterprise_id, $t);
             $tanque = $t;
 
-            $mov = CombustibleMovimiento::create([
-                'enterprise_id' => $tanque->enterprise_id,
-                'tanque_id' => $tanque->id,
-                'tipo' => CombustibleMovimiento::TIPO_DESPACHO,
-                'fecha_hora' => $d['fecha_hora'],
-                'litros' => $d['litros'],
-                'existencia_despues' => 0,
-                'valor_despues' => 0,
-                'costo_promedio_despues' => 0,
-                'fixed_asset_id' => $d['fixed_asset_id'] ?? null,
-                'lote_id' => $d['lote_id'] ?? null,
-                'es_todos' => (bool) ($d['es_todos'] ?? false),
-                'operador_employee_id' => $d['operador_employee_id'] ?? null,
-                'operador_nombre' => $d['operador_nombre'] ?? null,
-                'actividad' => $d['actividad'] ?? null,
-                'km_horas' => $d['km_horas'] ?? null,
-                'vehiculo_externo' => $d['vehiculo_externo'] ?? null,
-                'vehiculo_clave' => $d['vehiculo_clave'] ?? null,
-                'lote_externo' => $d['lote_externo'] ?? null,
-                'origen' => $d['origen'] ?? CombustibleMovimiento::ORIGEN_MANUAL,
-                'id_externo' => $d['id_externo'] ?? null,
-                'legacy_id' => $d['legacy_id'] ?? null,
-                'estado' => $motivoRevision === null ? CombustibleMovimiento::ESTADO_VIGENTE : CombustibleMovimiento::ESTADO_POR_REVISAR,
-                'motivo_revision' => $motivoRevision,
-                'observaciones' => $d['observaciones'] ?? null,
-                'created_by' => $userId,
-            ]);
+            $mov = CombustibleMovimiento::create($this->datosDespacho($tanque, $d, $userId));
 
             $this->costear([...$this->reproducir($tanque, $this->texto($d['fecha_hora']), $permitirNegativo), $mov->id]);
             $t->refresh();
 
             return $mov->refresh();
         }, 3));
+    }
+
+    /**
+     * Alta masiva para los importadores: inserta los renglones crudos de rellenos, despachos y
+     * traspasos (en el orden recibido), reproduce UNA vez cada tanque tocado desde su fecha más
+     * vieja y costea en tandas. Todo o nada: las filas se validan antes de escribir y cualquier
+     * error (con el número de fila) revierte la llamada completa. La existencia puede quedar en
+     * negativo (el historial manda); un relleno con fecha anterior la corrige después.
+     *
+     * Sin `origen`, cada fila entra como `importacion`. En un traspaso, `legacy_id` va en la salida
+     * y `legacy_id_entrada` en el `legacy_id` de la entrada.
+     *
+     * @param  list<array<string, mixed>>  $filas  cada una con `tipo` (relleno | despacho | traspaso) y los
+     *                                            campos de registrarRelleno/registrarDespacho/registrarTraspaso,
+     *                                            más `tanque_id` (y `tanque_destino_id` en traspasos)
+     * @return array{creados: int, despacho_ids: list<int>} filas creadas (un traspaso cuenta 1) e ids de los despachos nuevos
+     *
+     * @throws ValidationException
+     */
+    public function registrarMasivo(array $filas, int $userId): array
+    {
+        $filas = array_values($filas);
+        if ($filas === []) {
+            return ['creados' => 0, 'despacho_ids' => []];
+        }
+
+        $tanques = $this->validarFilasMasivas($filas);
+        $enterpriseId = reset($tanques)->enterprise_id;
+
+        return DB::transaction(function () use ($filas, $userId, $tanques, $enterpriseId) {
+            $this->bloquearEmpresa($enterpriseId, ...array_values($tanques));
+            $this->validarIdentificadoresLibres($filas, $enterpriseId);
+
+            $origenPorOmision = ['origen' => CombustibleMovimiento::ORIGEN_IMPORTACION];
+            $despachoIds = [];
+            $desde = [];
+            $traspasos = [];
+            foreach ($filas as $fila) {
+                $d = $fila + $origenPorOmision;
+                $fecha = $this->texto($d['fecha_hora']);
+                $tanque = $tanques[(int) $d['tanque_id']];
+                $desde[$tanque->id] = min($desde[$tanque->id] ?? $fecha, $fecha);
+
+                match ($d['tipo']) {
+                    CombustibleMovimiento::TIPO_RELLENO => CombustibleMovimiento::create($this->datosRelleno($tanque, $d, $userId)),
+                    CombustibleMovimiento::TIPO_DESPACHO => $despachoIds[] = CombustibleMovimiento::create($this->datosDespacho($tanque, $d, $userId))->id,
+                    default => $this->crearParTraspaso($tanque, $tanques[(int) $d['tanque_destino_id']], $d, $userId),
+                };
+
+                if ($d['tipo'] === 'traspaso') {
+                    $destinoId = (int) $d['tanque_destino_id'];
+                    $desde[$destinoId] = min($desde[$destinoId] ?? $fecha, $fecha);
+                    $traspasos[] = [$tanque->id, $destinoId, $fecha];
+                }
+            }
+
+            $recalculados = $this->reproducirUnaVez($tanques, $desde, $traspasos);
+            $this->costear([...$recalculados, ...$despachoIds]);
+
+            foreach ($tanques as $tanque) {
+                $tanque->refresh();
+            }
+
+            return ['creados' => count($filas), 'despacho_ids' => $despachoIds];
+        }, 3);
+    }
+
+    /**
+     * Valida forma y tanques de todas las filas antes de escribir; junta todos los errores.
+     *
+     * @param  list<array<string, mixed>>  $filas
+     * @return array<int, CombustibleTanque> los tanques mencionados, por id (todos de la misma empresa)
+     */
+    private function validarFilasMasivas(array $filas): array
+    {
+        $ids = [];
+        foreach ($filas as $fila) {
+            foreach (['tanque_id', 'tanque_destino_id'] as $campo) {
+                if (isset($fila[$campo]) && is_numeric($fila[$campo])) {
+                    $ids[(int) $fila[$campo]] = true;
+                }
+            }
+        }
+        $tanques = CombustibleTanque::whereIn('id', array_keys($ids))->orderBy('id')->get()->keyBy('id')->all();
+
+        $errores = [];
+        $empresa = null;
+        foreach ($filas as $i => $fila) {
+            $n = $i + 1;
+            try {
+                $tipo = $fila['tipo'] ?? null;
+                if (! in_array($tipo, [CombustibleMovimiento::TIPO_RELLENO, CombustibleMovimiento::TIPO_DESPACHO, 'traspaso'], true)) {
+                    throw ValidationException::withMessages(['tipo' => 'El tipo debe ser relleno, despacho o traspaso.']);
+                }
+                $tanque = $tanques[(int) ($fila['tanque_id'] ?? 0)] ?? null;
+                if (! $tanque) {
+                    throw ValidationException::withMessages(['tanque_id' => 'El tanque no existe.']);
+                }
+                $empresa ??= $tanque->enterprise_id;
+                if ($tanque->enterprise_id !== $empresa) {
+                    throw ValidationException::withMessages(['tanque_id' => 'Todos los tanques deben ser de la misma empresa.']);
+                }
+                $tipo === CombustibleMovimiento::TIPO_RELLENO ? $this->validarRelleno($fila) : $this->validarLitros($fila);
+                try {
+                    Carbon::parse($fila['fecha_hora']);
+                } catch (\Throwable) {
+                    throw ValidationException::withMessages(['fecha_hora' => 'La fecha y hora no son válidas.']);
+                }
+                if ($tipo === 'traspaso') {
+                    $destino = $tanques[(int) ($fila['tanque_destino_id'] ?? 0)] ?? null;
+                    if (! $destino) {
+                        throw ValidationException::withMessages(['tanque_destino' => 'El tanque de destino no existe.']);
+                    }
+                    $this->validarTanquesTraspaso($tanque, $destino);
+                }
+            } catch (ValidationException $e) {
+                $errores["filas.{$n}"] = "Fila {$n}: " . collect($e->errors())->flatten()->first();
+            }
+        }
+        if ($errores) {
+            throw ValidationException::withMessages($errores);
+        }
+
+        return $tanques;
+    }
+
+    /**
+     * Ningún `legacy_id` / `legacy_id_entrada` / `id_externo` de las filas puede repetirse entre ellas
+     * ni existir ya en la empresa (son únicos por empresa). Consulta en tandas de CosteoCombustible::$tanda.
+     *
+     * @param  list<array<string, mixed>>  $filas
+     */
+    private function validarIdentificadoresLibres(array $filas, int $enterpriseId): void
+    {
+        $errores = [];
+        foreach (['legacy_id' => ['legacy_id', 'legacy_id_entrada'], 'id_externo' => ['id_externo']] as $columna => $campos) {
+            $filaDe = [];
+            foreach ($filas as $i => $fila) {
+                foreach ($campos as $campo) {
+                    $valor = $fila[$campo] ?? null;
+                    if ($valor === null || $valor === '') {
+                        continue;
+                    }
+                    $valor = (string) $valor;
+                    if (isset($filaDe[$valor])) {
+                        $errores['filas.' . ($i + 1)] ??= sprintf('Fila %d: el %s %s está repetido (fila %d).', $i + 1, $campo, $valor, $filaDe[$valor]);
+                    } else {
+                        $filaDe[$valor] = $i + 1;
+                    }
+                }
+            }
+
+            foreach (array_chunk(array_keys($filaDe), max(1, CosteoCombustible::$tanda)) as $tanda) {
+                $existentes = CombustibleMovimiento::where('enterprise_id', $enterpriseId)
+                    ->whereIn($columna, array_map('strval', $tanda))
+                    ->pluck($columna);
+                foreach ($existentes as $valor) {
+                    $n = $filaDe[(string) $valor];
+                    $errores["filas.{$n}"] ??= sprintf('Fila %d: el %s %s ya existe.', $n, $columna, $valor);
+                }
+            }
+        }
+        if ($errores) {
+            ksort($errores, SORT_NATURAL);
+            throw ValidationException::withMessages($errores);
+        }
+    }
+
+    /**
+     * Reproduce cada tanque tocado UNA vez desde su fecha más vieja (permitiendo negativo). Primero los
+     * orígenes de traspasos: su reproducción ya lleva al destino desde la fecha del traspaso, así que un
+     * destino cuyo primer movimiento nuevo es igual o posterior a esa fecha no se vuelve a reproducir.
+     *
+     * @param  array<int, CombustibleTanque>  $tanques
+     * @param  array<int, string>  $desde  fecha más vieja por tanque
+     * @param  list<array{0: int, 1: int, 2: string}>  $traspasos  origen, destino, fecha
+     * @return list<int> despachos recalculados
+     */
+    private function reproducirUnaVez(array $tanques, array $desde, array $traspasos): array
+    {
+        $despachos = [];
+        $cubierto = [];
+        foreach ($this->ordenOrigenesPrimero(array_keys($desde), $traspasos) as $tanqueId) {
+            if (isset($cubierto[$tanqueId]) && $cubierto[$tanqueId] <= $desde[$tanqueId]) {
+                continue;
+            }
+            foreach ($this->reproducir($tanques[$tanqueId], $desde[$tanqueId], true) as $id) {
+                $despachos[$id] = $id;
+            }
+            $cubierto[$tanqueId] = $desde[$tanqueId];
+            foreach ($traspasos as [$origenId, $destinoId, $fecha]) {
+                if ($origenId === $tanqueId && $fecha >= $desde[$tanqueId]) {
+                    $cubierto[$destinoId] = min($cubierto[$destinoId] ?? $fecha, $fecha);
+                }
+            }
+        }
+
+        return array_values($despachos);
+    }
+
+    /**
+     * Tanques en orden topológico de los traspasos (origen antes que destino); con un ciclo, el resto por id.
+     *
+     * @param  list<int>  $tanqueIds
+     * @param  list<array{0: int, 1: int, 2: string}>  $traspasos
+     * @return list<int>
+     */
+    private function ordenOrigenesPrimero(array $tanqueIds, array $traspasos): array
+    {
+        sort($tanqueIds);
+        $entradas = array_fill_keys($tanqueIds, []);
+        foreach ($traspasos as [$origenId, $destinoId]) {
+            $entradas[$destinoId][$origenId] = true;
+        }
+
+        $orden = [];
+        while ($entradas) {
+            $libres = array_keys(array_filter($entradas, fn ($origenes) => $origenes === []));
+            $siguiente = $libres[0] ?? array_key_first($entradas);
+            $orden[] = $siguiente;
+            unset($entradas[$siguiente]);
+            foreach ($entradas as $id => $origenes) {
+                unset($entradas[$id][$siguiente]);
+            }
+        }
+
+        return $orden;
+    }
+
+    /** @return array<string, mixed> renglón crudo de un relleno (sin calcular: lo calcula reproducir()) */
+    private function datosRelleno(CombustibleTanque $tanque, array $d, ?int $userId): array
+    {
+        return [
+            'enterprise_id' => $tanque->enterprise_id,
+            'tanque_id' => $tanque->id,
+            'tipo' => CombustibleMovimiento::TIPO_RELLENO,
+            'fecha_hora' => $d['fecha_hora'],
+            'litros' => $d['litros'],
+            'costo_unitario' => $this->costoDeEntrada((float) $d['litros'], (float) $d['importe']),
+            'importe' => round((float) $d['importe'], 2),
+            'existencia_despues' => 0,
+            'valor_despues' => 0,
+            'costo_promedio_despues' => 0,
+            'factura_folio' => $d['factura_folio'] ?? null,
+            'proveedor' => $d['proveedor'] ?? null,
+            'origen' => $d['origen'] ?? CombustibleMovimiento::ORIGEN_MANUAL,
+            'legacy_id' => $d['legacy_id'] ?? null,
+            'estado' => CombustibleMovimiento::ESTADO_VIGENTE,
+            'observaciones' => $d['observaciones'] ?? null,
+            'created_by' => $userId,
+        ];
+    }
+
+    /**
+     * Renglón crudo de un despacho. Con motivo de revisión nace por revisar: baja la existencia
+     * pero no se costea.
+     *
+     * @return array<string, mixed>
+     */
+    private function datosDespacho(CombustibleTanque $tanque, array $d, ?int $userId): array
+    {
+        $motivoRevision = ($d['motivo_revision'] ?? null) ?: null;
+
+        return [
+            'enterprise_id' => $tanque->enterprise_id,
+            'tanque_id' => $tanque->id,
+            'tipo' => CombustibleMovimiento::TIPO_DESPACHO,
+            'fecha_hora' => $d['fecha_hora'],
+            'litros' => $d['litros'],
+            'existencia_despues' => 0,
+            'valor_despues' => 0,
+            'costo_promedio_despues' => 0,
+            'fixed_asset_id' => $d['fixed_asset_id'] ?? null,
+            'lote_id' => $d['lote_id'] ?? null,
+            'es_todos' => (bool) ($d['es_todos'] ?? false),
+            'operador_employee_id' => $d['operador_employee_id'] ?? null,
+            'operador_nombre' => $d['operador_nombre'] ?? null,
+            'actividad' => $d['actividad'] ?? null,
+            'km_horas' => $d['km_horas'] ?? null,
+            'vehiculo_externo' => $d['vehiculo_externo'] ?? null,
+            'vehiculo_clave' => $d['vehiculo_clave'] ?? null,
+            'lote_externo' => $d['lote_externo'] ?? null,
+            'origen' => $d['origen'] ?? CombustibleMovimiento::ORIGEN_MANUAL,
+            'id_externo' => $d['id_externo'] ?? null,
+            'legacy_id' => $d['legacy_id'] ?? null,
+            'estado' => $motivoRevision === null ? CombustibleMovimiento::ESTADO_VIGENTE : CombustibleMovimiento::ESTADO_POR_REVISAR,
+            'motivo_revision' => $motivoRevision,
+            'observaciones' => $d['observaciones'] ?? null,
+            'created_by' => $userId,
+        ];
+    }
+
+    /**
+     * Crea la salida y la entrada crudas de un traspaso y las cruza por `traspaso_par_id`. La salida lleva
+     * `id_externo` y `legacy_id`; la entrada, `legacy_id_entrada` (si viene) como su `legacy_id`.
+     *
+     * @return array{0: CombustibleMovimiento, 1: CombustibleMovimiento} salida y entrada
+     */
+    private function crearParTraspaso(CombustibleTanque $origen, CombustibleTanque $destino, array $d, ?int $userId): array
+    {
+        $base = [
+            'enterprise_id' => $origen->enterprise_id,
+            'fecha_hora' => $d['fecha_hora'],
+            'litros' => $d['litros'],
+            'existencia_despues' => 0,
+            'valor_despues' => 0,
+            'costo_promedio_despues' => 0,
+            'origen' => $d['origen'] ?? CombustibleMovimiento::ORIGEN_MANUAL,
+            'estado' => CombustibleMovimiento::ESTADO_VIGENTE,
+            'observaciones' => $d['observaciones'] ?? null,
+            'created_by' => $userId,
+        ];
+
+        $salida = CombustibleMovimiento::create($base + [
+            'tanque_id' => $origen->id,
+            'tipo' => CombustibleMovimiento::TIPO_TRASPASO_SALIDA,
+            'tanque_contraparte_id' => $destino->id,
+            'id_externo' => $d['id_externo'] ?? null,
+            'legacy_id' => $d['legacy_id'] ?? null,
+        ]);
+        $entrada = CombustibleMovimiento::create($base + [
+            'tanque_id' => $destino->id,
+            'tipo' => CombustibleMovimiento::TIPO_TRASPASO_ENTRADA,
+            'tanque_contraparte_id' => $origen->id,
+            'traspaso_par_id' => $salida->id,
+            'legacy_id' => ($d['legacy_id_entrada'] ?? null) ?: null,
+        ]);
+        $salida->update(['traspaso_par_id' => $entrada->id]);
+
+        return [$salida, $entrada];
     }
 
     /**
@@ -743,6 +991,24 @@ class LibroTanque
         }
         if (! isset($d['litros']) || ! is_numeric($d['litros']) || (float) $d['litros'] <= 0) {
             throw ValidationException::withMessages(['litros' => 'Los litros deben ser mayores a cero.']);
+        }
+    }
+
+    private function validarRelleno(array $d): void
+    {
+        $this->validarLitros($d);
+        if (! isset($d['importe']) || ! is_numeric($d['importe']) || (float) $d['importe'] < 0) {
+            throw ValidationException::withMessages(['importe' => 'El importe del relleno no puede ser negativo.']);
+        }
+    }
+
+    private function validarTanquesTraspaso(CombustibleTanque $origen, CombustibleTanque $destino): void
+    {
+        if ($origen->id === $destino->id) {
+            throw ValidationException::withMessages(['tanque_destino' => 'El traspaso debe ser entre tanques distintos.']);
+        }
+        if ($origen->enterprise_id !== $destino->enterprise_id) {
+            throw ValidationException::withMessages(['tanque_destino' => 'El traspaso debe ser entre tanques de la misma empresa.']);
         }
     }
 

@@ -2,12 +2,15 @@
 
 namespace Tests\Feature\Combustible;
 
+use App\Models\ActivityLog;
 use App\Models\Combustible\CombustibleMovimiento;
 use App\Models\Combustible\CombustibleReparto;
 use App\Models\CosteoAgricola;
 use App\Models\FixedAsset;
 use App\Models\Lote;
 use App\Models\User;
+use App\Services\Combustible\CandadoTanques;
+use App\Services\Combustible\CosteoCombustible;
 use App\Services\Combustible\LibroTanque;
 use App\Services\Combustible\RepartoCombustible;
 use App\Services\Combustible\ResolutorDispensador;
@@ -63,6 +66,7 @@ class RepartoCadenaTest extends TestCase
     protected function tearDown(): void
     {
         Carbon::setTestNow();
+        CosteoCombustible::$tanda = 5000;
         parent::tearDown();
     }
 
@@ -315,5 +319,77 @@ class RepartoCadenaTest extends TestCase
         }
         // La escritura se revirtió completa: el reparto sigue como estaba.
         $this->assertSame(['A' => 1875.0, 'B' => 625.0], $this->lineasPorLote($this->enero));
+    }
+
+    // --- Plan 4, tarea 1: volumen y líneas que no se tocan ---
+
+    /** Ids de las líneas vigentes del reparto, por lote_id. */
+    private function idsDeLineas(CombustibleReparto $r): array
+    {
+        return CosteoAgricola::where('tipo_fuente', CosteoAgricola::TIPO_FUENTE_COMBUSTIBLE_REPARTO)
+            ->where('fuente_id', $r->id)
+            ->orderBy('lote_id')
+            ->pluck('id', 'lote_id')
+            ->all();
+    }
+
+    public function test_cada_reparto_afectado_se_reaplica_una_sola_vez_aunque_varias_tandas_lo_toquen(): void
+    {
+        $this->escenarioBase();
+        $ids = [$this->despachoCamion->id];
+        foreach (['2026-01-12', '2026-01-13', '2026-01-14', '2026-01-15'] as $dia) {
+            $ids[] = $this->sinLote("{$dia} 08:00", 10)->id;
+        }
+        $this->assertSame(5, $this->enero->fresh()->despachos);
+        $antes = $this->lineasPorLote($this->enero);
+
+        $contador = new class extends RepartoCombustible {
+            /** @var array<int, int> */
+            public array $veces = [];
+
+            public function aplicar(CombustibleReparto $r): void
+            {
+                $this->veces[$r->id] = ($this->veces[$r->id] ?? 0) + 1;
+                parent::aplicar($r);
+            }
+        };
+        $this->app->instance(RepartoCombustible::class, $contador);
+
+        CosteoCombustible::$tanda = 2;
+        DB::transaction(fn () => app(CosteoCombustible::class)->rehacer($ids));
+
+        $this->assertSame([$this->enero->id => 1], $contador->veces);
+        $this->assertSame($antes, $this->lineasPorLote($this->enero));
+        $this->assertSame(5, $this->enero->fresh()->despachos);
+    }
+
+    public function test_reaplicar_un_reparto_sin_cambios_no_recrea_sus_lineas(): void
+    {
+        $this->escenarioBase();
+        $antes = $this->idsDeLineas($this->enero);
+        $this->assertCount(2, $antes);
+        $logs = ActivityLog::count();
+
+        $aplicar = function () {
+            DB::transaction(function () {
+                CandadoTanques::empresa($this->empresa->id);
+                $this->servicio()->aplicar($this->enero);
+            });
+        };
+        $aplicar();
+        $aplicar();
+
+        $this->assertSame($antes, $this->idsDeLineas($this->enero));
+        $this->assertSame($logs, ActivityLog::count());
+
+        // La línea del lote A ya no trae lo que le toca: solo esa se rehace.
+        CosteoAgricola::whereKey($antes[$this->lote->id])->update(['costo_total' => 1]);
+        $aplicar();
+
+        $despues = $this->idsDeLineas($this->enero);
+        $this->assertNotSame($antes[$this->lote->id], $despues[$this->lote->id]);
+        $this->assertSame($antes[$this->loteB->id], $despues[$this->loteB->id]);
+        $this->assertSame(['A' => 1875.0, 'B' => 625.0], $this->lineasPorLote($this->enero));
+        $this->assertTrue(CosteoAgricola::withTrashed()->find($antes[$this->lote->id])->trashed());
     }
 }
