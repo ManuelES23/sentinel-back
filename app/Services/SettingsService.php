@@ -21,6 +21,9 @@ class SettingsService
 {
     public const CACHE_KEY = 'system_settings';
 
+    /** Estado del correo (no está en DEFINITIONS: fuera de la API por construcción). */
+    private const CLAVE_GRAPH_FALLA = 'estado_correo.graph_falla';
+
     public const DEFINITIONS = [
         'session.idle_enabled' => ['default' => true, 'rules' => ['boolean']],
         'session.idle_minutes' => ['default' => 120, 'rules' => ['integer', 'min:5', 'max:1440']],
@@ -36,6 +39,8 @@ class SettingsService
         'mail.password' => ['default' => '', 'rules' => ['nullable', 'string', 'max:255'], 'secret' => true],
         'mail.from_address' => ['default' => '', 'rules' => ['nullable', 'email', 'max:255']],
         'mail.from_name' => ['default' => null, 'rules' => ['nullable', 'string', 'max:255']],
+        'mail.transport' => ['default' => 'smtp', 'rules' => ['string', 'in:smtp,graph']],
+        'mail.smtp_fallback' => ['default' => true, 'rules' => ['boolean']],
         'backups.enabled' => ['default' => true, 'rules' => ['boolean']],
         'backups.hour' => ['default' => 2, 'rules' => ['integer', 'min:0', 'max:23']],
         'backups.keep_scheduled' => ['default' => 7, 'rules' => ['integer', 'min:1', 'max:90']],
@@ -43,7 +48,6 @@ class SettingsService
 
     /** Reglas extra que solo aplican al validar la petición completa. */
     private const REQUEST_EXTRA_RULES = [
-        'mail.host' => ['required_if_accepted:mail.enabled'],
         'mail.from_address' => ['required_if_accepted:mail.enabled'],
     ];
 
@@ -71,10 +75,8 @@ class SettingsService
 
     public function all(): array
     {
-        // Sin memoria en la instancia: un worker de cola la dejaría obsoleta.
-        try {
-            $guardados = Cache::rememberForever(self::CACHE_KEY, fn () => SystemSetting::pluck('value', 'key')->all());
-        } catch (Throwable) {
+        $guardados = $this->guardados();
+        if ($guardados === null) {
             // Tabla inexistente (p. ej. durante migrate): solo valores por defecto, sin cachear.
             return $this->defaults();
         }
@@ -87,6 +89,19 @@ class SettingsService
         }
 
         return $valores;
+    }
+
+    /**
+     * Todas las filas guardadas (clave → JSON crudo), o null si la tabla no existe.
+     * Sin memoria en la instancia: un worker de cola la dejaría obsoleta.
+     */
+    private function guardados(): ?array
+    {
+        try {
+            return Cache::rememberForever(self::CACHE_KEY, fn () => SystemSetting::pluck('value', 'key')->all());
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**
@@ -149,7 +164,77 @@ class SettingsService
             $datos[$grupo][$campo] = $valor;
         }
 
+        // Derivados de solo lectura: no están en DEFINITIONS, así que update() nunca los acepta.
+        $datos['mail']['graph_ready'] = $this->graphListo();
+        $datos['mail']['graph_falla'] = $this->graphFalla();
+
         return $datos;
+    }
+
+    /** Credenciales de Microsoft Graph del servidor (.env): los tres valores no vacíos. */
+    public function graphListo(): bool
+    {
+        foreach (['tenant_id', 'client_id', 'client_secret'] as $campo) {
+            if (blank(config('services.microsoft_mail.'.$campo))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Fallo de Graph pendiente ({at, motivo}) o null. Sale de la misma caché que all(). */
+    public function graphFalla(): ?array
+    {
+        $crudo = ($this->guardados() ?? [])[self::CLAVE_GRAPH_FALLA] ?? null;
+        if ($crudo === null) {
+            return null;
+        }
+
+        $valor = json_decode((string) $crudo, true);
+
+        return is_array($valor) ? $valor : null;
+    }
+
+    /** Escribe o borra el estado del fallo de Graph. Sin validación ni ActivityLog. */
+    public function guardarGraphFalla(?array $valor): void
+    {
+        if ($valor === null) {
+            SystemSetting::where('key', self::CLAVE_GRAPH_FALLA)->delete();
+        } else {
+            SystemSetting::updateOrCreate(
+                ['key' => self::CLAVE_GRAPH_FALLA],
+                ['value' => json_encode($valor)],
+            );
+        }
+
+        $this->flush();
+    }
+
+    /**
+     * Errores condicionales de correo que dependen de varios campos a la vez.
+     *
+     * @param  array  $entrada  petición con claves con puntos
+     * @param  array  $actuales  all()
+     * @return array<string, string>  clave → mensaje
+     */
+    public function erroresCorreo(array $entrada, array $actuales): array
+    {
+        $errores = [];
+
+        if (($entrada['mail.transport'] ?? null) === 'graph' && ! $this->graphListo()) {
+            $errores['mail.transport'] = 'Faltan las credenciales de Microsoft Graph en el servidor (.env). Pide al administrador del servidor que las configure.';
+        }
+
+        $activo = filter_var($entrada['mail.enabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $transporte = $entrada['mail.transport'] ?? $actuales['mail.transport'];
+        $respaldo = filter_var($entrada['mail.smtp_fallback'] ?? $actuales['mail.smtp_fallback'], FILTER_VALIDATE_BOOLEAN);
+
+        if ($activo && ($transporte === 'smtp' || $respaldo) && blank($entrada['mail.host'] ?? '')) {
+            $errores['mail.host'] = 'Este campo es obligatorio.';
+        }
+
+        return $errores;
     }
 
     /** @return array{enabled: bool, hour: int, keep_scheduled: int} */
@@ -213,6 +298,8 @@ class SettingsService
             'mail.password' => 'la contraseña SMTP',
             'mail.from_address' => 'el correo del remitente',
             'mail.from_name' => 'el nombre del remitente',
+            'mail.transport' => 'el canal de envío',
+            'mail.smtp_fallback' => 'el respaldo SMTP',
             'backups.enabled' => 'los respaldos automáticos',
             'backups.hour' => 'la hora del respaldo',
             'backups.keep_scheduled' => 'los respaldos a conservar',

@@ -3,6 +3,9 @@
 namespace App\Providers;
 
 use App\Contracts\VolcadorBaseDatos;
+use App\Mail\Transport\EstadoGraph;
+use App\Mail\Transport\GraphTokenProvider;
+use App\Mail\Transport\GraphTransport;
 use App\Services\MailSettings;
 use App\Services\Respaldos\MysqlDumpPhpVolcador;
 use App\Services\SettingsService;
@@ -10,6 +13,7 @@ use App\Support\PasswordPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -95,6 +99,15 @@ class AppServiceProvider extends ServiceProvider
                 'retry_after' => (int) ($headers['Retry-After'] ?? 60),
             ], 429, $headers));
         });
+
+        // Driver de correo «graph» (Microsoft Graph). Debe quedar registrado ANTES
+        // de MailSettings::apply(), que arma los mailers que lo usan.
+        Mail::extend('graph', fn (array $config) => new GraphTransport(
+            new GraphTokenProvider((string) $config['tenant_id'], (string) $config['client_id'], (string) $config['client_secret']),
+            (string) $config['mailbox'],
+            (bool) ($config['save_to_sent_items'] ?? true),
+            ($config['registrar_estado'] ?? true) ? $this->app->make(EstadoGraph::class) : null,
+        ));
 
         // SMTP configurado desde /admin/settings (si está activado). Se omite bajo
         // config:cache/optimize: si no, la contraseña SMTP desencriptada quedaría
