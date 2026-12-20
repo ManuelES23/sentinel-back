@@ -59,6 +59,21 @@ class NoCompradoTest extends TestCase
         $this->actingAs($ing)->postJson($this->url($this->d2), ['motivo' => 'x'], $this->headersEmpresa())->assertForbidden();
     }
 
+    public function test_se_puede_reabrir_un_no_comprado_aunque_la_requisicion_ya_no_tenga_pendientes(): void
+    {
+        $oc = $this->crearOrden(['requisicion_campo_id' => $this->req->id, 'status' => 'approved']);
+        $this->d1->update(['purchase_order_id' => $oc->id]);
+        $this->req->update(['status' => 'orden_generada']);
+
+        $this->actingAs($this->compras)->postJson($this->url($this->d2), ['motivo' => 'Por error'], $this->headersEmpresa())->assertOk();
+        $this->assertSame('orden_generada', $this->req->fresh()->status);
+        $this->assertSame(0, $this->req->fresh()->load('detalles')->productos_pendientes);
+
+        // Sin pendientes ya no admite cotizar, pero sí corregir el «no comprado».
+        $this->actingAs($this->compras)->deleteJson($this->url($this->d2), [], $this->headersEmpresa())->assertOk();
+        $this->assertSame('pendiente', $this->d2->fresh()->estado);
+    }
+
     public function test_marcar_borra_el_ganador_y_marcar_el_ultimo_pendiente_completa(): void
     {
         $oc = $this->crearOrden(['requisicion_campo_id' => $this->req->id, 'status' => 'completed']);

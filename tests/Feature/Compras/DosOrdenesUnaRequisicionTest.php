@@ -125,6 +125,21 @@ class DosOrdenesUnaRequisicionTest extends TestCase
         $this->assertSame(1, CosteoAgricola::where('purchase_order_id', $this->ocB->id)->count());
     }
 
+    public function test_borrar_una_oc_en_borrador_libera_sus_renglones_y_su_costeo_sin_tocar_la_otra(): void
+    {
+        PurchaseOrder::whereKey($this->ocA->id)->update(["status" => "draft"]);
+
+        $this->actingAs($this->compras)->deleteJson(self::URL_OC . "/{$this->ocA->id}", [], $this->headersEmpresa())->assertOk();
+
+        $this->assertNull($this->d1->fresh()->purchase_order_id);
+        $this->assertNull($this->d1->fresh()->cotizacion_ganadora_id);
+        $this->assertSame($this->ocB->id, $this->d2->fresh()->purchase_order_id);
+        $this->assertSame(0, CosteoAgricola::where('purchase_order_id', $this->ocA->id)->count());
+        $this->assertSame(1, CosteoAgricola::where('purchase_order_id', $this->ocB->id)->count());
+        $this->assertSame('orden_generada', $this->req->fresh()->status);
+        $this->assertSame(1, $this->req->fresh()->load('detalles')->productos_pendientes);
+    }
+
     public function test_seguimiento_lista_las_dos_oc_los_renglones_y_los_pendientes(): void
     {
         $this->req->detalles()->create(['product_id' => $this->insumo->id, 'nombre_producto' => 'Tres', 'cantidad' => 1, 'unit_id' => $this->unidad->id]);

@@ -24,6 +24,27 @@ class SincronizadorRequisicion
     {
     }
 
+    /**
+     * Una OC en borrador se borra: sus renglones vuelven a pendientes (sin ganador)
+     * y su costeo estimado se anula, igual que al cancelarla sin recibir.
+     */
+    public function liberar(PurchaseOrder $oc): void
+    {
+        if (! $oc->requisicion_campo_id) {
+            return;
+        }
+
+        $req = RequisicionCampo::whereKey($oc->requisicion_campo_id)->lockForUpdate()->first();
+        if (! $req) {
+            return;
+        }
+
+        $req->detalles()->where('purchase_order_id', $oc->id)
+            ->update(['purchase_order_id' => null, 'cotizacion_ganadora_id' => null]);
+        $this->costeo->anular($req, $oc);
+        $this->estado->recalcular($req->fresh());
+    }
+
     public function sincronizar(PurchaseOrder $oc, User $user): void
     {
         if (! $oc->requisicion_campo_id) {

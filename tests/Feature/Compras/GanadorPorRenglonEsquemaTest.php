@@ -43,6 +43,54 @@ class GanadorPorRenglonEsquemaTest extends TestCase
         $this->assertSame('no_comprado', $renglon->fresh()->estado);
     }
 
+    /** Requisición con cotización ganadora que apunta a una OC «muerta»: sus renglones siguen pendientes. */
+    private function requisicionConOcMuerta(callable $matar): array
+    {
+        $this->setUpComprasFixtures();
+        $compras = $this->crearUsuarioDeCampo();
+        $req = $this->crearRequisicion($this->crearUsuarioDeCampo([$this->almacenA]), $this->almacenA, 'orden_generada', 10);
+        $d1 = $req->detalles()->first();
+        $cot = app(CotizacionService::class)->guardar($req, [
+            'supplier_id' => $this->proveedor->id, 'fecha' => now()->toDateString(),
+            'detalles' => [['requisicion_detalle_id' => $d1->id, 'disponible' => true, 'cantidad' => 10, 'precio_unitario' => 95, 'tax_rate' => 16]],
+        ], $compras);
+        $cot->update(['es_ganadora' => true]);
+        $oc = $this->crearOrden(['requisicion_campo_id' => $req->id, 'cotizacion_id' => $cot->id]);
+        $req->update(['purchase_order_id' => $oc->id]);
+        $costeo = CosteoAgricola::create([
+            'temporada_id' => $this->temporada->id, 'tipo_fuente' => 'requisicion', 'fuente_id' => $req->id,
+            'product_id' => $this->insumo->id, 'descripcion' => 'x', 'categoria' => 'otro', 'cantidad' => 10,
+            'costo_unitario' => 95, 'costo_total' => 1102, 'fecha' => now()->toDateString(), 'user_id' => $compras->id,
+        ]);
+        $matar($oc);
+
+        $this->migracion()->migrarDatos();
+
+        return [$req->fresh(), $d1->fresh(), $cot, $costeo];
+    }
+
+    public function test_migracion_no_toma_una_oc_borrada_como_comprada(): void
+    {
+        [$req, $d1, $cot] = $this->requisicionConOcMuerta(function ($oc) {
+            $oc->details()->delete();
+            $oc->delete();
+        });
+
+        $this->assertSame('pendiente', $d1->estado);
+        $this->assertSame($cot->id, $d1->cotizacion_ganadora_id); // conserva el ganador
+        $this->assertNull($req->purchase_order_id);
+    }
+
+    public function test_migracion_no_toma_una_oc_cancelada_sin_recibir_como_comprada_y_anula_su_costeo(): void
+    {
+        [$req, $d1, $cot, $costeo] = $this->requisicionConOcMuerta(fn ($oc) => $oc->update(['status' => 'cancelled']));
+
+        $this->assertSame('pendiente', $d1->estado);
+        $this->assertSame($cot->id, $d1->cotizacion_ganadora_id);
+        $this->assertNull($req->purchase_order_id);
+        $this->assertNotNull($costeo->fresh()->deleted_at);
+    }
+
     public function test_migracion_de_datos_ligan_ganador_oc_y_costeo_y_es_repetible(): void
     {
         $this->setUpComprasFixtures();

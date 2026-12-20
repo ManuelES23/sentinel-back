@@ -58,6 +58,22 @@ return new class extends Migration
 
         // Renglones que tomó la OC de la requisición (los productos de sus líneas) y su costeo.
         DB::table('requisiciones_campo')->whereNotNull('purchase_order_id')->orderBy('id')->each(function ($req) {
+            // Una OC borrada, o cancelada sin recibir nada, no compró nada: la requisición vuelve a
+            // tener sus renglones pendientes (con su ganador) y el costeo de esa OC no cuenta.
+            $oc = DB::table('purchase_orders')->where('id', $req->purchase_order_id)->first();
+            $recibido = $oc ? (float) DB::table('purchase_order_details')->where('purchase_order_id', $oc->id)->sum('quantity_received') : 0;
+            if (! $oc || $oc->deleted_at !== null || ($oc->status === 'cancelled' && $recibido <= 0)) {
+                DB::table('costeos_agricolas')
+                    ->where('tipo_fuente', 'requisicion')->where('fuente_id', $req->id)->whereNull('deleted_at')
+                    ->update(['deleted_at' => now()]);
+                DB::table('requisiciones_campo')->where('id', $req->id)->update([
+                    'purchase_order_id' => null,
+                    'status' => $req->status === 'orden_generada' ? 'cotizada' : $req->status,
+                ]);
+
+                return;
+            }
+
             $productos = DB::table('purchase_order_details')->where('purchase_order_id', $req->purchase_order_id)->pluck('product_id');
             if ($productos->isNotEmpty()) {
                 DB::table('requisicion_campo_detalles')

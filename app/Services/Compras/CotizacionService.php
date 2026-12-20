@@ -18,11 +18,13 @@ class CotizacionService
 
     public function guardar(RequisicionCampo $req, array $datos, User $user, ?RequisicionCotizacion $cot = null): RequisicionCotizacion
     {
-        if ($cot) {
-            $this->exigirSinRenglonesEnOc($cot, 'editar');
-        }
-
         return DB::transaction(function () use ($req, $datos, $user, $cot) {
+            // Mismo orden de bloqueo que generar-orden y elegir ganadores: primero la requisición.
+            RequisicionCampo::whereKey($req->id)->lockForUpdate()->first();
+            if ($cot) {
+                $this->exigirSinRenglonesEnOc($cot, 'editar');
+            }
+
             $cot ??= new RequisicionCotizacion(['requisicion_campo_id' => $req->id, 'created_by' => $user->id]);
             $cot->fill(Arr::only($datos, [
                 'supplier_id', 'folio_proveedor', 'fecha', 'vigencia', 'dias_entrega', 'condiciones_pago', 'notas',
@@ -140,10 +142,9 @@ class CotizacionService
 
     public function eliminar(RequisicionCotizacion $cot): void
     {
-        $this->exigirSinRenglonesEnOc($cot, 'eliminar');
-
         DB::transaction(function () use ($cot) {
-            $req = $cot->requisicion;
+            $req = RequisicionCampo::whereKey($cot->requisicion_campo_id)->lockForUpdate()->firstOrFail();
+            $this->exigirSinRenglonesEnOc($cot, 'eliminar');
             RequisicionCampoDetalle::where('requisicion_campo_id', $req->id)
                 ->where('cotizacion_ganadora_id', $cot->id)->pendientes()
                 ->update(['cotizacion_ganadora_id' => null]);

@@ -345,8 +345,12 @@ class PurchaseOrderController extends Controller
             ], 422);
         }
 
-        $order->details()->delete();
-        $order->delete();
+        DB::transaction(function () use ($order) {
+            // Si venía de una requisición, sus productos vuelven a quedar pendientes.
+            $this->requisicion->liberar($order);
+            $order->details()->delete();
+            $order->delete();
+        });
 
         return response()->json([
             'success' => true,

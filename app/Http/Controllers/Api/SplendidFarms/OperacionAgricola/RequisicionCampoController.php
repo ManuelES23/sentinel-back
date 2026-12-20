@@ -488,11 +488,15 @@ class RequisicionCampoController extends Controller
     {
         $this->exigirRenglonDeCompras($request, $requisicion, $detalle);
         $datos = $request->validate(['motivo' => 'required|string|max:500']);
-        if ($detalle->estado !== RequisicionCampoDetalle::ESTADO_PENDIENTE) {
-            throw ValidationException::withMessages(['detalle' => 'Solo se puede marcar un producto pendiente (sin orden de compra).']);
-        }
 
         DB::transaction(function () use ($requisicion, $detalle, $datos, $request) {
+            // Bloqueo en el mismo orden que generar-orden (requisición → renglón) y estado releído.
+            RequisicionCampo::whereKey($requisicion->id)->lockForUpdate()->first();
+            $detalle = RequisicionCampoDetalle::whereKey($detalle->id)->lockForUpdate()->firstOrFail();
+            if ($detalle->estado !== RequisicionCampoDetalle::ESTADO_PENDIENTE) {
+                throw ValidationException::withMessages(['detalle' => 'Solo se puede marcar un producto pendiente (sin orden de compra).']);
+            }
+
             $detalle->update([
                 'cotizacion_ganadora_id' => null,
                 'no_comprado_at' => now(),
@@ -509,11 +513,14 @@ class RequisicionCampoController extends Controller
     public function reabrirRenglon(Request $request, RequisicionCampo $requisicion, RequisicionCampoDetalle $detalle): JsonResponse
     {
         $this->exigirRenglonDeCompras($request, $requisicion, $detalle);
-        if ($detalle->estado !== RequisicionCampoDetalle::ESTADO_NO_COMPRADO) {
-            throw ValidationException::withMessages(['detalle' => 'Ese producto no está marcado como no comprado.']);
-        }
 
         DB::transaction(function () use ($requisicion, $detalle) {
+            RequisicionCampo::whereKey($requisicion->id)->lockForUpdate()->first();
+            $detalle = RequisicionCampoDetalle::whereKey($detalle->id)->lockForUpdate()->firstOrFail();
+            if ($detalle->estado !== RequisicionCampoDetalle::ESTADO_NO_COMPRADO) {
+                throw ValidationException::withMessages(['detalle' => 'Ese producto no está marcado como no comprado.']);
+            }
+
             $detalle->update(['no_comprado_at' => null, 'no_comprado_por' => null, 'no_comprado_motivo' => null]);
             $this->estado->recalcular($requisicion->fresh());
         });
@@ -526,7 +533,12 @@ class RequisicionCampoController extends Controller
         $empresa = $this->empresaConAcceso($request, $requisicion);
         abort_unless($this->permisos->puedeCotizar($request->user(), $empresa), 403, 'Solo Compras decide qué se compra');
         abort_if((int) $detalle->requisicion_campo_id !== (int) $requisicion->id, 404);
-        abort_unless($requisicion->admiteCotizaciones() || $requisicion->status === RequisicionCampo::STATUS_COMPLETADA, 422, 'La requisición ya no admite cambios.');
+        // También con la requisición ya sin pendientes: un «no comprado» por error se puede corregir.
+        abort_unless(
+            in_array($requisicion->status, [...RequisicionCampo::STATUS_EN_COMPRAS, RequisicionCampo::STATUS_ORDEN_GENERADA, RequisicionCampo::STATUS_COMPLETADA], true),
+            422,
+            'La requisición ya no admite cambios.'
+        );
     }
 
     public function suppliers(): JsonResponse
