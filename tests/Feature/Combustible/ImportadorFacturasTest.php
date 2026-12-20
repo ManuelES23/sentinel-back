@@ -266,27 +266,81 @@ class ImportadorFacturasTest extends TestCase
     public function test_dry_run_no_deja_rastro_pero_reporta_los_mismos_numeros(): void
     {
         $archivo = $this->excel($this->tresFacturas());
-        app(LibroTanque::class)->registrarDespacho($this->taller, [
+        // Despacho con lote en la temporada: genera línea de costeo (con importe 0 mientras no hay factura).
+        $despacho = app(LibroTanque::class)->registrarDespacho($this->taller, [
             'fecha_hora' => '2026-03-20 10:00:00', 'litros' => 100,
+            'fixed_asset_id' => $this->tractor->id, 'lote_id' => $this->lote->id,
         ], $this->usuario->id, true);
+        $this->assertEquals(0, $despacho->importe);
         $antes = [
             'mov' => CombustibleMovimiento::count(),
-            'lineas' => CosteoAgricola::count(),
+            'lineas' => CosteoAgricola::withTrashed()->count(),
             'logs' => ActivityLog::count(),
         ];
+        $this->assertSame(1, $antes['lineas']);
         $existencia = $this->taller->refresh()->existencia_litros;
 
         $seco = $this->importar($archivo, true);
 
         $this->assertSame($antes['mov'], CombustibleMovimiento::count());
-        $this->assertSame($antes['lineas'], CosteoAgricola::count());
+        $this->assertSame($antes['lineas'], CosteoAgricola::withTrashed()->count());
         $this->assertSame($antes['logs'], ActivityLog::count());
+        $this->assertEquals(0, $despacho->refresh()->importe);
         $this->assertEquals($existencia, $this->taller->refresh()->existencia_litros);
         $this->assertSame(3, $seco['nuevas']);
 
         $real = $this->importar($archivo);
         $this->assertSame($real, $seco);
         $this->assertEquals(3400, $this->taller->refresh()->existencia_litros);
+        $this->assertEquals(2600.0, $despacho->refresh()->importe);
+    }
+
+    public function test_importe_y_litros_con_formula_se_importan_con_el_valor_calculado(): void
+    {
+        $texto = \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING;
+        $formula = \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_FORMULA;
+        $hoja = new Spreadsheet();
+        $sheet = $hoja->getActiveSheet();
+        foreach (['Fecha', 'Folio', 'Litros', 'Precio', 'Importe'] as $c => $titulo) {
+            $sheet->setCellValueExplicit([$c + 1, 1], $titulo, $texto);
+        }
+        $sheet->setCellValueExplicit([1, 2], '2026-03-01', $texto);
+        $sheet->setCellValueExplicit([2, 2], 'F-FORM', $texto);
+        $sheet->setCellValueExplicit([3, 2], '=400+600', $formula);
+        $sheet->setCellValueExplicit([4, 2], 25, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_NUMERIC);
+        $sheet->setCellValueExplicit([5, 2], '=C2*D2', $formula);
+        $ruta = tempnam(sys_get_temp_dir(), 'fac') . '.xlsx';
+        (new Xlsx($hoja))->save($ruta);
+        $this->archivos[] = $ruta;
+
+        $r = $this->importar($ruta);
+
+        $this->assertSame([], $r['errores']);
+        $this->assertSame(1, $r['nuevas']);
+        $m = CombustibleMovimiento::where('tipo', 'relleno')->firstOrFail();
+        $this->assertEquals(1000, $m->litros);
+        $this->assertEquals(25000.0, $m->importe);
+    }
+
+    public function test_un_archivo_que_no_es_hoja_de_calculo_falla_con_mensaje_limpio(): void
+    {
+        // Un .xlsx real cortado a la mitad (zip dañado): el lector de PhpSpreadsheet lanza su excepción.
+        $completo = $this->excel($this->tresFacturas());
+        $ruta = tempnam(sys_get_temp_dir(), 'fac') . '.xlsx';
+        file_put_contents($ruta, substr((string) file_get_contents($completo), 0, 600));
+        $this->archivos[] = $ruta;
+
+        try {
+            $this->importar($ruta);
+            $this->fail('Debió lanzar InvalidArgumentException.');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('El archivo no es una hoja de cálculo válida.', $e->getMessage());
+        }
+        $this->assertSame(0, CombustibleMovimiento::count());
+
+        $this->artisan('combustible:importar-facturas', ['archivo' => $ruta, '--usuario' => $this->usuario->id])
+            ->expectsOutput('El archivo no es una hoja de cálculo válida.')
+            ->assertExitCode(1);
     }
 
     public function test_despachos_viejos_antes_de_la_factura_se_corrigen_al_importarla(): void

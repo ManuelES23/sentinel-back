@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
+use PhpOffice\PhpSpreadsheet\Exception as PhpSpreadsheetException;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 
@@ -91,10 +92,16 @@ class ImportadorFacturas
      */
     private function leer(string $archivo): array
     {
-        $lector = IOFactory::createReaderForFile($archivo);
-        $lector->setReadDataOnly(true);
-        $hoja = $lector->load($archivo)->getSheet(0);
-        $matriz = $hoja->toArray(null, false, false, false);
+        try {
+            $lector = IOFactory::createReaderForFile($archivo);
+            $lector->setReadDataOnly(true);
+            $hoja = $lector->load($archivo)->getSheet(0);
+            // Calcula las fórmulas (Importe = Litros × Precio) pero deja las fechas como número de serie.
+            $matriz = $hoja->toArray(null, true, false, false);
+        } catch (PhpSpreadsheetException) {
+            // Sin el mensaje original: puede traer rutas del sistema.
+            throw new InvalidArgumentException('El archivo no es una hoja de cálculo válida.');
+        }
 
         $columnas = null;
         $filas = [];

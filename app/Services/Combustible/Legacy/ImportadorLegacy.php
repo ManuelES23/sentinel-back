@@ -41,7 +41,7 @@ class ImportadorLegacy
     }
 
     /**
-     * @return array<string, mixed> el reporte del planificador más: nuevos, ya_importados, ya_sincronizados,
+     * @return array<string, mixed> el reporte del planificador más: nuevos, ya_importados, ya_sincronizados, traspasos_con_un_lado_importado,
      *                              por_tanque, despachos_sin_costo, existencias_negativas, por_revisar,
      *                              sin_temporada, meses_por_repartir y temporadas_reintentadas
      *
@@ -57,7 +57,7 @@ class ImportadorLegacy
 
         $contexto = $this->contexto($enterpriseId);
         $plan = $this->planificador->planificar($this->leer(), $contexto);
-        [$nuevas, $yaImportados, $yaSincronizados] = $this->separarExistentes($plan['filas'], $enterpriseId);
+        [$nuevas, $yaImportados, $yaSincronizados, $unLado] = $this->separarExistentes($plan['filas'], $enterpriseId);
 
         if ($dryRun) {
             DB::beginTransaction();
@@ -70,6 +70,7 @@ class ImportadorLegacy
                 'nuevos' => $creados,
                 'ya_importados' => $yaImportados,
                 'ya_sincronizados' => $yaSincronizados,
+                'traspasos_con_un_lado_importado' => $unLado,
                 'por_tanque' => ReporteTanques::porTanque(array_values(array_unique($contexto['tanques']))),
                 'despachos_sin_costo' => $this->despachosSinCosto($enterpriseId),
                 'existencias_negativas' => $this->existenciasNegativas($enterpriseId),
@@ -156,7 +157,8 @@ class ImportadorLegacy
 
     /**
      * @param  list<array<string, mixed>>  $filas
-     * @return array{0: list<array<string, mixed>>, 1: int, 2: int} nuevas, ya importadas, ya sincronizadas
+     * @return array{0: list<array<string, mixed>>, 1: int, 2: int, 3: int} nuevas, ya importadas, ya sincronizadas y
+     *                                                                       traspasos descartados porque solo uno de sus dos ids ya existía
      */
     private function separarExistentes(array $filas, int $enterpriseId): array
     {
@@ -168,16 +170,16 @@ class ImportadorLegacy
         $nuevas = [];
         $yaImportados = 0;
         $yaSincronizados = 0;
+        $unLado = 0;
         foreach ($filas as $fila) {
-            $importada = false;
-            foreach (['legacy_id', 'legacy_id_entrada'] as $campo) {
-                $valor = $fila[$campo] ?? null;
-                if ($valor !== null && isset($legacy[(string) $valor])) {
-                    $importada = true;
-                }
-            }
-            if ($importada) {
+            $ids = array_filter([$fila['legacy_id'] ?? null, $fila['legacy_id_entrada'] ?? null], fn ($v) => $v !== null);
+            $existentes = count(array_filter($ids, fn ($v) => isset($legacy[(string) $v])));
+            if ($existentes > 0) {
                 $yaImportados++;
+                // Traspaso con dos ids del que solo uno existía: el otro lado (relleno tardío) no se importa.
+                if (count($ids) === 2 && $existentes === 1) {
+                    $unLado++;
+                }
 
                 continue;
             }
@@ -190,7 +192,7 @@ class ImportadorLegacy
             $nuevas[] = $fila;
         }
 
-        return [$nuevas, $yaImportados, $yaSincronizados];
+        return [$nuevas, $yaImportados, $yaSincronizados, $unLado];
     }
 
     /** Despachos importados (no cancelados) que quedaron en $0, por tanque. @return list<array{tanque: string, despachos: int, litros: float}> */

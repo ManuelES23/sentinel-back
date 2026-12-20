@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\Combustible\Legacy\ImportadorLegacy;
 use App\Services\Combustible\SincronizadorDispensador;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
@@ -62,6 +63,12 @@ class ImportarLegacyCombustible extends Command
             }
 
             return self::FAILURE;
+        } catch (\Throwable $e) {
+            // Solo la clase: el mensaje o el trace pueden traer SQL con valores o datos de conexión.
+            Log::error('Combustible: la importación del historial viejo falló por un error inesperado.', ['excepcion' => $e::class]);
+            $this->error('La importación falló por un error inesperado. Revisa el registro de la aplicación.');
+
+            return self::FAILURE;
         }
 
         $this->imprimir($r, $dryRun);
@@ -88,6 +95,12 @@ class ImportarLegacyCombustible extends Command
             'Duplicados manual/dispensador descartados: %d. Filas inválidas: %d. Ids externos repetidos: %d.',
             count($r['duplicados_descartados']), count($r['invalidas']), count($r['ids_externos_repetidos']),
         ));
+        if (($r['traspasos_con_un_lado_importado'] ?? 0) > 0) {
+            $this->warn(sprintf(
+                '%d traspaso(s) con un solo lado ya importado: el relleno tardío del móvil no se importó (para corregirlo, edita el traspaso en pantalla).',
+                $r['traspasos_con_un_lado_importado'],
+            ));
+        }
         foreach ($r['invalidas'] as $i) {
             $this->warn("Fila vieja #{$i['id']}: {$i['motivo']}");
         }

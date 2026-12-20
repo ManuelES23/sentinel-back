@@ -118,6 +118,23 @@ class PlanificadorLegacyTest extends TestCase
         $this->assertSame([], $plan['reporte']['duplicados_descartados']);
     }
 
+    public function test_la_tolerancia_de_medio_litro_es_inclusiva_en_el_duplicado_manual_del_dispensador(): void
+    {
+        $justo = $this->planificar([
+            $this->fila(1, ['litros' => 80.0]),
+            $this->fila(2, ['litros' => 80.5, 'origen_sync' => 'DISPENSADOR', 'id_externo' => 'D-1']),
+        ]);
+        $this->assertSame([2], array_column($justo['filas'], 'legacy_id'));
+        $this->assertSame([1], array_column($justo['reporte']['duplicados_descartados'], 'legacy_id'));
+
+        $pasado = $this->planificar([
+            $this->fila(1, ['litros' => 80.0]),
+            $this->fila(2, ['litros' => 80.6, 'origen_sync' => 'DISPENSADOR', 'id_externo' => 'D-1']),
+        ]);
+        $this->assertSame([1, 2], array_column($pasado['filas'], 'legacy_id'));
+        $this->assertSame([], $pasado['reporte']['duplicados_descartados']);
+    }
+
     public function test_cada_carga_del_dispensador_absorbe_un_solo_duplicado(): void
     {
         $plan = $this->planificar([
@@ -194,7 +211,7 @@ class PlanificadorLegacyTest extends TestCase
         $this->assertSame(0, $plan['reporte']['traspasos_empatados']);
     }
 
-    public function test_cada_salida_se_empata_con_un_solo_relleno_y_gana_la_menor_diferencia(): void
+    public function test_cada_salida_se_empata_con_un_solo_relleno_y_los_rellenos_se_atienden_por_id(): void
     {
         $plan = $this->planificar([
             $this->fila(1, ['maquina_codigo' => '0200996', 'litros' => 300.0]),
@@ -206,6 +223,23 @@ class PlanificadorLegacyTest extends TestCase
         $this->assertSame(1, $plan['reporte']['traspasos_empatados']);
         $this->assertSame([3], $plan['reporte']['rellenos_sin_salida']);
         $this->assertSame(2, $plan['filas'][0]['legacy_id_entrada']);
+    }
+
+    public function test_la_tolerancia_de_medio_litro_es_inclusiva_al_empatar_relleno_con_traspaso(): void
+    {
+        $justo = $this->planificar([
+            $this->fila(1, ['maquina_codigo' => '0200996', 'litros' => 300.0]),
+            $this->fila(2, ['tipo' => 'RELLENO', 'tanque_codigo' => '0200996', 'maquina_codigo' => null, 'litros' => 300.5]),
+        ]);
+        $this->assertSame(1, $justo['reporte']['traspasos_empatados']);
+        $this->assertSame([], $justo['reporte']['rellenos_sin_salida']);
+
+        $pasado = $this->planificar([
+            $this->fila(1, ['maquina_codigo' => '0200996', 'litros' => 300.0]),
+            $this->fila(2, ['tipo' => 'RELLENO', 'tanque_codigo' => '0200996', 'maquina_codigo' => null, 'litros' => 300.6]),
+        ]);
+        $this->assertSame(0, $pasado['reporte']['traspasos_empatados']);
+        $this->assertSame([2], $pasado['reporte']['rellenos_sin_salida']);
     }
 
     public function test_entre_varias_salidas_se_elige_la_de_menor_diferencia_y_luego_la_mas_temprana(): void

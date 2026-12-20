@@ -500,4 +500,95 @@ class ImportadorLegacyTest extends TestCase
 
         $this->assertSame(0, CombustibleMovimiento::count());
     }
+
+    public function test_sin_tanque_con_dispensador_falla_en_espanol(): void
+    {
+        $this->historialBasico();
+        \Illuminate\Support\Facades\DB::table('combustible_tanques')->update(['tiene_dispensador' => false]);
+
+        try {
+            $this->importar();
+            $this->fail('Debió lanzar InvalidArgumentException.');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('No hay un tanque con dispensador en la empresa: márcalo antes de importar.', $e->getMessage());
+        }
+        $this->assertSame(1, CombustibleMovimiento::count()); // solo la factura de historialBasico()
+
+        $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
+            ->expectsOutputToContain('No hay un tanque con dispensador')
+            ->assertExitCode(1);
+    }
+
+    public function test_con_dos_tanques_con_dispensador_falla_en_espanol(): void
+    {
+        $this->historialBasico();
+        \Illuminate\Support\Facades\DB::table('combustible_tanques')->update(['tiene_dispensador' => true]);
+
+        try {
+            $this->importar();
+            $this->fail('Debió lanzar InvalidArgumentException.');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('Hay varios tanques con dispensador en la empresa: deja marcado solo uno antes de importar.', $e->getMessage());
+        }
+
+        $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
+            ->expectsOutputToContain('Hay varios tanques con dispensador')
+            ->assertExitCode(1);
+        $this->assertSame(1, CombustibleMovimiento::count());
+    }
+
+    public function test_un_error_inesperado_da_un_mensaje_generico_y_solo_registra_la_clase(): void
+    {
+        \Illuminate\Support\Facades\Log::spy();
+        $this->mock(ImportadorLegacy::class, function ($mock) {
+            $mock->shouldReceive('importar')->andThrow(new \RuntimeException('secreto-de-prueba'));
+        });
+
+        $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
+            ->expectsOutputToContain('La importación falló por un error inesperado. Revisa el registro de la aplicación.')
+            ->doesntExpectOutputToContain('secreto-de-prueba')
+            ->assertExitCode(1);
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')->once()->withArgs(
+            fn ($mensaje, $contexto = []) => ! str_contains((string) $mensaje, 'secreto-de-prueba')
+                && $contexto === ['excepcion' => \RuntimeException::class]
+        );
+    }
+
+    public function test_un_relleno_tardio_del_movil_que_empata_con_una_salida_ya_importada_se_reporta(): void
+    {
+        $this->rellenar($this->taller, '2026-03-01 00:00:00', 1000, 25000);
+        $this->filasViejas = [
+            $this->vieja(3, 'DESPACHO', '2026-03-02 09:00:00', self::TALLER, 200, ['maquina_codigo' => self::MOVIL, 'maquina_nombre' => 'Tanque móvil']),
+        ];
+        $primera = $this->importar();
+        $this->assertSame(1, $primera['nuevos']);
+        $this->assertSame(0, $primera['traspasos_con_un_lado_importado']);
+        $this->assertSame([], $primera['rellenos_sin_salida']);
+
+        // Aparece después el relleno del móvil: ahora el planificador lo junta con la salida ya importada.
+        $this->filasViejas[] = $this->vieja(4, 'RELLENO', '2026-03-02 09:30:00', self::MOVIL, 200.0);
+        $movimientos = CombustibleMovimiento::count();
+
+        $r = $this->importar();
+
+        $this->assertSame(0, $r['nuevos']);
+        $this->assertSame(1, $r['ya_importados']);
+        $this->assertSame(1, $r['traspasos_con_un_lado_importado']);
+        $this->assertSame($movimientos, CombustibleMovimiento::count());
+        $this->assertSame(0, CombustibleMovimiento::where('legacy_id', '4')->count());
+
+        $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
+            ->expectsOutputToContain('1 traspaso(s) con un solo lado ya importado')
+            ->assertExitCode(0);
+    }
+
+    public function test_el_comando_no_menciona_los_traspasos_a_medias_si_no_hay(): void
+    {
+        $this->historialBasico();
+
+        $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
+            ->doesntExpectOutputToContain('un solo lado')
+            ->assertExitCode(0);
+    }
 }
