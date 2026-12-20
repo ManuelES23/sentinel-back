@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\SplendidFarms\Inventory;
 
 use App\Http\Controllers\Controller;
+use App\Mail\Compras\OrdenCompraMail;
 use App\Models\Entity;
 use App\Models\Enterprise;
 use App\Models\PurchaseOrder;
@@ -12,12 +13,17 @@ use App\Models\Supplier;
 use App\Services\Compras\AlcanceCompras;
 use App\Services\Compras\AprobadorOrdenCompra;
 use App\Services\Compras\AvisosCompras;
+use App\Services\Compras\OrdenCompraPdf;
 use App\Services\Compras\PermisosCompras;
 use App\Services\Compras\SincronizadorRequisicion;
 use App\Services\Inventory\AlmacenAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
+use Throwable;
 
 /**
  * Controller de Órdenes de Compra
@@ -574,23 +580,107 @@ class PurchaseOrderController extends Controller
     /**
      * Marcar como enviada al proveedor
      */
-    public function send(Request $request, PurchaseOrder $order): JsonResponse
+    /**
+     * Vista previa del correo con la OC (no envía nada ni cambia el estado).
+     */
+    public function vistaPreviaEnvio(Request $request, PurchaseOrder $order): JsonResponse
+    {
+        $empresa = $this->acceso($request, $order);
+        $this->exigirCompras($request, $empresa);
+        if ($order->status !== PurchaseOrder::STATUS_APPROVED) {
+            return response()->json(['success' => false, 'message' => 'Solo se puede enviar una orden aprobada.'], 422);
+        }
+
+        $datos = $request->validate(['asunto' => 'nullable|string|max:190', 'mensaje' => 'nullable|string|max:3000']);
+        $correo = $this->armarCorreo($order, $request, $datos);
+
+        return response()->json(['success' => true, 'data' => [
+            'to' => $this->correoDelProveedor($order),
+            'asunto' => $correo->asunto,
+            'mensaje' => $correo->mensaje,
+            'adjunto' => $correo->nombreArchivo,
+            'html' => $correo->render(),
+        ]]);
+    }
+
+    /**
+     * Enviar al proveedor. Con `to` manda el correo con el PDF y pasa approved → sent;
+     * sin cuerpo (o con `sin_correo`) solo la marca como enviada, como siempre (WhatsApp, etc.).
+     * Si el correo falla, la OC no cambia de estado.
+     */
+    public function send(Request $request, PurchaseOrder $order, OrdenCompraPdf $pdf): JsonResponse
     {
         $empresa = $this->acceso($request, $order);
         $this->exigirCompras($request, $empresa);
 
-        if (! $order->markAsSent(auth('sanctum')->id())) {
+        $datos = $request->validate([
+            'to' => 'nullable|email|max:190',
+            'asunto' => 'nullable|string|max:190',
+            'mensaje' => 'nullable|string|max:3000',
+            'sin_correo' => 'nullable|boolean',
+        ], ['to.email' => 'El correo no es válido.']);
+        $conCorreo = ! empty($datos['to']) && ! ($datos['sin_correo'] ?? false);
+        $userId = auth('sanctum')->id();
+
+        try {
+            $enviada = DB::transaction(function () use ($order, $conCorreo, $datos, $request, $pdf, $userId) {
+                $actual = PurchaseOrder::whereKey($order->id)->lockForUpdate()->first();
+                if (! $actual || $actual->status !== PurchaseOrder::STATUS_APPROVED) {
+                    return false;
+                }
+
+                if ($conCorreo) {
+                    $correo = $this->armarCorreo($actual, $request, $datos, $pdf->contenido($actual));
+                    Mail::to($datos['to'])->send($correo);
+                }
+                $actual->markAsSent($userId);
+                $actual->update(['sent_email_to' => $conCorreo ? $datos['to'] : null]);
+
+                return true;
+            });
+        } catch (Throwable $e) {
+            Log::error('No se pudo enviar la orden de compra por correo.', ['orden' => $order->id, 'error' => $e::class . ': ' . $e->getMessage()]);
+
             return response()->json([
                 'success' => false,
-                'message' => 'La orden no puede ser enviada en su estado actual',
+                'message' => 'No se pudo enviar el correo. La orden sigue como aprobada; revisa la dirección o el servidor de correo.',
             ], 422);
+        }
+
+        if (! $enviada) {
+            return response()->json(['success' => false, 'message' => 'La orden no puede ser enviada en su estado actual'], 422);
         }
 
         return response()->json([
             'success' => true,
-            'message' => 'Orden marcada como enviada al proveedor',
-            'data' => $order,
+            'message' => $conCorreo ? "Orden enviada a {$datos['to']}" : 'Orden marcada como enviada al proveedor',
+            'data' => $order->fresh(),
         ]);
+    }
+
+    private function armarCorreo(PurchaseOrder $order, Request $request, array $datos, ?string $pdf = null): OrdenCompraMail
+    {
+        $order->loadMissing(['empresa', 'supplier']);
+        $empresa = $order->empresa?->razon_social ?: ($order->empresa?->name ?? '');
+        $proveedor = $order->supplier?->trade_name ?: ($order->supplier?->business_name ?? '');
+        $nombre = app(OrdenCompraPdf::class)->nombreArchivo($order);
+
+        return new OrdenCompraMail(
+            asunto: ($datos['asunto'] ?? null) ?: "Orden de compra {$order->order_number} · {$empresa}",
+            mensaje: ($datos['mensaje'] ?? null) ?: "Hola {$proveedor},\n\nTe enviamos la orden de compra {$order->order_number}. Por favor confirma de recibido y la fecha de entrega.",
+            empresa: $empresa,
+            folio: $order->order_number,
+            remitente: $request->user()->name,
+            pdf: $pdf,
+            nombreArchivo: $nombre,
+        );
+    }
+
+    private function correoDelProveedor(PurchaseOrder $order): ?string
+    {
+        $supplier = $order->supplier;
+
+        return $supplier?->email ?: $supplier?->contacts()->whereNotNull('email')->where('email', '!=', '')->value('email');
     }
 
     /**
