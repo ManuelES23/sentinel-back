@@ -20,8 +20,12 @@ use Illuminate\Support\Carbon;
  */
 class ReporteLotesCombustible
 {
+    public function __construct(private readonly SuperficieDeLote $superficies)
+    {
+    }
+
     /**
-     * @return array{lotes: list<array<string, mixed>>, totales: array<string, float>, fuera_de_lotes: array<string, array{litros: float, importe: float, despachos: int}>}
+     * @return array{lotes: list<array<string, mixed>>, detalle_lotes: list<array<string, mixed>>, totales: array<string, float>, fuera_de_lotes: array<string, array{litros: float, importe: float, despachos: int}>}
      */
     public function generar(int $empresaId, string $desde, string $hasta, ?int $temporadaId = null, ?int $loteId = null): array
     {
@@ -29,6 +33,7 @@ class ReporteLotesCombustible
 
         return [
             'lotes' => $lotes,
+            'detalle_lotes' => $this->detalle($lotes, $empresaId, $desde, $hasta),
             'totales' => $this->totales($lotes),
             'fuera_de_lotes' => $this->fueraDeLotes($empresaId, $desde, $hasta),
         ];
@@ -41,7 +46,7 @@ class ReporteLotesCombustible
         $repartido = CosteoAgricola::TIPO_FUENTE_COMBUSTIBLE_REPARTO;
         // La misma expresión en select, group by y order by (MySQL con ONLY_FULL_GROUP_BY).
         $mes = 'SUBSTR(costeos_agricolas.fecha, 1, 7)';
-        $diaSiguiente = Carbon::createFromFormat('Y-m-d', $hasta, 'UTC')->addDay()->format('Y-m-d');
+        $diaSiguiente = $this->diaSiguiente($hasta);
 
         $filas = CosteoAgricola::query() // SoftDeletes: solo líneas vigentes
             ->where(function (Builder $q) use ($empresaId, $directo, $repartido) {
@@ -90,6 +95,68 @@ class ReporteLotesCombustible
                 'importe_total' => round($importeDirecto + $importeRepartido, 2),
             ];
         })->values()->all();
+    }
+
+    /**
+     * Por cada temporada y lote de las filas: su superficie y qué máquinas cargaron directo (litros e importe de sus
+     * líneas vigentes, de más a menos litros). Lo repartido no tiene máquina: es de camiones y «Todos los lotes».
+     *
+     * @param  list<array<string, mixed>>  $filas
+     * @return list<array{temporada_id: int, lote_id: int, superficie: ?float, fuente_superficie: ?string, maquinas: list<array<string, mixed>>}>
+     */
+    private function detalle(array $filas, int $empresaId, string $desde, string $hasta): array
+    {
+        $pares = collect($filas)
+            ->map(fn ($f) => ['lote_id' => $f['lote']['id'], 'temporada_id' => $f['temporada']['id']])
+            ->unique(fn ($p) => SuperficieDeLote::llave($p['lote_id'], $p['temporada_id']))
+            ->values();
+
+        if ($pares->isEmpty()) {
+            return [];
+        }
+
+        $maquinas = CosteoAgricola::query()
+            ->join('combustible_movimientos as m', 'm.id', '=', 'costeos_agricolas.fuente_id')
+            ->leftJoin('fixed_assets as a', 'a.id', '=', 'm.fixed_asset_id')
+            ->where('costeos_agricolas.tipo_fuente', CosteoAgricola::TIPO_FUENTE_COMBUSTIBLE)
+            ->where('m.enterprise_id', $empresaId)
+            ->where('costeos_agricolas.fecha', '>=', $desde)
+            ->where('costeos_agricolas.fecha', '<', $this->diaSiguiente($hasta))
+            ->whereIn('costeos_agricolas.temporada_id', $pares->pluck('temporada_id')->unique()->values())
+            ->whereIn('costeos_agricolas.lote_id', $pares->pluck('lote_id')->unique()->values())
+            ->groupBy('costeos_agricolas.temporada_id', 'costeos_agricolas.lote_id', 'm.fixed_asset_id', 'a.code', 'a.name')
+            ->selectRaw('costeos_agricolas.temporada_id, costeos_agricolas.lote_id, m.fixed_asset_id, a.code as codigo, a.name as nombre')
+            ->selectRaw('SUM(costeos_agricolas.cantidad) as litros, SUM(costeos_agricolas.costo_total) as importe')
+            ->orderByRaw('SUM(costeos_agricolas.cantidad) DESC')
+            ->orderBy('m.fixed_asset_id')
+            ->toBase()
+            ->get()
+            ->groupBy(fn ($f) => SuperficieDeLote::llave($f->lote_id, $f->temporada_id));
+
+        $superficies = $this->superficies->para($pares);
+
+        return $pares->map(function (array $p) use ($maquinas, $superficies) {
+            $llave = SuperficieDeLote::llave($p['lote_id'], $p['temporada_id']);
+
+            return [
+                'temporada_id' => $p['temporada_id'],
+                'lote_id' => $p['lote_id'],
+                'superficie' => $superficies[$llave]['superficie'],
+                'fuente_superficie' => $superficies[$llave]['fuente'],
+                'maquinas' => ($maquinas[$llave] ?? collect())->map(fn ($f) => [
+                    'id' => $f->fixed_asset_id !== null ? (int) $f->fixed_asset_id : null,
+                    'codigo' => $f->codigo,
+                    'nombre' => $f->nombre,
+                    'litros' => round((float) $f->litros, 3),
+                    'importe' => round((float) $f->importe, 2),
+                ])->values()->all(),
+            ];
+        })->all();
+    }
+
+    private function diaSiguiente(string $fecha): string
+    {
+        return Carbon::createFromFormat('Y-m-d', $fecha, 'UTC')->addDay()->format('Y-m-d');
     }
 
     /**
