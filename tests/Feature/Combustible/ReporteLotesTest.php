@@ -324,4 +324,60 @@ class ReporteLotesTest extends TestCase
         $this->assertEquals(100.0, $t['litros_directo']);
         $this->assertEquals(2500.0, $t['importe_directo']);
     }
+
+    // ---------------------------------------------------------------- detalle por lote
+
+    private function detalle(array $query): array
+    {
+        return collect($this->getJson($this->url($query))->assertOk()->json('data.detalle_lotes'))->keyBy('lote_id')->all();
+    }
+
+    public function test_el_detalle_trae_hectareas_y_maquinas_de_cada_lote(): void
+    {
+        $this->dar('view');
+        $this->escenario();
+        $this->despachar($this->taller, '2026-01-12 08:00', 20, ['fixed_asset_id' => $this->camion->id, 'lote_id' => $this->lote->id]);
+        $this->despachar($this->taller, '2026-01-13 08:00', 10, ['fixed_asset_id' => $this->camion->id, 'lote_id' => $this->lote->id]);
+        $this->despachar($this->taller, '2026-02-13 08:00', 500, ['fixed_asset_id' => $this->camion->id, 'lote_id' => $this->lote->id]);
+
+        $d = $this->detalle(['desde' => '2026-01-01', 'hasta' => '2026-01-31']);
+
+        $this->assertCount(2, $d);
+        $a = $d[$this->lote->id];
+        $this->assertEquals($this->temporada->id, $a['temporada_id']);
+        $this->assertEquals([30, 'sembrada'], [$a['superficie'], $a['fuente_superficie']]);
+        $this->assertEquals([[$this->tractor->id, 100, 2500], [$this->camion->id, 30, 750]], array_map(fn ($m) => [$m['id'], $m['litros'], $m['importe']], $a['maquinas']));
+        $this->assertSame('Camión Kenworth', $a['maquinas'][1]['nombre']);
+        $this->assertSame('SF-AF-900010', $a['maquinas'][1]['codigo']);
+        $this->assertEquals(10, $d[$this->loteB->id]['superficie']);
+        $this->assertCount(1, $d[$this->loteB->id]['maquinas']);
+    }
+
+    public function test_el_detalle_usa_la_superficie_del_lote_o_ninguna(): void
+    {
+        $this->dar('view');
+        $this->escenario();
+        DB::table('temporada_lote')->update(['superficie_sembrada' => null]);
+        $this->lote->update(['superficie' => 12.5]);
+        $this->loteB->update(['superficie' => null]);
+
+        $d = $this->detalle(['desde' => '2026-01-01', 'hasta' => '2026-01-31']);
+
+        $this->assertEquals([12.5, 'lote'], [$d[$this->lote->id]['superficie'], $d[$this->lote->id]['fuente_superficie']]);
+        $this->assertNull($d[$this->loteB->id]['superficie']);
+    }
+
+    public function test_el_detalle_sigue_los_filtros_y_no_trae_despachos_de_otra_empresa(): void
+    {
+        $this->dar('view');
+        $this->escenario();
+        $otra = Enterprise::create(['name' => 'Otra', 'slug' => 'otra', 'description' => 'Otra', 'is_active' => true]);
+        CombustibleMovimiento::where('lote_id', $this->lote->id)->update(['enterprise_id' => $otra->id]);
+
+        $d = $this->detalle(['desde' => '2026-01-01', 'hasta' => '2026-01-31', 'lote_id' => $this->lote->id]);
+
+        $this->assertSame([$this->lote->id], array_keys($d), 'Sigue por lo repartido.');
+        $this->assertSame([], $d[$this->lote->id]['maquinas']);
+        $this->assertSame([], $this->getJson($this->url(['desde' => '2020-01-01', 'hasta' => '2020-01-31']))->assertOk()->json('data.detalle_lotes'));
+    }
 }

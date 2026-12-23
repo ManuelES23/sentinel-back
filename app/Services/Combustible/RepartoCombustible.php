@@ -7,7 +7,6 @@ use App\Models\Combustible\CombustibleReparto;
 use App\Models\Combustible\CombustibleRepartoLote;
 use App\Models\Combustible\CombustibleTanque;
 use App\Models\CosteoAgricola;
-use App\Models\Lote;
 use App\Support\Combustible\RepartoAlCentavo;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -289,41 +288,16 @@ class RepartoCombustible
             return [];
         }
 
-        $loteIds = $pares->pluck('lote_id')->unique()->values()->all();
-
-        $sembradas = DB::table('temporada_lote')
-            ->whereIn('lote_id', $loteIds)
-            ->where('is_active', true)
-            ->groupBy('lote_id', 'temporada_id')
-            ->selectRaw('lote_id, temporada_id, MAX(superficie_sembrada) as superficie')
-            ->get()
-            ->keyBy(fn ($row) => $this->llave($row->lote_id, $row->temporada_id));
-
-        $deLote = Lote::withTrashed()
-            ->whereIn('id', $loteIds)
-            ->get(['id', 'superficie', 'superficie_calculada'])
-            ->keyBy('id');
+        $superficies = app(SuperficieDeLote::class)->para($pares);
 
         $resultado = [];
         foreach ($pares as $par) {
-            $loteId = (int) $par->lote_id;
-            $temporadaId = (int) $par->temporada_id;
-            $superficie = null;
-            $fuente = null;
-
-            $sembrada = (float) ($sembradas->get($this->llave($loteId, $temporadaId))?->superficie ?? 0);
-            $efectiva = (float) ($deLote->get($loteId)?->superficie_efectiva ?? 0);
-            if ($sembrada > 0) {
-                [$superficie, $fuente] = [round($sembrada, 4), CombustibleRepartoLote::FUENTE_SEMBRADA];
-            } elseif ($efectiva > 0) {
-                [$superficie, $fuente] = [round($efectiva, 4), CombustibleRepartoLote::FUENTE_LOTE];
-            }
-
+            $s = $superficies[SuperficieDeLote::llave($par->lote_id, $par->temporada_id)];
             $resultado[] = [
-                'lote_id' => $loteId,
-                'temporada_id' => $temporadaId,
-                'superficie' => $superficie,
-                'fuente_superficie' => $fuente,
+                'lote_id' => (int) $par->lote_id,
+                'temporada_id' => (int) $par->temporada_id,
+                'superficie' => $s['superficie'],
+                'fuente_superficie' => $s['fuente'],
             ];
         }
 
