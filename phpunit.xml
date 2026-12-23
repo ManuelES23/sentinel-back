@@ -42,5 +42,11 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- Sin credenciales reales del dispensador: una prueba sin Http::fake no debe llamar a Pafusol. -->
+        <env name="DISPENSADOR_API_URL" value="" force="true"/>
+        <env name="DISPENSADOR_API_TOKEN" value="" force="true"/>
+        <env name="DISPENSADOR_TANQUE_ID" value="" force="true"/>
+        <env name="DISPENSADOR_USUARIO_ID" value="" force="true"/>
+        <env name="DISPENSADOR_SYNC_ENABLED" value="false" force="true"/>
     </php>
 </phpunit>

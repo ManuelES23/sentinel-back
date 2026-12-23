@@ -10,6 +10,7 @@ use App\Models\Combustible\CombustibleSincronizacion;
 use App\Models\Combustible\CombustibleTanque;
 use App\Models\User;
 use App\Services\Combustible\DispensadorTriton;
+use App\Services\Combustible\NivelTanque;
 use App\Services\Combustible\SincronizadorDispensador;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
@@ -52,6 +53,14 @@ class DispensadorController extends Controller
                 'ultima' => $ultima ? $this->fila($ultima) : null,
             ],
         ]);
+    }
+
+    /** GET dispensador/nivel (view): lectura del sensor y su diferencia contra el libro. Un fallo de la API va en `aviso`. */
+    public function nivel(NivelTanque $nivel): JsonResponse
+    {
+        $this->exigirPermiso('view');
+
+        return response()->json(['success' => true, 'data' => $nivel->consultar()]);
     }
 
     /** POST dispensador/sincronizar (sincronizar): corrida manual a nombre de quien la pide. */
