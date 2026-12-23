@@ -40,8 +40,9 @@ Route::prefix('maquinaria/combustible')->name('combustible.')->group(function ()
     Route::get('catalogos/lotes', [CatalogoController::class, 'lotes'])->name('catalogos.lotes');
     Route::get('catalogos/operadores', [CatalogoController::class, 'operadores'])->name('catalogos.operadores');
 
-    // Dispensador (estado: view; sincronización manual: sincronizar).
+    // Dispensador (estado y nivel real del tanque: view; sincronización manual: sincronizar).
     Route::get('dispensador/estado', [DispensadorController::class, 'estado'])->name('dispensador.estado');
+    Route::get('dispensador/nivel', [DispensadorController::class, 'nivel'])->name('dispensador.nivel');
     Route::post('dispensador/sincronizar', [DispensadorController::class, 'sincronizar'])->name('dispensador.sincronizar');
 
     // Vínculos del dispensador con máquinas, tanques y lotes (view; alta, edición y baja: configurar).

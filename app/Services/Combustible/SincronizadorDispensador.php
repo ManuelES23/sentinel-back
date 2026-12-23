@@ -8,7 +8,6 @@ use App\Models\Combustible\CombustibleMovimiento;
 use App\Models\Combustible\CombustibleSincronizacion;
 use App\Models\Combustible\CombustibleTanque;
 use App\Models\Combustible\CombustibleVinculoDispensador;
-use App\Models\Enterprise;
 use App\Models\User;
 use App\Support\Combustible\ClaveExterna;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -78,17 +77,7 @@ class SincronizadorDispensador
             );
         }
 
-        $tanque = CombustibleTanque::find((int) config('combustible.dispensador.tanque_id'));
-        $empresaId = Enterprise::where('slug', 'splendidfarms')->value('id');
-
-        if (! $tanque || $empresaId === null || (int) $tanque->enterprise_id !== (int) $empresaId) {
-            throw new DispensadorNoDisponible('El tanque configurado para el dispensador no existe o no es de Splendid Farms.');
-        }
-        if (! $tanque->tiene_dispensador) {
-            throw new DispensadorNoDisponible('El tanque configurado para el dispensador no está marcado con dispensador.');
-        }
-
-        return $tanque;
+        return $this->triton->tanque();
     }
 
     private function correr(CombustibleTanque $tanque, string $origen, ?int $userId, ?Carbon $desde, ?Carbon $hasta): CombustibleSincronizacion
