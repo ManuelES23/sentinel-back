@@ -155,6 +155,27 @@ class NivelTanqueTest extends TestCase
         $this->nivel()->assertOk()->assertJsonPath('data.lectura.volumen_litros', 700);
     }
 
+    public function test_descarta_fechas_en_cero_o_futuras(): void
+    {
+        $this->fingir(
+            $this->fila(['volumen' => '700', 'fecha_hora' => '0000-00-00 00:00:00']), // vale su fecha_sincronizacion
+            $this->fila(['volumen' => '900', 'fecha_sincronizacion' => '2027-01-01 00:00:00']),
+        );
+
+        $r = $this->nivel()->assertOk()->assertJsonPath('data.lectura.volumen_litros', 700);
+        $this->assertTrue(Carbon::parse($r->json('data.lectura.leido_at'))->eq(Carbon::parse('2026-03-03 10:30:00')));
+    }
+
+    public function test_otra_direccion_no_reutiliza_la_lectura_anterior(): void
+    {
+        $this->fingir($this->fila());
+        $this->nivel()->assertOk();
+
+        config(['combustible.dispensador.url' => 'https://otro.test/api']);
+        Http::fake(['otro.test/*' => Http::response('boom', 500)]);
+        $this->nivel()->assertOk()->assertJsonPath('data.lectura', null);
+    }
+
     public function test_sin_capacidad_en_la_api_usa_la_del_tanque(): void
     {
         $this->taller->update(['capacidad_litros' => 1661]);
@@ -190,7 +211,9 @@ class NivelTanqueTest extends TestCase
     public function test_si_la_api_falla_muestra_la_ultima_lectura_con_aviso_y_no_insiste(): void
     {
         $falla = false;
-        Http::fake(function () use (&$falla) {
+        $llamadas = 0; // Http::recorded() no cuenta las que fallan al conectar.
+        Http::fake(function () use (&$falla, &$llamadas) {
+            $llamadas++;
             if ($falla) {
                 throw new ConnectionException('timeout https://dispensario.test/api/inventario.php?token=' . self::TOKEN);
             }
@@ -204,15 +227,16 @@ class NivelTanqueTest extends TestCase
         $this->nivel()->assertOk()
             ->assertJsonPath('data.lectura.volumen_litros', 830.5)
             ->assertJsonPath('data.aviso', 'No se pudo conectar con el dispensador.');
-        $enviadas = count(Http::recorded());
+        $this->assertSame(3, $llamadas, 'Una buena y dos intentos fallidos.');
 
         $this->travelTo('2026-03-03 12:10:30');
         $this->nivel()->assertOk()->assertJsonPath('data.aviso', 'No se pudo conectar con el dispensador.');
-        $this->assertCount($enviadas, Http::recorded(), 'Dentro del minuto no se vuelve a llamar.');
+        $this->assertSame(3, $llamadas, 'Dentro del minuto no se vuelve a llamar.');
 
         $falla = false;
         $this->travelTo('2026-03-03 12:11:31');
         $this->nivel()->assertOk()->assertJsonPath('data.aviso', null);
+        $this->assertSame(4, $llamadas);
     }
 
     public function test_si_nunca_hubo_lectura_y_la_api_falla_responde_200_con_el_aviso(): void

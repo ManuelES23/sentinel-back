@@ -70,7 +70,8 @@ class NivelTanque
     /** @return array{0: ?array<string, mixed>, 1: ?string} la lectura (de la API o la última guardada) y el aviso */
     private function lectura(CombustibleTanque $tanque): array
     {
-        $llave = "combustible:nivel:{$tanque->id}";
+        // Con la dirección en la llave, apuntar a otro dispensador no muestra la lectura del anterior.
+        $llave = "combustible:nivel:{$tanque->id}:" . substr(sha1((string) config('combustible.dispensador.url')), 0, 8);
         $guardada = Cache::get("{$llave}:lectura");
 
         if ($estado = Cache::get("{$llave}:estado")) {
@@ -127,7 +128,10 @@ class NivelTanque
         return $mejor;
     }
 
-    /** `Y-m-d H:i:s` en la zona de la aplicación (la misma con la que se leen las cargas), o null si no es una fecha. */
+    /**
+     * `Y-m-d H:i:s` en la zona de la aplicación (la misma con la que se leen las cargas), o null si no es
+     * una fecha creíble: «0000-00-00» sí se interpreta, y una futura nunca saldría atrasada.
+     */
     private function fecha(mixed $valor): ?string
     {
         if (! is_string($valor) || trim($valor) === '') {
@@ -137,7 +141,9 @@ class NivelTanque
         try {
             $zona = (string) config('app.timezone');
 
-            return Carbon::parse($valor, $zona)->timezone($zona)->format('Y-m-d H:i:s');
+            $fecha = Carbon::parse($valor, $zona)->timezone($zona);
+
+            return $fecha->year >= 2000 && $fecha->lte(now()->addDay()) ? $fecha->format('Y-m-d H:i:s') : null;
         } catch (Throwable) {
             return null;
         }
