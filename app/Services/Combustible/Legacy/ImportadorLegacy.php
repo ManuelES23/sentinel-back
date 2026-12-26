@@ -59,7 +59,7 @@ class ImportadorLegacy
 
         $contexto = $this->contexto($enterpriseId);
         $plan = $this->planificador->planificar($this->leer(), $contexto);
-        [$nuevas, $yaImportados, $yaSincronizados, $unLado, $salidasTardias, $deRellenoSinSalida] =$this->separarExistentes($plan['filas'], $enterpriseId);
+        [$nuevas, $yaImportados, $yaSincronizados, $unLado, $salidasTardias, $deRellenoSinSalida, $dobles] = $this->separarExistentes($plan['filas'], $enterpriseId);
 
         if ($dryRun) {
             DB::beginTransaction();
@@ -75,6 +75,7 @@ class ImportadorLegacy
                 'traspasos_con_un_lado_importado' => $unLado,
                 'salidas_tardias_importadas' => $salidasTardias,
                 'salidas_tardias_de_relleno_sin_salida' => $deRellenoSinSalida,
+                'cargas_dobles_ya_importadas' => $dobles,
                 'por_tanque' => ReporteTanques::porTanque(array_values(array_unique($contexto['tanques']))),
                 'despachos_sin_costo' => $this->despachosSinCosto($enterpriseId),
                 'existencias_negativas' => $this->existenciasNegativas($enterpriseId),
@@ -169,10 +170,14 @@ class ImportadorLegacy
      *   (legacy_id NULL) → se descarta (importarla contaría los litros dos veces) y se cuenta aparte;
      * - existe la salida y falta la entrada → se descarta (el relleno tardío no se importa), cuenta en ya importadas
      *   y en traspasos con un lado importado.
+     * Una carga capturada en partes trae más rellenos en `legacy_ids_entrada_extra`: no se guardan (la salida ya tiene su
+     * entrada), pero cuentan para saber si alguno se importó antes con una salida automática. Si la salida real también
+     * está importada, los litros ya están dos veces en el libro: se listan los rellenos para cancelar su traspaso.
      *
-     * @return array{0: list<array<string, mixed>>, 1: int, 2: int, 3: int, 4: int, 5: int} nuevas, ya importadas, ya sincronizadas,
+     * @return array{0: list<array<string, mixed>>, 1: int, 2: int, 3: int, 4: int, 5: int, 6: list<int>} nuevas, ya importadas, ya sincronizadas,
      *                                                                                       rellenos tardíos no importados, salidas tardías importadas
-     *                                                                                       y salidas tardías de relleno sin salida (descartadas)
+     *                                                                                       salidas tardías de relleno sin salida (descartadas)
+     *                                                                                       y rellenos cuya carga ya está dos veces
      */
     private function separarExistentes(array $filas, int $enterpriseId): array
     {
@@ -181,13 +186,13 @@ class ImportadorLegacy
         $externos = array_flip(array_map('strval', CombustibleMovimiento::where('enterprise_id', $enterpriseId)
             ->whereNotNull('id_externo')->pluck('id_externo')->all()));
         // Entradas de traspaso importadas (con legacy_id) cuyo par es una salida automática (legacy_id NULL).
-        $sinteticas = array_flip(array_map('strval', DB::table('combustible_movimientos as e')
+        $sinteticas = DB::table('combustible_movimientos as e')
             ->join('combustible_movimientos as s', 's.id', '=', 'e.traspaso_par_id')
             ->where('e.enterprise_id', $enterpriseId)
             ->where('e.tipo', CombustibleMovimiento::TIPO_TRASPASO_ENTRADA)
             ->whereNotNull('e.legacy_id')
             ->whereNull('s.legacy_id')
-            ->pluck('e.legacy_id')->all()));
+            ->pluck('e.estado', 'e.legacy_id')->all();
 
         $nuevas = [];
         $deRellenoSinSalida = 0;
@@ -195,15 +200,19 @@ class ImportadorLegacy
         $yaSincronizados = 0;
         $unLado = 0;
         $salidasTardias = 0;
+        $dobles = [];
         foreach ($filas as $fila) {
             $tardia = false;
             $salida = $fila['legacy_id'] ?? null;
             $entrada = $fila['legacy_id_entrada'] ?? null;
             $existeSalida = $salida !== null && isset($legacy[(string) $salida]);
             $existeEntrada = $entrada !== null && isset($legacy[(string) $entrada]);
+            $entradas = $entrada === null ? [] : [$entrada, ...($fila['legacy_ids_entrada_extra'] ?? [])];
+            $automaticas = array_values(array_filter($entradas, fn ($id) => isset($sinteticas[(string) $id])));
+            unset($fila['legacy_ids_entrada_extra']);
 
-            if ($salida !== null && $entrada !== null && $existeEntrada && ! $existeSalida) {
-                if (isset($sinteticas[(string) $entrada])) {
+            if ($salida !== null && ! $existeSalida && ($existeEntrada || $automaticas !== [])) {
+                if ($automaticas !== []) {
                     // El relleno se importó con una salida AUTOMÁTICA del taller (relleno sin salida): esa salida ya
                     // movió los litros; importar la real los contaría dos veces. Se descarta y se avisa.
                     $deRellenoSinSalida++;
@@ -217,6 +226,13 @@ class ImportadorLegacy
                 $tardia = true;
             } elseif ($existeSalida || $existeEntrada) {
                 $yaImportados++;
+                if ($existeSalida) {
+                    foreach ($automaticas as $id) {
+                        if ($sinteticas[(string) $id] !== CombustibleMovimiento::ESTADO_CANCELADO) {
+                            $dobles[] = (int) $id;
+                        }
+                    }
+                }
                 // Traspaso con dos ids del que solo existía la salida: el relleno tardío del móvil no se importa.
                 if ($salida !== null && $entrada !== null && ! ($existeSalida && $existeEntrada)) {
                     $unLado++;
@@ -234,7 +250,7 @@ class ImportadorLegacy
             $salidasTardias += $tardia ? 1 : 0;
         }
 
-        return [$nuevas, $yaImportados, $yaSincronizados, $unLado, $salidasTardias, $deRellenoSinSalida];
+        return [$nuevas, $yaImportados, $yaSincronizados, $unLado, $salidasTardias, $deRellenoSinSalida, $dobles];
     }
 
     /** Despachos importados (no cancelados) que quedaron en $0, por tanque. @return list<array{tanque: string, despachos: int, litros: float}> */

@@ -116,6 +116,21 @@ class ImportarLegacyCombustible extends Command
             $this->warn('  El relleno del móvil con el que empatan ya se había importado con una salida automática del taller.');
             $this->warn('  Revísalas a mano: si quieres el par exacto, cancela el traspaso automático y registra el real.');
         }
+        if (($r['cargas_dobles_ya_importadas'] ?? []) !== []) {
+            $this->warn(sprintf(
+                '%d relleno(s) del móvil ya importados con una salida automática también tienen importada su salida real: esos litros están dos veces.',
+                count($r['cargas_dobles_ya_importadas']),
+            ));
+            $this->warn('  Cancela en pantalla el traspaso automático de las filas viejas #' . implode(', #', $r['cargas_dobles_ya_importadas']) . '.');
+        }
+        $this->lista('Cargas al móvil reconocidas con fecha, partes o litros distintos (valen los litros de la salida)', array_map(fn ($e) => sprintf(
+            'Salida #%d (%s L) = relleno(s) #%s (%s L)',
+            $e['legacy_id'], $this->n($e['litros_salida'], 2), implode(' + #', $e['rellenos']), $this->n($e['litros_rellenos'], 2),
+        ), $r['empates_aproximados'] ?? []));
+        $this->lista('Despachos manuales descartados por repetir una carga del dispensador con fecha o litros distintos', array_map(fn ($e) => sprintf(
+            'Manual #%d (%s L) = dispensador #%d (%s L)',
+            $e['legacy_id'], $this->n($e['litros'], 2), $e['legacy_id_dispensador'], $this->n($e['litros_dispensador'], 2),
+        ), $r['duplicados_aproximados'] ?? []));
         foreach ($r['invalidas'] as $i) {
             $this->warn("Fila vieja #{$i['id']}: {$i['motivo']}");
         }

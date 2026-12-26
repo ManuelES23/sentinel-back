@@ -16,6 +16,17 @@ class PlanificadorLegacy
     /** Diferencia máxima de litros para emparejar duplicados y traspasos con rellenos. */
     private const TOLERANCIA_LITROS = 0.5;
 
+    /** Misma carga capturada con otros litros el mismo día: diferencia máxima respecto a lo que salió del tanque. */
+    private const TOLERANCIA_RELATIVA = 0.10;
+
+    /** Quien captura al día siguiente suele quitar los decimales (114.90 → 114). */
+    private const TOLERANCIA_REDONDEO = 1.0;
+
+    /** Dos cargas distintas al mismo tanque no caben en este tiempo: es la misma, con los litros que sea. */
+    private const SEGUNDOS_MISMA_CARGA = 900;
+
+    private const SEGUNDOS_DIA = 86400;
+
     public const MOTIVO_VEHICULO = 'vehiculo_sin_ligar';
 
     public const MOTIVO_LOTE = 'lote_sin_ligar';
@@ -30,7 +41,9 @@ class PlanificadorLegacy
         $reporte = [
             'rellenos_ignorados' => [],
             'duplicados_descartados' => [],
+            'duplicados_aproximados' => [],
             'traspasos_empatados' => 0,
+            'empates_aproximados' => [],
             'rellenos_sin_salida' => [],
             'invalidas' => [],
             'ids_externos_repetidos' => [],
@@ -122,6 +135,7 @@ class PlanificadorLegacy
                         'id_externo' => $this->externo($fila),
                         'legacy_id' => (int) $fila['id'],
                         'legacy_id_entrada' => null,
+                        'legacy_ids_entrada_extra' => [],
                     ],
                 ];
 
@@ -134,19 +148,9 @@ class PlanificadorLegacy
             ];
         }
 
-        // Regla 5: rellenos de los demás tanques contra traspasos del mismo día y litros.
+        // Regla 5: rellenos de los demás tanques contra traspasos: la misma carga se capturó de los dos lados.
         usort($rellenos, fn (array $a, array $b) => (int) $a['id'] <=> (int) $b['id']);
-        $usados = [];
-        foreach ($rellenos as $relleno) {
-            $mejor = $this->mejorSalida($relleno, $traspasos, $usados);
-            if ($mejor !== null) {
-                $usados[$mejor] = true;
-                $traspasos[$mejor]['fila']['legacy_id_entrada'] = (int) $relleno['id'];
-                $reporte['traspasos_empatados']++;
-
-                continue;
-            }
-
+        foreach ($this->empatarRellenos($rellenos, $traspasos, $reporte) as $relleno) {
             $reporte['rellenos_sin_salida'][] = (int) $relleno['id'];
             $salida[] = [
                 'orden' => [(string) $relleno['fecha_hora'], (int) $relleno['id']],
@@ -161,6 +165,7 @@ class PlanificadorLegacy
                     'id_externo' => null,
                     'legacy_id' => null,
                     'legacy_id_entrada' => (int) $relleno['id'],
+                    'legacy_ids_entrada_extra' => [],
                 ],
             ];
         }
@@ -176,8 +181,9 @@ class PlanificadorLegacy
 
     /**
      * Descarta, uno a uno, los despachos manuales del tanque con dispensador que empatan con una carga del
-     * dispensador: misma fecha, litros dentro de la tolerancia y misma máquina (sin máquina no hay empate).
-     * Gana la carga del dispensador; entre varias, la de menor diferencia y luego la más temprana.
+     * dispensador de la misma máquina (sin máquina no hay empate). En tres vueltas, de lo más seguro a lo menos:
+     * mismo día y ±0.5 L; mismo día y ±10 %; capturado al día siguiente y ±1 L. Gana la carga del dispensador;
+     * entre varias, la de menor diferencia y luego la más temprana.
      *
      * @param  list<array<string, mixed>>  $despachos  ya ordenados por fecha, hora e id
      * @param  array<string, mixed>  $reporte
@@ -192,34 +198,47 @@ class PlanificadorLegacy
             }
         }
 
+        $vueltas = [
+            fn (array $carga, array $fila, float $dif) => $this->diasEntre($carga, $fila) === 0 && $dif <= self::TOLERANCIA_LITROS,
+            fn (array $carga, array $fila, float $dif) => $this->diasEntre($carga, $fila) === 0 && $dif <= self::TOLERANCIA_RELATIVA * (float) $carga['litros'],
+            fn (array $carga, array $fila, float $dif) => $this->diasEntre($carga, $fila) === 1 && $dif <= self::TOLERANCIA_REDONDEO,
+        ];
+
         $descartar = [];
         $ocupadas = [];
-        foreach ($despachos as $i => $fila) {
-            if ($fila['_tanque_id'] !== $tallerId || $fila['origen_sync'] === 'DISPENSADOR' || $fila['maquina_codigo'] === null) {
-                continue;
-            }
-
-            $mejor = null;
-            $mejorDif = null;
-            foreach ($cargas as $j => $carga) {
-                if (isset($ocupadas[$j]) || $carga['maquina_codigo'] !== $fila['maquina_codigo'] || ! $this->mismoDia($carga, $fila)) {
+        foreach ($vueltas as $vuelta => $coincide) {
+            foreach ($despachos as $i => $fila) {
+                if (isset($descartar[$i]) || $fila['_tanque_id'] !== $tallerId || $fila['origen_sync'] === 'DISPENSADOR' || $fila['maquina_codigo'] === null) {
                     continue;
                 }
-                $dif = $this->diferencia((float) $carga['litros'], (float) $fila['litros']);
-                if ($dif > self::TOLERANCIA_LITROS) {
-                    continue;
-                }
-                // Las cargas ya vienen en orden cronológico: con igual diferencia se queda la primera.
-                if ($mejorDif === null || $dif < $mejorDif) {
-                    $mejor = $j;
-                    $mejorDif = $dif;
-                }
-            }
 
-            if ($mejor !== null) {
-                $ocupadas[$mejor] = true;
-                $descartar[$i] = true;
-                $reporte['duplicados_descartados'][] = ['legacy_id' => (int) $fila['id'], 'gemelo_id_externo' => $this->externo($cargas[$mejor])];
+                $mejor = null;
+                $mejorDif = null;
+                foreach ($cargas as $j => $carga) {
+                    if (isset($ocupadas[$j]) || $carga['maquina_codigo'] !== $fila['maquina_codigo']) {
+                        continue;
+                    }
+                    $dif = $this->diferencia((float) $carga['litros'], (float) $fila['litros']);
+                    // Las cargas ya vienen en orden cronológico: con igual diferencia se queda la primera.
+                    if ($coincide($carga, $fila, $dif) && ($mejorDif === null || $dif < $mejorDif)) {
+                        $mejor = $j;
+                        $mejorDif = $dif;
+                    }
+                }
+
+                if ($mejor !== null) {
+                    $ocupadas[$mejor] = true;
+                    $descartar[$i] = true;
+                    $reporte['duplicados_descartados'][] = ['legacy_id' => (int) $fila['id'], 'gemelo_id_externo' => $this->externo($cargas[$mejor])];
+                    if ($vuelta > 0) {
+                        $reporte['duplicados_aproximados'][] = [
+                            'legacy_id' => (int) $fila['id'],
+                            'legacy_id_dispensador' => (int) $cargas[$mejor]['id'],
+                            'litros' => (float) $fila['litros'],
+                            'litros_dispensador' => (float) $cargas[$mejor]['litros'],
+                        ];
+                    }
+                }
             }
         }
 
@@ -227,35 +246,114 @@ class PlanificadorLegacy
     }
 
     /**
-     * Índice del traspaso libre con destino en el tanque del relleno, de su mismo día y litros dentro de la
-     * tolerancia: menor diferencia y, a igualdad, el más temprano. Nulo si no hay.
+     * Empata cada relleno con la salida que lo surtió y devuelve los que quedan sin salida. En cinco vueltas, de lo
+     * más seguro a lo menos; cada una solo ve lo que dejó libre la anterior:
+     *  1. mismo día y ±0.5 L;
+     *  2. misma hora y minuto (±1), ese día o con la fecha corrida un día, y ±0.5 L: un relleno, o la suma de todos los
+     *     de ese minuto (una carga capturada en partes);
+     *  3. un día antes o después, a cualquier hora, con los mismos litros al centavo y con decimales (300 se repite; 310.19 no);
+     *  4. mismo día y ±10 % de lo que salió (litros redondeados o mal escritos);
+     *  5. a 15 minutos o menos, con los litros que sea.
+     * Siempre valen la fecha y los litros de la salida. Lo empatado en las vueltas 2 a 5 va a `empates_aproximados`.
      *
-     * @param  array<string, mixed>  $relleno
+     * @param  list<array<string, mixed>>  $rellenos  ordenados por id
      * @param  list<array<string, mixed>>  $traspasos  ordenados cronológicamente
-     * @param  array<int, bool>  $usados
+     * @param  array<string, mixed>  $reporte
+     * @return list<array<string, mixed>>
      */
-    private function mejorSalida(array $relleno, array $traspasos, array $usados): ?int
+    private function empatarRellenos(array $rellenos, array &$traspasos, array &$reporte): array
     {
-        $mejor = null;
-        $mejorDif = null;
+        $usados = [];
+        $empatar = function (int $i, array $indices, bool $aproximado) use (&$rellenos, &$traspasos, &$usados, &$reporte): void {
+            $ids = array_map(fn (int $r) => (int) $rellenos[$r]['id'], $indices);
+            $litros = array_sum(array_map(fn (int $r) => (float) $rellenos[$r]['litros'], $indices));
+            $usados[$i] = true;
+            $traspasos[$i]['fila']['legacy_id_entrada'] = $ids[0];
+            $traspasos[$i]['fila']['legacy_ids_entrada_extra'] = array_slice($ids, 1);
+            $reporte['traspasos_empatados']++;
+            if ($aproximado) {
+                $reporte['empates_aproximados'][] = [
+                    'legacy_id' => $traspasos[$i]['fila']['legacy_id'],
+                    'rellenos' => $ids,
+                    'litros_salida' => $traspasos[$i]['fila']['litros'],
+                    'litros_rellenos' => round($litros, 3),
+                ];
+            }
+            foreach ($indices as $r) {
+                unset($rellenos[$r]);
+            }
+        };
+
+        // Uno a uno: cada relleno toma la salida libre de menor puntaje (null = no coincide) y, a igualdad, la más temprana.
+        $unoAUno = function (callable $puntaje, bool $aproximado) use (&$rellenos, &$traspasos, &$usados, $empatar): void {
+            foreach ($rellenos as $r => $relleno) {
+                $mejor = null;
+                $menor = null;
+                foreach ($traspasos as $i => $t) {
+                    if (isset($usados[$i]) || $t['destino'] !== $relleno['_tanque_id']) {
+                        continue;
+                    }
+                    $p = $puntaje($t['fila'], $relleno);
+                    if ($p !== null && ($menor === null || $p < $menor)) {
+                        $mejor = $i;
+                        $menor = $p;
+                    }
+                }
+                if ($mejor !== null) {
+                    $empatar($mejor, [$r], $aproximado);
+                }
+            }
+        };
+
+        $unoAUno(function (array $salida, array $relleno): ?float {
+            $dif = $this->diferencia((float) $salida['litros'], (float) $relleno['litros']);
+
+            return $this->diasEntre($salida, $relleno) === 0 && $dif <= self::TOLERANCIA_LITROS ? $dif : null;
+        }, false);
+
         foreach ($traspasos as $i => $t) {
-            if (isset($usados[$i]) || $t['destino'] !== $relleno['_tanque_id']) {
-                continue;
-            }
-            if (substr($t['fila']['fecha_hora'], 0, 10) !== substr((string) $relleno['fecha_hora'], 0, 10)) {
-                continue;
-            }
-            $dif = $this->diferencia((float) $t['fila']['litros'], (float) $relleno['litros']);
-            if ($dif > self::TOLERANCIA_LITROS) {
-                continue;
-            }
-            if ($mejorDif === null || $dif < $mejorDif) {
-                $mejor = $i;
-                $mejorDif = $dif;
+            foreach ([0, 1, -1] as $dias) {
+                if (isset($usados[$i])) {
+                    break;
+                }
+                $delMinuto = array_keys(array_filter($rellenos, fn (array $r) => $r['_tanque_id'] === $t['destino']
+                    && abs($this->minuto($r) - $this->minuto($t['fila']) - $dias * self::SEGUNDOS_DIA) <= 60));
+                $solo = null;
+                foreach ($delMinuto as $r) {
+                    if ($this->diferencia($t['fila']['litros'], (float) $rellenos[$r]['litros']) <= self::TOLERANCIA_LITROS) {
+                        $solo = $r;
+                        break;
+                    }
+                }
+                $suma = array_sum(array_map(fn (int $r) => (float) $rellenos[$r]['litros'], $delMinuto));
+                if ($solo !== null) {
+                    $empatar($i, [$solo], true);
+                } elseif (count($delMinuto) > 1 && $this->diferencia($t['fila']['litros'], $suma) <= self::TOLERANCIA_LITROS) {
+                    $empatar($i, $delMinuto, true);
+                }
             }
         }
 
-        return $mejor;
+        $unoAUno(function (array $salida, array $relleno): ?float {
+            $litros = (float) $salida['litros'];
+            $iguales = $this->diferencia($litros, (float) $relleno['litros']) < 0.005 && $this->diferencia($litros, round($litros)) >= 0.005;
+
+            return $iguales && abs($this->diasEntre($salida, $relleno)) === 1 ? 0.0 : null;
+        }, true);
+
+        $unoAUno(function (array $salida, array $relleno): ?float {
+            $dif = $this->diferencia((float) $salida['litros'], (float) $relleno['litros']);
+
+            return $this->diasEntre($salida, $relleno) === 0 && $dif <= self::TOLERANCIA_RELATIVA * $salida['litros'] ? $dif : null;
+        }, true);
+
+        $unoAUno(function (array $salida, array $relleno): ?float {
+            $segundos = abs(strtotime((string) $salida['fecha_hora'].' UTC') - strtotime((string) $relleno['fecha_hora'].' UTC'));
+
+            return $segundos <= self::SEGUNDOS_MISMA_CARGA ? (float) $segundos : null;
+        }, true);
+
+        return array_values($rellenos);
     }
 
     /**
@@ -372,10 +470,18 @@ class PlanificadorLegacy
         return trim((string) $externo);
     }
 
-    /** @param  array<string, mixed>  $a @param  array<string, mixed>  $b */
-    private function mismoDia(array $a, array $b): bool
+    /** Días de calendario de $a a $b (positivo si $b es posterior). @param  array<string, mixed>  $a @param  array<string, mixed>  $b */
+    private function diasEntre(array $a, array $b): int
     {
-        return substr((string) $a['fecha_hora'], 0, 10) === substr((string) $b['fecha_hora'], 0, 10);
+        $dia = fn (array $f) => strtotime(substr((string) $f['fecha_hora'], 0, 10).' UTC');
+
+        return intdiv($dia($b) - $dia($a), self::SEGUNDOS_DIA);
+    }
+
+    /** Fecha y hora sin segundos (la captura a mano no los trae), en segundos. @param  array<string, mixed>  $fila */
+    private function minuto(array $fila): int
+    {
+        return (int) strtotime(substr((string) $fila['fecha_hora'], 0, 16).' UTC');
     }
 
     private function diferencia(float $a, float $b): float

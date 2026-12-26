@@ -920,8 +920,9 @@ class LibroTanque
             // Una salida manual solo se rechaza si queda en negativo y peor que como estaba guardada
             // (un movimiento recién insertado trae 0 provisional): un relleno parcial que mejora un
             // negativo ya existente no falla; un despacho nuevo o una cancelación que lo empeora, sí.
+            // El del dispensador se mide con su sensor, no con el libro (que ahí solo lleva el costo): no se rechaza.
             if (
-                ! $esEntrada && ! $permitirNegativo && $mov->origen === CombustibleMovimiento::ORIGEN_MANUAL
+                ! $esEntrada && ! $permitirNegativo && ! $tanque->tiene_dispensador && $mov->origen === CombustibleMovimiento::ORIGEN_MANUAL
                 && $existencia < 0 && $existencia < $existenciaPrevia - self::TOLERANCIA_LITROS
             ) {
                 throw ValidationException::withMessages([
