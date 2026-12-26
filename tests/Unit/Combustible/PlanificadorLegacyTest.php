@@ -106,12 +106,12 @@ class PlanificadorLegacyTest extends TestCase
         $this->assertSame([['legacy_id' => 1, 'gemelo_id_externo' => 'D-1']], $plan['reporte']['duplicados_descartados']);
     }
 
-    public function test_no_es_duplicado_si_la_maquina_difiere_o_los_litros_se_pasan_de_medio_litro(): void
+    public function test_no_es_duplicado_si_la_maquina_difiere_o_los_litros_se_pasan_del_diez_por_ciento(): void
     {
         $plan = $this->planificar([
             $this->fila(1, ['litros' => 80.0, 'maquina_codigo' => 'TR-80']),
             $this->fila(2, ['litros' => 80.0, 'origen_sync' => 'DISPENSADOR', 'id_externo' => 'D-1']),
-            $this->fila(3, ['litros' => 80.6, 'fecha_hora' => '2026-03-10 09:00:00']),
+            $this->fila(3, ['litros' => 88.1, 'fecha_hora' => '2026-03-10 09:00:00']),
         ]);
 
         $this->assertCount(3, $plan['filas']);
@@ -131,8 +131,8 @@ class PlanificadorLegacyTest extends TestCase
             $this->fila(1, ['litros' => 80.0]),
             $this->fila(2, ['litros' => 80.6, 'origen_sync' => 'DISPENSADOR', 'id_externo' => 'D-1']),
         ]);
-        $this->assertSame([1, 2], array_column($pasado['filas'], 'legacy_id'));
-        $this->assertSame([], $pasado['reporte']['duplicados_descartados']);
+        $this->assertSame([], $justo['reporte']['duplicados_aproximados']);
+        $this->assertSame([1], array_column($pasado['reporte']['duplicados_aproximados'], 'legacy_id'));
     }
 
     public function test_cada_carga_del_dispensador_absorbe_un_solo_duplicado(): void
@@ -162,6 +162,7 @@ class PlanificadorLegacyTest extends TestCase
             'id_externo' => null,
             'legacy_id' => 1,
             'legacy_id_entrada' => null,
+            'legacy_ids_entrada_extra' => [],
         ]], $plan['filas']);
     }
 
@@ -238,8 +239,8 @@ class PlanificadorLegacyTest extends TestCase
             $this->fila(1, ['maquina_codigo' => '0200996', 'litros' => 300.0]),
             $this->fila(2, ['tipo' => 'RELLENO', 'tanque_codigo' => '0200996', 'maquina_codigo' => null, 'litros' => 300.6]),
         ]);
-        $this->assertSame(0, $pasado['reporte']['traspasos_empatados']);
-        $this->assertSame([2], $pasado['reporte']['rellenos_sin_salida']);
+        $this->assertSame([], $justo['reporte']['empates_aproximados']);
+        $this->assertCount(1, $pasado['reporte']['empates_aproximados']);
     }
 
     public function test_entre_varias_salidas_se_elige_la_de_menor_diferencia_y_luego_la_mas_temprana(): void
@@ -261,11 +262,133 @@ class PlanificadorLegacyTest extends TestCase
     {
         $plan = $this->planificar([
             $this->fila(1, ['maquina_codigo' => '0200996', 'litros' => 300.0, 'fecha_hora' => '2026-03-10 23:59:00']),
-            $this->fila(2, ['tipo' => 'RELLENO', 'tanque_codigo' => '0200996', 'maquina_codigo' => null, 'litros' => 300.0, 'fecha_hora' => '2026-03-11 00:01:00']),
+            $this->fila(2, ['tipo' => 'RELLENO', 'tanque_codigo' => '0200996', 'maquina_codigo' => null, 'litros' => 300.0, 'fecha_hora' => '2026-03-11 06:30:00']),
         ]);
 
         $this->assertSame(0, $plan['reporte']['traspasos_empatados']);
         $this->assertSame([2], $plan['reporte']['rellenos_sin_salida']);
+    }
+
+    /** @return array<string, mixed> */
+    private function salidaAlMovil(int $id, string $fechaHora, float $litros): array
+    {
+        return $this->fila($id, ['maquina_codigo' => '0200996', 'fecha_hora' => $fechaHora, 'litros' => $litros, 'origen_sync' => 'DISPENSADOR', 'id_externo' => "D-{$id}"]);
+    }
+
+    /** @return array<string, mixed> */
+    private function rellenoDelMovil(int $id, string $fechaHora, float $litros): array
+    {
+        return $this->fila($id, ['tipo' => 'RELLENO', 'tanque_codigo' => '0200996', 'maquina_codigo' => null, 'fecha_hora' => $fechaHora, 'litros' => $litros]);
+    }
+
+    public function test_una_carga_capturada_en_partes_al_mismo_minuto_es_un_solo_traspaso(): void
+    {
+        $plan = $this->planificar([
+            $this->salidaAlMovil(1973, '2026-11-11 05:47:56', 465.21),
+            $this->rellenoDelMovil(2090, '2026-11-11 05:47:00', 200.0),
+            $this->rellenoDelMovil(2094, '2026-11-11 05:48:00', 265.21),
+        ]);
+
+        $this->assertCount(1, $plan['filas']);
+        $this->assertSame(465.21, $plan['filas'][0]['litros']);
+        $this->assertSame(2090, $plan['filas'][0]['legacy_id_entrada']);
+        $this->assertSame([2094], $plan['filas'][0]['legacy_ids_entrada_extra']);
+        $this->assertSame([], $plan['reporte']['rellenos_sin_salida']);
+        $this->assertSame([['legacy_id' => 1973, 'rellenos' => [2090, 2094], 'litros_salida' => 465.21, 'litros_rellenos' => 465.21]], $plan['reporte']['empates_aproximados']);
+    }
+
+    public function test_partes_que_no_suman_la_carga_no_se_juntan(): void
+    {
+        $plan = $this->planificar([
+            $this->salidaAlMovil(1, '2026-11-11 05:47:56', 465.0),
+            $this->rellenoDelMovil(2, '2026-11-12 05:47:00', 200.0),
+            $this->rellenoDelMovil(3, '2026-11-12 05:47:00', 200.0),
+        ]);
+
+        $this->assertSame([2, 3], $plan['reporte']['rellenos_sin_salida']);
+    }
+
+    public function test_la_misma_hora_con_la_fecha_corrida_un_dia_es_la_misma_carga(): void
+    {
+        foreach (['2026-08-13 17:56:00', '2026-08-11 17:56:00'] as $capturado) {
+            $plan = $this->planificar([$this->salidaAlMovil(1, '2026-08-12 17:56:22', 370.19), $this->rellenoDelMovil(2, $capturado, 370.19)]);
+            $this->assertSame([], $plan['reporte']['rellenos_sin_salida'], $capturado);
+            $this->assertSame('2026-08-12 17:56:22', $plan['filas'][0]['fecha_hora']);
+        }
+
+        // En partes y al día siguiente.
+        $partes = $this->planificar([
+            $this->salidaAlMovil(1, '2026-11-12 13:34:01', 412.49),
+            $this->rellenoDelMovil(2, '2026-11-13 13:34:00', 400.49),
+            $this->rellenoDelMovil(3, '2026-11-13 13:34:00', 12.0),
+        ]);
+        $this->assertSame([], $partes['reporte']['rellenos_sin_salida']);
+
+        // A dos días, o a otra hora del día siguiente con litros cerrados, es otra carga.
+        foreach (['2026-08-14 17:56:00', '2026-08-13 15:00:00'] as $otra) {
+            $plan = $this->planificar([$this->salidaAlMovil(1, '2026-08-12 17:56:22', 370.0), $this->rellenoDelMovil(2, $otra, 370.0)]);
+            $this->assertSame([2], $plan['reporte']['rellenos_sin_salida'], $otra);
+        }
+    }
+
+    public function test_los_mismos_litros_al_centavo_en_dias_contiguos_son_la_misma_carga(): void
+    {
+        $empata = fn (string $capturado, float $litros) => $this->planificar([
+            $this->salidaAlMovil(1, '2026-04-24 13:28:46', 310.19), $this->rellenoDelMovil(2, $capturado, $litros),
+        ])['reporte']['rellenos_sin_salida'] === [];
+
+        $this->assertTrue($empata('2026-04-23 15:04:00', 310.19));
+        $this->assertTrue($empata('2026-04-25 06:08:00', 310.19));
+        $this->assertFalse($empata('2026-04-25 06:08:00', 310.2));
+        $this->assertFalse($empata('2026-04-26 06:08:00', 310.19));
+    }
+
+    public function test_litros_redondeados_o_mal_escritos_del_mismo_dia_son_la_misma_carga_y_vale_la_salida(): void
+    {
+        $plan = $this->planificar([$this->salidaAlMovil(1, '2026-03-19 07:20:50', 249.97), $this->rellenoDelMovil(2, '2026-03-19 09:42:00', 249.0)]);
+
+        $this->assertCount(1, $plan['filas']);
+        $this->assertSame(249.97, $plan['filas'][0]['litros']);
+        $this->assertCount(1, $plan['reporte']['empates_aproximados']);
+    }
+
+    public function test_a_quince_minutos_es_la_misma_carga_con_los_litros_que_sea(): void
+    {
+        $dentro = $this->planificar([$this->salidaAlMovil(1, '2026-01-20 17:20:00', 270.16), $this->rellenoDelMovil(2, '2026-01-20 17:35:00', 360.0)]);
+        $this->assertSame([], $dentro['reporte']['rellenos_sin_salida']);
+
+        $fuera = $this->planificar([$this->salidaAlMovil(1, '2026-01-20 17:20:00', 270.16), $this->rellenoDelMovil(2, '2026-01-20 17:36:00', 360.0)]);
+        $this->assertSame([2], $fuera['reporte']['rellenos_sin_salida']);
+    }
+
+    public function test_el_empate_exacto_gana_sobre_el_aproximado_aunque_llegue_despues(): void
+    {
+        $plan = $this->planificar([
+            $this->salidaAlMovil(1, '2026-03-10 08:00:00', 300.0),
+            $this->rellenoDelMovil(2, '2026-03-10 08:01:00', 290.0),
+            $this->rellenoDelMovil(3, '2026-03-10 15:00:00', 300.0),
+        ]);
+
+        $this->assertSame(3, $plan['filas'][0]['legacy_id_entrada']);
+        $this->assertSame([2], $plan['reporte']['rellenos_sin_salida']);
+    }
+
+    public function test_un_despacho_manual_capturado_al_dia_siguiente_o_redondeado_es_duplicado_del_dispensador(): void
+    {
+        $carga = fn (string $fechaHora, float $litros) => $this->fila(1, ['fecha_hora' => $fechaHora, 'litros' => $litros, 'origen_sync' => 'DISPENSADOR', 'id_externo' => 'D-1']);
+        $duplicado = function (array $carga, string $fechaHora, float $litros, array $extra = []): bool {
+            $plan = $this->planificar([$carga, $this->fila(2, $extra + ['fecha_hora' => $fechaHora, 'litros' => $litros])]);
+            $this->assertCount(count($plan['reporte']['duplicados_descartados']), $plan['reporte']['duplicados_aproximados']);
+
+            return array_column($plan['filas'], 'legacy_id') === [1];
+        };
+
+        $this->assertTrue($duplicado($carga('2025-12-05 08:01:30', 109.71), '2025-12-05 09:06:00', 113.0));
+        $this->assertTrue($duplicado($carga('2025-12-02 17:32:25', 114.9), '2025-12-03 09:07:00', 114.0));
+        $this->assertFalse($duplicado($carga('2025-12-02 17:32:25', 114.9), '2025-12-03 09:07:00', 113.0));
+        $this->assertFalse($duplicado($carga('2025-12-02 17:32:25', 114.9), '2025-12-01 09:07:00', 114.9));
+        $this->assertFalse($duplicado($carga('2025-12-02 17:32:25', 114.9), '2025-12-04 09:07:00', 114.9));
+        $this->assertFalse($duplicado($carga('2025-12-02 17:32:25', 114.9), '2025-12-03 09:07:00', 114.9, ['maquina_codigo' => 'TR-80']));
     }
 
     public function test_lote_ligado_todos_y_sin_ligar(): void
@@ -393,7 +516,9 @@ class PlanificadorLegacyTest extends TestCase
         $this->assertSame([
             'rellenos_ignorados' => [],
             'duplicados_descartados' => [],
+            'duplicados_aproximados' => [],
             'traspasos_empatados' => 0,
+            'empates_aproximados' => [],
             'rellenos_sin_salida' => [],
             'invalidas' => [],
             'ids_externos_repetidos' => [],

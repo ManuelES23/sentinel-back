@@ -329,6 +329,7 @@ class CombustibleApiTest extends TestCase
 
     public function test_despacho_sin_existencia_responde_422_con_mensaje(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $this->dar('view', 'create');
 
         $r = $this->postJson($this->url('movimientos/despachos'), [
@@ -456,6 +457,7 @@ class CombustibleApiTest extends TestCase
 
     public function test_traspaso_valida_tanques(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $this->dar('view', 'create');
         $this->rellenar($this->taller, '2026-02-01 08:00', 1000, 25000);
         [, , $ajeno] = $this->otraEmpresaConTanque();
@@ -550,6 +552,7 @@ class CombustibleApiTest extends TestCase
 
     public function test_editar_litros_que_dejan_negativo_da_422_y_no_cambia_nada(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $this->dar('view', 'edit');
         $rell = $this->rellenar($this->taller, '2026-02-01 08:00', 1000, 25000);
         $this->despachar($this->taller, '2026-02-02 08:00', 800, ['fixed_asset_id' => $this->tractor->id]);
@@ -608,6 +611,7 @@ class CombustibleApiTest extends TestCase
 
     public function test_cancelar_un_relleno_que_ya_se_gasto_da_422_y_no_cambia_nada(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $this->dar('view', 'delete');
         $rell = $this->rellenar($this->taller, '2026-02-01 08:00', 1000, 25000);
         $this->despachar($this->taller, '2026-02-02 08:00', 600, ['fixed_asset_id' => $this->tractor->id]);

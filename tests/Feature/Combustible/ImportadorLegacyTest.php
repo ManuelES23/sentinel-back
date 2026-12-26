@@ -669,6 +669,50 @@ class ImportadorLegacyTest extends TestCase
         $this->assertSame($movimientos, CombustibleMovimiento::count());
     }
 
+    public function test_una_carga_en_partes_no_se_cuenta_doble_ni_al_repetir(): void
+    {
+        $this->rellenar($this->taller, '2026-03-01 00:00:00', 1000, 25000);
+        $this->filasViejas = [
+            $this->vieja(3, 'DESPACHO', '2026-03-10 05:47:56', self::TALLER, 465.21, ['maquina_codigo' => self::MOVIL, 'maquina_nombre' => 'Tanque móvil']),
+            $this->vieja(4, 'RELLENO', '2026-03-10 05:47:00', self::MOVIL, 200),
+            $this->vieja(5, 'RELLENO', '2026-03-10 05:47:00', self::MOVIL, 265.21),
+        ];
+
+        $this->assertSame(1, $this->importar()['nuevos']);
+        $this->assertEquals(465.21, $this->movil->refresh()->existencia_litros);
+        $this->assertEquals(534.79, $this->taller->refresh()->existencia_litros);
+
+        $segunda = $this->importar();
+        $this->assertSame(0, $segunda['nuevos']);
+        $this->assertSame(1, $segunda['ya_importados']);
+        $this->assertSame(0, $segunda['traspasos_con_un_lado_importado']);
+        $this->assertSame([], $segunda['cargas_dobles_ya_importadas']);
+        $this->assertEquals(465.21, $this->movil->refresh()->existencia_litros);
+    }
+
+    public function test_avisa_si_una_parte_ya_se_habia_importado_con_salida_automatica(): void
+    {
+        $this->rellenar($this->taller, '2026-03-01 00:00:00', 1000, 25000);
+        // Corrida 1: la primera parte aún no cuadra con la salida (es menos de la mitad y a otra hora del día siguiente).
+        $this->filasViejas = [
+            $this->vieja(3, 'DESPACHO', '2026-03-10 05:47:56', self::TALLER, 465.21, ['maquina_codigo' => self::MOVIL, 'maquina_nombre' => 'Tanque móvil']),
+            $this->vieja(4, 'RELLENO', '2026-03-11 05:47:00', self::MOVIL, 200),
+        ];
+        $this->assertSame([4], $this->importar()['rellenos_sin_salida']);
+
+        $this->filasViejas[] = $this->vieja(5, 'RELLENO', '2026-03-11 05:47:00', self::MOVIL, 265.21);
+        $r = $this->importar();
+        $this->assertSame(0, $r['nuevos']);
+        $this->assertSame([4], $r['cargas_dobles_ya_importadas']);
+
+        $this->artisan('combustible:importar-legacy', ['--usuario' => $this->usuario->id])
+            ->expectsOutputToContain('Cancela en pantalla el traspaso automático de las filas viejas #4.')
+            ->assertExitCode(0);
+
+        CombustibleMovimiento::where('legacy_id', '4')->update(['estado' => CombustibleMovimiento::ESTADO_CANCELADO]);
+        $this->assertSame([], $this->importar()['cargas_dobles_ya_importadas']);
+    }
+
     public function test_el_comando_avisa_de_las_salidas_tardias_importadas(): void
     {
         $this->rellenar($this->taller, '2026-03-01 00:00:00', 1000, 25000);

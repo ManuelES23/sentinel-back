@@ -82,6 +82,7 @@ class LibroTanqueCadenaTest extends TestCase
 
     public function test_cancelar_relleno_ya_consumido_da_422_y_no_cambia_nada(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $r = $this->rellenar($this->taller, '2026-01-01 08:00', 100, 2500);
         $d = $this->despachar($this->taller, '2026-01-02 08:00', 80);
         try {
@@ -311,6 +312,7 @@ class LibroTanqueCadenaTest extends TestCase
 
     public function test_editar_litros_de_un_relleno_que_dejaria_en_negativo_da_422_y_no_cambia_nada(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $r = $this->rellenar($this->taller, '2026-01-01 08:00', 100, 2500);
         $d = $this->despachar($this->taller, '2026-01-02 08:00', 80);
 
@@ -331,6 +333,7 @@ class LibroTanqueCadenaTest extends TestCase
 
     public function test_editar_los_litros_de_un_despacho_manual_por_encima_de_la_existencia_da_422(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $this->rellenar($this->taller, '2026-01-01 08:00', 100, 2500);
         $d = $this->despachar($this->taller, '2026-01-02 08:00', 60);
 
@@ -346,6 +349,7 @@ class LibroTanqueCadenaTest extends TestCase
 
     public function test_el_movimiento_editado_se_valida_estricto_aunque_ya_estuviera_en_negativo(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $d3 = $this->tanqueNegativoPorDispensadorAtrasado(); // d3 quedó en -30
 
         // Mejora el negativo (-25), pero el movimiento editado no cuenta con valor guardado: 422.

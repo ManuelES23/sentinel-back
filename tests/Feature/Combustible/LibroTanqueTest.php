@@ -43,6 +43,7 @@ class LibroTanqueTest extends TestCase
 
     public function test_despacho_manual_mayor_a_la_existencia_da_422_y_no_guarda_nada(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $this->rellenar($this->taller, '2026-01-01 08:00', 100, 2400);
         $this->expectException(ValidationException::class);
         try {
@@ -50,6 +51,20 @@ class LibroTanqueTest extends TestCase
         } finally {
             $this->assertSame(1, CombustibleMovimiento::count());
         }
+    }
+
+    public function test_el_tanque_del_dispensador_no_rechaza_por_existencia_porque_se_mide_con_su_sensor(): void
+    {
+        $this->rellenar($this->taller, '2026-01-01 08:00', 100, 2400);
+        $this->assertTrue($this->taller->fresh()->tiene_dispensador);
+
+        $this->despachar($this->taller, '2026-01-02 08:00', 150);
+        app(LibroTanque::class)->registrarTraspaso($this->taller, $this->movil, ['fecha_hora' => '2026-01-03 08:00', 'litros' => 30], $this->usuario->id);
+
+        $this->assertEquals(-80, $this->taller->fresh()->existencia_litros);
+        // El móvil no tiene sensor: ahí la regla sigue.
+        $this->expectException(ValidationException::class);
+        $this->despachar($this->movil, '2026-01-04 08:00', 31);
     }
 
     public function test_traspaso_mueve_litros_y_costo_al_destino(): void
@@ -106,6 +121,7 @@ class LibroTanqueTest extends TestCase
 
     public function test_traspaso_mayor_a_la_existencia_da_422_y_no_deja_nada(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $this->rellenar($this->taller, '2026-01-01 08:00', 100, 2500);
         try {
             app(LibroTanque::class)->registrarTraspaso($this->taller, $this->movil,
@@ -245,6 +261,7 @@ class LibroTanqueTest extends TestCase
 
     public function test_despacho_manual_nuevo_que_empeora_un_negativo_existente_da_422_sin_guardar_nada(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $this->tanqueNegativoPorDispensadorAtrasado();
         $antes = CombustibleMovimiento::count();
 
@@ -262,6 +279,7 @@ class LibroTanqueTest extends TestCase
 
     public function test_al_fallar_el_traspaso_los_tanques_en_memoria_quedan_como_en_la_base(): void
     {
+        $this->taller->update(['tiene_dispensador' => false]);
         $this->rellenar($this->taller, '2026-01-01 08:00', 100, 2500);
         try {
             app(LibroTanque::class)->registrarTraspaso($this->taller, $this->movil,
