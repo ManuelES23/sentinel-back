@@ -6,7 +6,9 @@ use App\Services\Abcsoft\AbcsoftNoDisponible;
 use App\Services\Abcsoft\CarteraService;
 use App\Services\Abcsoft\LectorCarteraSqlServer;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Connectors\SqlServerConnector;
 use Illuminate\Support\Facades\DB;
+use PDOException;
 use Tests\TestCase;
 
 /** Cuenta por cobrar de ABCSoft (diseño 2026-12-26-canagro-cartera). Solo SELECT, con datos inventados en SQLite. */
@@ -179,9 +181,22 @@ class LectorCarteraTest extends TestCase
         $this->assertNull($this->lector()->detalle(2, 'FE', 6));
     }
 
-    public function test_falla_de_conexion_no_revela_datos(): void
+    public function test_falla_de_conexion_no_revela_datos_ni_multiplica_la_espera(): void
     {
-        config(['database.connections.abc_rota' => ['driver' => 'sqlite', 'database' => 'C:/no/existe/servidor-secreto.sqlite', 'prefix' => '']]);
+        // Con este texto Laravel da la conexión por perdida y reintenta.
+        $conector = new class extends SqlServerConnector
+        {
+            public int $intentos = 0;
+
+            protected function createPdoConnection($dsn, $username, #[\SensitiveParameter] $password, $options)
+            {
+                $this->intentos++;
+
+                throw new PDOException('SQLSTATE[HYT00]: [Microsoft][ODBC Driver 17 for SQL Server]Login timeout expired (servidor-secreto)');
+            }
+        };
+        $this->app->instance('db.connector.sqlsrv', $conector);
+        config(['database.connections.abc_rota' => ['driver' => 'sqlsrv', 'host' => 'servidor-secreto', 'database' => 'x', 'username' => 'x', 'password' => 'x', 'prefix' => '']]);
 
         try {
             $this->lector('abc_rota')->cargos(2);
@@ -189,6 +204,7 @@ class LectorCarteraTest extends TestCase
         } catch (AbcsoftNoDisponible $e) {
             $this->assertSame('ABCSoft no responde. Inténtalo de nuevo en un momento.', $e->getMessage());
             $this->assertNull($e->getPrevious());
+            $this->assertLessThanOrEqual(2, $conector->intentos);
         }
     }
 }

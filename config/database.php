@@ -147,7 +147,8 @@ return [
             'encrypt' => env('LEGACY_DB_ENCRYPT') === false
                 || in_array(strtolower(trim((string) env('LEGACY_DB_ENCRYPT'))), ['no', '0', 'off'], true) ? 'no' : 'yes',
             'trust_server_certificate' => filter_var(env('LEGACY_DB_TRUST_CERT', false), FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) === true ? 'true' : 'false',
-            'login_timeout' => 5,
+            // Según el mensaje de error de ODBC, Laravel intenta conectar una o dos veces: 3 a 6 s en total.
+            'login_timeout' => 3,
             'options' => defined('PDO::SQLSRV_ATTR_QUERY_TIMEOUT') ? [PDO::SQLSRV_ATTR_QUERY_TIMEOUT => 15] : [],
         ],
 

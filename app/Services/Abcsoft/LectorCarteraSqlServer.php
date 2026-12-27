@@ -80,6 +80,7 @@ class LectorCarteraSqlServer implements LectorCartera
         });
     }
 
+    /** Tipo y folio bastan: en ABCSoft cada documento de Canes tiene un solo cargo (INDICE 1), revisado el 2026-12-26. */
     public function detalle(int $clave, string $tipo, int $folio): ?array
     {
         return $this->leer(function (ConnectionInterface $db) use ($clave, $tipo, $folio) {
@@ -128,7 +129,11 @@ class LectorCarteraSqlServer implements LectorCartera
     private function leer(Closure $consulta): mixed
     {
         try {
-            return $consulta(DB::connection($this->conexion ?? (string) config('abcsoft.conexion')));
+            $db = DB::connection($this->conexion ?? (string) config('abcsoft.conexion'));
+            // Conectar aparte: si falla dentro de la consulta, Laravel lo reintenta todo otra vez y la espera se duplica.
+            $db->getPdo();
+
+            return $consulta($db);
         } catch (PDOException $e) {
             // QueryException extiende PDOException. Solo el código: el mensaje trae servidor, usuario y SQL.
             Log::warning('ABCSoft no respondió', ['codigo' => (string) $e->getCode()]);
