@@ -18,6 +18,8 @@ use Illuminate\Support\Facades\DB;
  */
 class VentasAbcsoftSeeder extends Seeder
 {
+    private const DESCRIPCION = 'Cartera y facturación leídas de ABCSoft';
+
     /** Módulo (y su único submódulo) => nombre, ícono y qué permite su permiso `ver`. */
     private const PANTALLAS = [
         'cartera' => ['Cartera', 'Wallet', 'Ver la cartera completa de la empresa'],
@@ -35,8 +37,12 @@ class VentasAbcsoftSeeder extends Seeder
             DB::transaction(function () use ($empresa) {
                 $app = Application::firstOrCreate(
                     ['enterprise_id' => $empresa->id, 'slug' => 'ventas'],
-                    ['name' => 'Ventas', 'description' => 'Cartera y facturación leídas de ABCSoft', 'icon' => 'TrendingUp', 'path' => "/{$empresa->slug}/ventas", 'is_active' => true],
+                    ['name' => 'Ventas', 'description' => self::DESCRIPCION, 'icon' => 'TrendingUp', 'path' => "/{$empresa->slug}/ventas", 'is_active' => true],
                 );
+                // La de cuando solo había Cartera; si la cambiaron en el panel, se respeta.
+                if ($app->description === 'Cartera leída de ABCSoft') {
+                    $app->update(['description' => self::DESCRIPCION]);
+                }
                 $orden = 0;
                 foreach (self::PANTALLAS as $slug => [$nombre, $icono, $permite]) {
                     $modulo = Module::firstOrCreate(
