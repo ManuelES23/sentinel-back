@@ -1250,6 +1250,12 @@ Route::middleware('auth:sanctum')->group(function () {
         ->where(['empresa' => '[A-Za-z0-9_-]+'])
         ->middleware(App\Http\Middleware\EmpresaDeLaRuta::class)
         ->group(base_path('routes/inventario-catalogos-empresa.php'));
+
+    // Ventas de las empresas que facturan en ABCSoft (config/abcsoft.php): solo lectura.
+    Route::prefix('{empresa}/ventas')
+        ->where(['empresa' => '[A-Za-z0-9_-]+'])
+        ->middleware(App\Http\Middleware\EmpresaDeLaRuta::class)
+        ->group(base_path('routes/ventas.php'));
 });
 
 // =====================================================

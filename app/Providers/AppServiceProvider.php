@@ -41,6 +41,12 @@ class AppServiceProvider extends ServiceProvider
             \App\Services\Combustible\Legacy\LectorLegacy::class,
             \App\Services\Combustible\Legacy\LectorLegacySqlServer::class,
         );
+
+        // Cartera en vivo de ABCSoft (solo lectura); las pruebas lo reemplazan.
+        $this->app->bind(
+            \App\Services\Abcsoft\LectorCartera::class,
+            \App\Services\Abcsoft\LectorCarteraSqlServer::class,
+        );
     }
 
     /**
