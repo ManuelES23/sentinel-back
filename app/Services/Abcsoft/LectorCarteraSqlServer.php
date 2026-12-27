@@ -2,27 +2,19 @@
 
 namespace App\Services\Abcsoft;
 
-use Closure;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\JoinClause;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use PDOException;
 
 /**
- * Lee la cuenta por cobrar de ABCSoft. Solo hace SELECT; SQL ANSI (sin TOP ni ISNULL) para poder probarlo en SQLite.
+ * Lee la cuenta por cobrar de ABCSoft.
  *
  * El saldo sale de los abonos (`CXC_ABONOS`), no de `SALDADO` ni `IMPORTEPAGOS` de `CXC_CARGOS`: ABCSoft no los
  * mantiene. Las ventas de contado no tienen cargo, así que no aparecen.
  */
-class LectorCarteraSqlServer implements LectorCartera
+class LectorCarteraSqlServer extends LectorAbcsoft implements LectorCartera
 {
-    private const ACTIVO = 'Activo';
-
     /** Saldos de un peso o un dólar, o menos, son redondeos. */
     private const SALDO_MINIMO = 1;
-
-    public function __construct(private readonly ?string $conexion = null) {}
 
     public function cargos(int $clave): array
     {
@@ -119,44 +111,5 @@ class LectorCarteraSqlServer implements LectorCartera
                 ])->all(),
             ];
         });
-    }
-
-    /**
-     * @template T
-     *
-     * @param  Closure(ConnectionInterface): T  $consulta
-     * @return T
-     */
-    private function leer(Closure $consulta): mixed
-    {
-        try {
-            $db = DB::connection($this->conexion ?? (string) config('abcsoft.conexion'));
-            // Conectar aparte: si falla dentro de la consulta, Laravel lo reintenta todo otra vez y la espera se duplica.
-            $db->getPdo();
-
-            return $consulta($db);
-        } catch (PDOException $e) {
-            // QueryException extiende PDOException. Solo el código: el mensaje trae servidor, usuario y SQL.
-            Log::warning('ABCSoft no respondió', ['codigo' => (string) $e->getCode()]);
-
-            throw new AbcsoftNoDisponible;
-        }
-    }
-
-    private function moneda(mixed $valor): string
-    {
-        return strtoupper(trim((string) $valor)) === 'DL' ? 'DL' : 'MN';
-    }
-
-    private function texto(mixed $valor): ?string
-    {
-        $limpio = trim((string) $valor);
-
-        return $limpio === '' ? null : $limpio;
-    }
-
-    private function fecha(mixed $valor): ?string
-    {
-        return preg_match('/^\d{4}-\d{2}-\d{2}/', (string) $valor, $m) === 1 ? $m[0] : null;
     }
 }

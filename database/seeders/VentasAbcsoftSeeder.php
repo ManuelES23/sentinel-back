@@ -11,13 +11,19 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Aplicación «Ventas» › Cartera en las empresas que facturan en ABCSoft (config/abcsoft.php). Repetible. No da acceso
- * ni permisos a nadie: la cartera es solo de dirección y se concede en el panel.
+ * Aplicación «Ventas» con Cartera y Facturación en las empresas que facturan en ABCSoft (config/abcsoft.php). Repetible: al
+ * correrlo otra vez solo agrega lo que falte. No da acceso ni permisos a nadie: son solo de dirección y se conceden en el panel.
  *
  * Ejecutar: php artisan db:seed --class=VentasAbcsoftSeeder
  */
 class VentasAbcsoftSeeder extends Seeder
 {
+    /** Módulo (y su único submódulo) => nombre, ícono y qué permite su permiso `ver`. */
+    private const PANTALLAS = [
+        'cartera' => ['Cartera', 'Wallet', 'Ver la cartera completa de la empresa'],
+        'facturacion' => ['Facturación', 'ReceiptText', 'Ver la venta, los costos y la utilidad de la empresa'],
+    ];
+
     public function run(): void
     {
         $empresas = Enterprise::where('is_active', true)->whereIn('slug', array_keys(config('abcsoft.empresas')))->get();
@@ -29,22 +35,25 @@ class VentasAbcsoftSeeder extends Seeder
             DB::transaction(function () use ($empresa) {
                 $app = Application::firstOrCreate(
                     ['enterprise_id' => $empresa->id, 'slug' => 'ventas'],
-                    ['name' => 'Ventas', 'description' => 'Cartera leída de ABCSoft', 'icon' => 'TrendingUp', 'path' => "/{$empresa->slug}/ventas", 'is_active' => true],
+                    ['name' => 'Ventas', 'description' => 'Cartera y facturación leídas de ABCSoft', 'icon' => 'TrendingUp', 'path' => "/{$empresa->slug}/ventas", 'is_active' => true],
                 );
-                $modulo = Module::firstOrCreate(
-                    ['application_id' => $app->id, 'slug' => 'cartera'],
-                    ['name' => 'Cartera', 'icon' => 'Wallet', 'order' => 1, 'is_active' => true],
-                );
-                $submodulo = Submodule::firstOrCreate(
-                    ['module_id' => $modulo->id, 'slug' => 'cartera'],
-                    ['name' => 'Cartera', 'icon' => 'Wallet', 'order' => 1, 'is_active' => true],
-                );
-                SubmodulePermissionType::firstOrCreate(
-                    ['submodule_id' => $submodulo->id, 'slug' => 'ver'],
-                    ['name' => 'Ver', 'description' => 'Ver la cartera completa de la empresa', 'order' => 1],
-                );
+                $orden = 0;
+                foreach (self::PANTALLAS as $slug => [$nombre, $icono, $permite]) {
+                    $modulo = Module::firstOrCreate(
+                        ['application_id' => $app->id, 'slug' => $slug],
+                        ['name' => $nombre, 'icon' => $icono, 'order' => ++$orden, 'is_active' => true],
+                    );
+                    $submodulo = Submodule::firstOrCreate(
+                        ['module_id' => $modulo->id, 'slug' => $slug],
+                        ['name' => $nombre, 'icon' => $icono, 'order' => 1, 'is_active' => true],
+                    );
+                    SubmodulePermissionType::firstOrCreate(
+                        ['submodule_id' => $submodulo->id, 'slug' => 'ver'],
+                        ['name' => 'Ver', 'description' => $permite, 'order' => 1],
+                    );
+                }
             });
-            $this->command?->info("Ventas › Cartera lista en {$empresa->name}. Falta dar el permiso a dirección en el panel.");
+            $this->command?->info("Ventas › Cartera y Facturación listas en {$empresa->name}. Falta dar los permisos a dirección en el panel.");
         }
     }
 }

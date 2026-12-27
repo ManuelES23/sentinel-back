@@ -697,13 +697,24 @@ Spec y plan: `docs/superpowers/{specs/2026-12-02-crm-sbp-clientes-por-vendedor-d
 
 ABCSoft es el sistema administrativo (SQL Server) donde CanAgro factura y cobra. SENTINEL lo lee EN VIVO y **nunca le escribe**. Spec: `docs/superpowers/specs/2026-12-26-canagro-cartera-design.md` (repo externo).
 
-- **Conexión `abcsoft`** (`config/database.php`): mismas variables `LEGACY_DB_*` que `legacy_sqlsrv` (importación de combustible), con espera de 5 s para conectar y 15 s por consulta. `config/abcsoft.php` liga el slug de la empresa con su `IDEMPRESA`; una empresa sin clave responde 404.
+- **Conexión `abcsoft`** (`config/database.php`): mismas variables `LEGACY_DB_*` que `legacy_sqlsrv` (importación de combustible), con espera de 3 a 6 s para conectar y 15 s por consulta. `config/abcsoft.php` liga el slug de la empresa con su `IDEMPRESA`; una empresa sin clave responde 404.
 - **Qué es deuda** (`LectorCarteraSqlServer`): `CXC_CARGOS` activos − `CXC_ABONOS` activos por tipo, folio e índice, con saldo > 1 en la moneda del cargo. **No usar** `SALDADO` ni `IMPORTEPAGOS` (ABCSoft no los mantiene) ni partir de `FAC_FACTURAS`: las ventas de contado (PUE) no tienen cargo y el tablero viejo las contaba como deuda. Tipo `RM` = remisión, mercancía sin facturar: va aparte (`clase = remision`).
 - `saldo_mn` = saldo en su moneda × tipo de cambio de la factura (`IMPORTEMN / IMPORTE`); no el de hoy ni el de los abonos. `dias` = hoy (Mazatlán) − vencimiento; 0 es «vence hoy», no vencido.
 - **Rutas** (`routes/ventas.php`, grupo `{empresa}/ventas` con `EmpresaDeLaRuta`): `GET cartera` → `{leido_en, hoy, clientes, cargos}` completo (el front filtra y suma) y `GET cartera/facturas/{tipo}/{folio}` → productos y abonos.
-- **Permiso** `ver` de `ventas/cartera/cartera` (`PermisoSubmodulo`): también lo necesita un admin. `VentasAbcsoftSeeder` crea la estructura y no concede nada.
-- **Errores:** toda falla de PDO se vuelve `AbcsoftNoDisponible` → 503 sin la excepción original (trae servidor, usuario y SQL). Lo nuevo que lea ABCSoft debe pasar por `leer()`.
+- **Permiso** `ver` de `ventas/cartera/cartera` (`PermisoSubmodulo`): también lo necesita un admin. `VentasAbcsoftSeeder` crea la estructura (también la de Facturación) y no concede nada.
+- **Errores:** toda falla de PDO se vuelve `AbcsoftNoDisponible` → 503 sin la excepción original (trae servidor, usuario y SQL). Lo nuevo que lea ABCSoft extiende `LectorAbcsoft` y pasa por `leer()`; su controlador usa el trait `EmpresaDeAbcsoft`.
 - **Pruebas:** `php artisan test tests/Feature/Ventas` (SQLite; el SQL debe seguir siendo ANSI y los números se ligan como enteros: SQLite compara mal un decimal ligado como texto).
+
+## Ventas · Facturación de ABCSoft (CanAgro, spec 2026-12-26)
+
+Spec: `docs/superpowers/specs/2026-12-26-canagro-facturacion-design.md` (repo externo). Conexión, errores y pruebas: lo mismo que Cartera.
+
+- **Venta** (`LectorFacturacionSqlServer`): `SUBTOTALMN` (pesos, sin IVA ni IEPS) de `FAC_FACTURAS` activas − `FAC_NOTASCREDITO` activas (DV, NC, EA), cada una en su fecha. **No quitar las notas:** muchas devuelven una factura para hacerla a otro cliente y sin restarlas esa venta cuenta dos veces. El vendedor de una nota es el de la factura que devuelve.
+- **Costo** = `COSTOINV` (`COSTOTOTAL` viene en 0). `null` = ABCSoft no lo tiene: un producto cuya compra no se ha capturado o un servicio (`CLASEPRODUCTO`), que nunca lo trae. No tratarlo como 0: sería utilidad inventada.
+- **Contado** = `IDFORMAPAGOSAT = PUE`, aunque traiga días de plazo. `cancelada` va aparte y no cuenta.
+- **Fechas:** se ligan como `2026-12-23T00:00:00`. La sesión de SQL Server está en español y lee `2026-12-23` como año-día-mes.
+- **Ruta:** `GET {empresa}/ventas/facturacion` → 24 meses (del día 1 de hace 23 meses a hoy) de documentos con renglones compactos `[producto_id|null, venta, costo|null, cantidad, es_servicio]` y los catálogos aparte. En las notas van en negativo. La venta de un documento es la suma de sus renglones; lo que no traiga renglón (bonificaciones) va con producto `null`.
+- **Empresas del grupo:** `config('abcsoft.grupo')`. **Permiso:** `ver` de `ventas/facturacion/facturacion`, aparte del de Cartera porque muestra costos.
 
 ## Acceso cruzado de entidades (cross-enterprise)
 Tabla pivot `enterprise_entity` (`enterprise_id`, `entity_id`, `access_level: read|write`) — permite que una empresa acceda a bodegas/plantas de otra. Ver `EntityAccessController` (Admin).
