@@ -78,7 +78,7 @@ class CombustibleApiTest extends TestCase
         $rutas = collect(app('router')->getRoutes()->getRoutes())
             ->filter(fn ($r) => str_contains($r->uri(), 'maquinaria/combustible'));
 
-        $this->assertCount(29, $rutas);
+        $this->assertCount(31, $rutas);
         foreach ($rutas as $ruta) {
             $this->assertStringStartsWith('api/splendidfarms/operacion-agricola/maquinaria/combustible/', $ruta->uri());
             $this->assertStringStartsWith('combustible.', $ruta->getName());
@@ -901,5 +901,14 @@ class CombustibleApiTest extends TestCase
         $this->putJson($this->url("maquinas/{$activoAjeno->id}"), ['va_a_lotes' => false])->assertNotFound();
         $this->putJson($this->url('maquinas/999999'), ['va_a_lotes' => false])->assertNotFound();
         $this->assertSame(0, CombustibleMaquina::count());
+    }
+
+    public function test_una_maquina_dada_de_baja_se_puede_seguir_configurando(): void
+    {
+        $this->dar('configurar');
+        $this->tractor->delete();
+
+        $this->putJson($this->url("maquinas/{$this->tractor->id}"), ['va_a_lotes' => false])->assertOk();
+        $this->assertDatabaseHas('combustible_maquinas', ['fixed_asset_id' => $this->tractor->id, 'va_a_lotes' => 0]);
     }
 }

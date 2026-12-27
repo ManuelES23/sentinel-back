@@ -16,7 +16,7 @@ trait FilaDeMovimiento
     {
         // withTrashed: un activo, lote o temporada borrado después sigue mostrando su nombre.
         return [
-            'maquina' => fn ($q) => $q->withTrashed()->select('id', 'code', 'name'),
+            'maquina' => fn ($q) => $q->withTrashed()->select('id', 'code', 'name', 'subcategory_id')->with('subcategory:id,name'),
             'lote' => fn ($q) => $q->withTrashed()->select('id', 'nombre'),
             'temporada' => fn ($q) => $q->withTrashed()->select('id', 'nombre'),
             'operador' => fn ($q) => $q->withTrashed()->select('id', 'first_name', 'last_name', 'second_last_name'),
@@ -57,6 +57,7 @@ trait FilaDeMovimiento
             'fixed_asset_id' => $m->fixed_asset_id,
             'maquina_nombre' => $m->maquina?->name,
             'maquina_codigo' => $m->maquina?->code,
+            'maquina_subcategoria' => $m->maquina?->subcategory?->name,
             'lote_id' => $m->lote_id,
             'lote_nombre' => $m->lote?->nombre,
             'es_todos' => (bool) $m->es_todos,

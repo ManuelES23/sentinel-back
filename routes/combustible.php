@@ -64,6 +64,10 @@ Route::prefix('maquinaria/combustible')->name('combustible.')->group(function ()
     // Reporte por lote, temporada y mes (view).
     Route::get('reporte-lotes', [ReporteController::class, 'lotes'])->name('reporte-lotes');
 
+    // Consumo por máquina y litros por día (view).
+    Route::get('maquinas', [ReporteController::class, 'maquinas'])->name('maquinas.index');
+    Route::get('resumen-diario', [ReporteController::class, 'diario'])->name('resumen-diario');
+
     // Ajuste por máquina (configurar).
     Route::put('maquinas/{fixedAssetId}', [MaquinaController::class, 'update'])->whereNumber('fixedAssetId')->name('maquinas.update');
 });
