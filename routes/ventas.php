@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\Ventas\CarteraController;
+use App\Http\Controllers\Api\Ventas\FacturacionController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -10,3 +11,4 @@ use Illuminate\Support\Facades\Route;
 Route::get('cartera', [CarteraController::class, 'index'])->name('ventas.cartera');
 Route::get('cartera/facturas/{tipo}/{folio}', [CarteraController::class, 'factura'])
     ->where(['tipo' => '[A-Z]{2}', 'folio' => '[0-9]{1,9}'])->name('ventas.cartera.factura');
+Route::get('facturacion', [FacturacionController::class, 'index'])->name('ventas.facturacion');

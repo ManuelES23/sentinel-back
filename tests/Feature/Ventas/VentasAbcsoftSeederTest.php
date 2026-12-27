@@ -18,6 +18,22 @@ class VentasAbcsoftSeederTest extends TestCase
     use CreatesAssetFixtures;
     use RefreshDatabase;
 
+    public function test_donde_ya_habia_cartera_agrega_facturacion_y_respeta_lo_cambiado(): void
+    {
+        $canagro = $this->crearEmpresaActivos('canagro', 'CanAgro', 'CA');
+        $app = Application::create(['enterprise_id' => $canagro->id, 'slug' => 'ventas', 'name' => 'Ventas', 'description' => 'Cartera leída de ABCSoft', 'icon' => 'TrendingUp', 'path' => '/canagro/ventas', 'is_active' => true]);
+        Module::create(['application_id' => $app->id, 'slug' => 'cartera', 'name' => 'Cobranza', 'icon' => 'Wallet', 'order' => 1, 'is_active' => true]);
+
+        $this->seed(VentasAbcsoftSeeder::class);
+
+        $this->assertSame('Cartera y facturación leídas de ABCSoft', $app->fresh()->description);
+        $this->assertSame(['Cobranza', 'Facturación'], Module::where('application_id', $app->id)->orderBy('order')->pluck('name')->all());
+
+        $app->fresh()->update(['description' => 'Propia']);
+        $this->seed(VentasAbcsoftSeeder::class);
+        $this->assertSame('Propia', $app->fresh()->description);
+    }
+
     public function test_crea_ventas_solo_en_empresas_con_clave_sin_duplicar_ni_conceder(): void
     {
         $canagro = $this->crearEmpresaActivos('canagro', 'CanAgro', 'CA');
@@ -29,10 +45,13 @@ class VentasAbcsoftSeederTest extends TestCase
 
         $apps = Application::where('slug', 'ventas')->get();
         $this->assertSame([$canagro->id], $apps->pluck('enterprise_id')->all());
-        $modulo = Module::where('application_id', $apps[0]->id)->sole();
-        $submodulo = Submodule::where('module_id', $modulo->id)->sole();
-        $this->assertSame(['cartera', 'cartera'], [$modulo->slug, $submodulo->slug]);
-        $this->assertSame(['ver'], SubmodulePermissionType::where('submodule_id', $submodulo->id)->pluck('slug')->all());
-        $this->assertSame(0, UserSubmodulePermission::where('submodule_id', $submodulo->id)->where('is_granted', true)->count());
+        $modulos = Module::where('application_id', $apps[0]->id)->orderBy('order')->get();
+        $this->assertSame(['cartera', 'facturacion'], $modulos->pluck('slug')->all());
+        foreach ($modulos as $modulo) {
+            $submodulo = Submodule::where('module_id', $modulo->id)->sole();
+            $this->assertSame($modulo->slug, $submodulo->slug);
+            $this->assertSame(['ver'], SubmodulePermissionType::where('submodule_id', $submodulo->id)->pluck('slug')->all());
+            $this->assertSame(0, UserSubmodulePermission::where('submodule_id', $submodulo->id)->where('is_granted', true)->count());
+        }
     }
 }
