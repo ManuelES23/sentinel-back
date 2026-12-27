@@ -111,8 +111,8 @@ class LectorComisionesTest extends TestCase
         $this->assertSame([['id' => 5, 'nombre' => 'Ana', 'comisiona' => true]], $r['vendedores']);
         $this->assertSame([['id' => 'A1', 'nombre' => 'Herbicida', 'linea' => 'HERBICIDAS', 'unidad' => 'Litros']], $r['productos']);
         $this->assertSame([[
-            'folio' => 1, 'nota' => null, 'cliente_id' => 7, 'vendedor_id' => 5, 'moneda' => 'MN', 'fecha' => '2026-10-01', 'vence' => '2026-11-01', 'pago' => '2026-11-11', 'dias' => 10,
-            'contado' => false, 'capturado' => '2026-12-02', 'tramo' => 1, 'pct' => 7.0, 'utilidad' => 200.0, 'comision' => 14.0, 'cobranza_pct' => 0.5, 'cobranza' => 1.0, 'sin_costo' => 0.0, 'renglones' => [['A1', 10.0, 1000.0, 800.0]],
+            'folio' => 1, 'nota' => null, 'cliente_id' => 7, 'vendedor_id' => 5, 'moneda' => 'MN', 'fecha' => '2026-10-01', 'vence' => '2026-11-01', 'pago' => '2026-11-11', 'cuenta' => '2026-12-02', 'dias' => 10,
+            'contado' => false, 'tramo' => 1, 'pct' => 7.0, 'utilidad' => 200.0, 'comision' => 14.0, 'cobranza_pct' => 0.5, 'cobranza' => 1.0, 'sin_costo' => 0.0, 'renglones' => [['A1', 10.0, 1000.0, 800.0]],
         ]], $r['movimientos']);
         $this->assertSame([], $r['pendientes']);
     }
@@ -143,6 +143,19 @@ class LectorComisionesTest extends TestCase
         $this->nota(90, 1, '2026-12-05', 250, [['SUBTOTALMN' => 250, 'CANTIDAD' => 2.5]]);
 
         $this->assertSame([[null, '2026-11-11', 7.0, 14.0, 1.0], ['DV-90', '2026-12-05', 7.0, -3.5, -0.25]], $this->movimientos('nota', 'pago', 'pct', 'comision', 'cobranza'));
+    }
+
+    public function test_pago_capturado_el_mes_siguiente_cuenta_en_ese_mes_con_su_atraso_real(): void
+    {
+        // Pagada el día que vencía. La devolución llegó antes de capturar el pago: baja la base, no es un descuento.
+        $this->factura(1, ['FECHAVENCIMIENTO' => '2026-08-28T00:00:00']);
+        $this->abono(1, '2026-08-28', 1160, ['FECHACAPTURA' => '2026-09-02T00:00:00']);
+        $this->nota(90, 1, '2026-08-31', 250, [['SUBTOTALMN' => 250]]);
+        // Pagada antes de la ventana y capturada dentro de ella.
+        $this->factura(2, ['FECHAVENCIMIENTO' => '2025-12-30T00:00:00']);
+        $this->abono(2, '2025-12-30', 1160, ['FECHACAPTURA' => '2026-01-03T00:00:00']);
+
+        $this->assertSame([[1, null, '2026-08-28', '2026-09-02', 0, 12.0], [2, null, '2025-12-30', '2026-01-03', 0, 16.0]], $this->movimientos('folio', 'nota', 'pago', 'cuenta', 'dias', 'comision'));
     }
 
     public function test_devolucion_de_algo_liquidado_antes_de_la_ventana(): void
