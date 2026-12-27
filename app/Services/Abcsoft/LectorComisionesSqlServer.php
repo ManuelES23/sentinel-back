@@ -112,12 +112,29 @@ class LectorComisionesSqlServer extends LectorAbcsoft implements LectorComisione
             unset($suyo);
         }
 
+        // Una bonificación se puede repartir entre varias facturas: a cada una le toca lo que se le abonó.
+        $aplicado = [];
+        $abonos = $this->activos($db, 'CXC_ABONOS', 'a', $clave)
+            ->where('a.TIPOMOVCARGO', self::FACTURA)->whereIn('a.TIPOMOVIMIENTO', self::NOTAS)->where('a.FECHA', '<=', "{$hasta}T23:59:59")
+            ->get(['a.TIPOMOVIMIENTO as tipo', 'a.FOLIO as folio', 'a.FOLIOCARGO as factura', 'a.IMPORTEMN as importe']);
+        foreach ($abonos as $a) {
+            $nota = trim((string) $a->tipo).'-'.(int) $a->folio;
+            $aplicado[$nota][(int) $a->factura] = ($aplicado[$nota][(int) $a->factura] ?? 0) + (float) $a->importe;
+        }
+
         $salida = [];
         $notas = $deFacturas('FAC_NOTASCREDITO', 'n')->orderBy('n.FECHA')->orderBy('n.TIPOMOVIMIENTO')->orderBy('n.FOLIO')
-            ->get(['n.TIPOMOVIMIENTO as tipo', 'n.FOLIO as folio', 'n.FOLIOFACT as factura', 'n.FECHA as fecha', 'n.SUBTOTALMN as total']);
+            ->get(['n.TIPOMOVIMIENTO as tipo', 'n.FOLIO as folio', 'n.FOLIOFACT as factura', 'n.FECHA as fecha', 'n.SUBTOTALMN as subtotal', 'n.TOTALMN as total']);
         foreach ($notas as $n) {
             $nota = trim((string) $n->tipo).'-'.(int) $n->folio;
-            $salida[(int) $n->factura][] = ['nota' => $nota, 'fecha' => (string) $this->fecha($n->fecha), 'total' => round((float) $n->total, 2), 'renglones' => $renglones[$nota] ?? []];
+            $suyos = $renglones[$nota] ?? [];
+            // La que trae productos es de su factura; también la que no se abonó (las de contado no tienen cargo).
+            $partes = $suyos === [] && isset($aplicado[$nota]) && (float) $n->total > 0
+                ? array_map(fn (float $importe) => $importe * (float) $n->subtotal / (float) $n->total, $aplicado[$nota])
+                : [(int) $n->factura => (float) $n->subtotal];
+            foreach ($partes as $factura => $subtotal) {
+                $salida[$factura][] = ['nota' => $nota, 'fecha' => (string) $this->fecha($n->fecha), 'total' => round($subtotal, 2), 'renglones' => $suyos];
+            }
         }
 
         return $salida;

@@ -25,9 +25,9 @@ class LectorComisionesTest extends TestCase
         $c = DB::connection(self::CONEXION);
         $c->statement('CREATE TABLE FAC_FACTURAS (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, IDCLIENTE integer, RAZONSOCIAL text, IDVENDEDOR integer, FECHA text, FECHAVENCIMIENTO text, IDFORMAPAGOSAT text, IDMONEDA text, TOTAL real, ESTATUS text)');
         $c->statement('CREATE TABLE FAC_FACTURASDETALLE (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, INDICE integer, IDPRODUCTO text, DESCRIPCION text, CLASEPRODUCTO text, CANTIDAD real, UNIDADDEVENTA text, SUBTOTALMN real, COSTOINV real, ESTATUS text)');
-        $c->statement('CREATE TABLE FAC_NOTASCREDITO (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, FECHA text, TIPOMOVFACT text, FOLIOFACT integer, SUBTOTALMN real, ESTATUS text)');
+        $c->statement('CREATE TABLE FAC_NOTASCREDITO (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, FECHA text, TIPOMOVFACT text, FOLIOFACT integer, SUBTOTALMN real, TOTALMN real, ESTATUS text)');
         $c->statement('CREATE TABLE FAC_NOTASCREDITODETALLE (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, FECHA text, TIPOMOVFACT text, FOLIOFACT integer, INDICEFACT integer, CANTIDAD real, SUBTOTALMN real, COSTOINV real, ESTATUS text)');
-        $c->statement('CREATE TABLE CXC_ABONOS (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, TIPOMOVCARGO text, FOLIOCARGO integer, FECHA text, IMPORTE real, ESTATUS text)');
+        $c->statement('CREATE TABLE CXC_ABONOS (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, TIPOMOVCARGO text, FOLIOCARGO integer, FECHA text, IMPORTE real, IMPORTEMN real, ESTATUS text)');
         $c->statement('CREATE TABLE INV_PRODUCTOS (IDEMPRESA integer, ID text, DESCRIPCION text, IDLINEA integer)');
         $c->statement('CREATE TABLE INV_LINEAS (IDEMPRESA integer, ID integer, DESCRIPCION text)');
         $c->statement('CREATE TABLE CXC_CLIENTES (IDEMPRESA integer, ID integer, RAZONSOCIAL text)');
@@ -63,25 +63,28 @@ class LectorComisionesTest extends TestCase
     private function abono(int $folio, string $fecha, float $importe = 1160, array $extra = []): void
     {
         DB::connection(self::CONEXION)->table('CXC_ABONOS')->insert($extra + [
-            'IDEMPRESA' => 2, 'TIPOMOVIMIENTO' => 'RM', 'FOLIO' => ++$this->abono, 'TIPOMOVCARGO' => 'FE', 'FOLIOCARGO' => $folio, 'FECHA' => "{$fecha}T00:00:00", 'IMPORTE' => $importe, 'ESTATUS' => 'Activo',
+            'IDEMPRESA' => 2, 'TIPOMOVIMIENTO' => 'RM', 'FOLIO' => ++$this->abono, 'TIPOMOVCARGO' => 'FE', 'FOLIOCARGO' => $folio, 'FECHA' => "{$fecha}T00:00:00", 'IMPORTE' => $importe, 'IMPORTEMN' => $importe, 'ESTATUS' => 'Activo',
         ]);
     }
 
     /**
-     * Nota con su abono por el total con impuestos.
+     * Nota con su abono por el total con impuestos. `$aplicada`: folio => importe, si se repartió de otro modo.
      *
      * @param  list<array<string, mixed>>  $renglones
      * @param  array<string, mixed>  $extra
+     * @param  array<int, float>|null  $aplicada
      */
-    private function nota(int $folio, int $factura, string $fecha, float $subtotal, array $renglones = [[]], array $extra = []): void
+    private function nota(int $folio, int $factura, string $fecha, float $subtotal, array $renglones = [[]], array $extra = [], ?array $aplicada = null): void
     {
-        $n = $extra + ['IDEMPRESA' => 2, 'TIPOMOVIMIENTO' => 'DV', 'FOLIO' => $folio, 'FECHA' => "{$fecha}T00:00:00", 'TIPOMOVFACT' => 'FE', 'FOLIOFACT' => $factura, 'SUBTOTALMN' => $subtotal, 'ESTATUS' => 'Activo'];
+        $n = $extra + ['IDEMPRESA' => 2, 'TIPOMOVIMIENTO' => 'DV', 'FOLIO' => $folio, 'FECHA' => "{$fecha}T00:00:00", 'TIPOMOVFACT' => 'FE', 'FOLIOFACT' => $factura, 'SUBTOTALMN' => $subtotal, 'TOTALMN' => $subtotal * 1.16, 'ESTATUS' => 'Activo'];
         DB::connection(self::CONEXION)->table('FAC_NOTASCREDITO')->insert($n);
         foreach ($renglones as $i => $r) {
             // El costo de la nota es otro a propósito: no se usa.
-            DB::connection(self::CONEXION)->table('FAC_NOTASCREDITODETALLE')->insert($r + ['INDICEFACT' => $i + 1, 'CANTIDAD' => 1, 'COSTOINV' => 1] + $n);
+            DB::connection(self::CONEXION)->table('FAC_NOTASCREDITODETALLE')->insert(array_diff_key($r + ['INDICEFACT' => $i + 1, 'CANTIDAD' => 1, 'COSTOINV' => 1] + $n, ['TOTALMN' => 0]));
         }
-        $this->abono($factura, $fecha, $subtotal * 1.16, ['TIPOMOVIMIENTO' => $n['TIPOMOVIMIENTO'], 'ESTATUS' => $n['ESTATUS']]);
+        foreach ($aplicada ?? [$factura => $subtotal * 1.16] as $cargo => $importe) {
+            $this->abono($cargo, $fecha, $importe, ['TIPOMOVIMIENTO' => $n['TIPOMOVIMIENTO'], 'FOLIO' => $folio, 'ESTATUS' => $n['ESTATUS']]);
+        }
     }
 
     /** @return array<string, mixed> */
@@ -161,6 +164,20 @@ class LectorComisionesTest extends TestCase
 
         // 250 − 75. Los otros 25 le tocan a lo que aún no tiene costo.
         $this->assertSame([[175.0, 14.0, 250.0]], $this->movimientos('utilidad', 'comision', 'sin_costo'));
+    }
+
+    public function test_bonificacion_repartida_entre_facturas_baja_lo_que_se_aplico_a_cada_una(): void
+    {
+        $this->factura(1);
+        $this->factura(2);
+        $this->nota(80, 1, '2026-10-10', 150, [], ['TIPOMOVIMIENTO' => 'NC'], [1 => 58, 2 => 116]);
+        $this->abono(1, '2026-10-20', 1102);
+        $this->abono(2, '2026-10-20', 1044);
+        // De contado no hay cargo que abonar: va completa a su factura.
+        $this->factura(3, ['IDFORMAPAGOSAT' => 'PUE']);
+        $this->nota(81, 3, '2026-10-02', 40, [], ['TIPOMOVIMIENTO' => 'NC'], []);
+
+        $this->assertSame([[1, null, 150.0], [2, null, 100.0], [3, null, 200.0], [3, 'NC-81', -40.0]], $this->movimientos('folio', 'nota', 'utilidad'));
     }
 
     public function test_anticipo_aplicado_es_pago_y_no_baja_la_utilidad(): void
