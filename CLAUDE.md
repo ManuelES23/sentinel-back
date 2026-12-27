@@ -1471,3 +1471,15 @@ Spec `docs/superpowers/specs/2026-12-26-combustible-estacion-design.md` del repo
 - Las dos salen de `Services\Combustible\ConsumoMaquinas` (solo lee; despachos no cancelados, también los por revisar). Las filas de movimiento traen además `maquina_subcategoria` (el front elige el dibujo).
 - `PUT maquinas/{id}` también acepta una máquina dada de baja: sigue saliendo en «Máquinas» y sus despachos se pueden sacar de los lotes.
 - Despliegue: back antes que el front; `php artisan migrate --path=database/migrations/2026_12_26_100000_rename_submodulo_bitacora_combustible.php` y `php artisan optimize:clear`.
+
+## Ventas · Comisiones de ABCSoft (CanAgro, spec 2026-12-27)
+
+`GET {empresa}/ventas/comisiones` (`ComisionesService`): lo liquidado en los últimos 12 meses (`movimientos`) y lo que falta por liquidar (`pendientes`). Spec: `docs/superpowers/specs/2026-12-27-canagro-comisiones-design.md` (repo externo). Las reglas viven en `ReglasComision` (pura) y los porcentajes en `config('abcsoft.comisiones')`; cambiarlos recalcula también los meses anteriores.
+
+- **Cada factura paga UNA vez**, el primer día en que su saldo (`IMPORTE`, en su moneda) llega a 1 o menos. No usar el último abono: hay ajustes de centavos meses después. Contado = PUE sin pagos registrados, el día de la factura.
+- **Qué es pago:** todo abono menos las notas (`DV`, `NC`) y los ajustes «Depuracion…» (saldo perdonado), salvo que digan «cobrada». Saldada sin pagos no comisiona.
+- **Base:** utilidad sin impuestos de los renglones con costo. El costo de lo devuelto es la parte proporcional del de la factura, no el `COSTOINV` de la nota. Una `NC` no trae productos y puede repartirse entre varias facturas: lo que toca a cada una sale de `CXC_ABONOS`.
+- **Nota posterior a la liquidación:** movimiento aparte (`nota`), en su fecha y con el porcentaje de la factura.
+- **`capturado`** (`FECHACAPTURA` del pago que la liquidó): es rutina que se capture a principios del mes siguiente; el front avisa.
+- Sin vendedor, con uno borrado del catálogo o en `sin_comision`: `tramo = null`; sí cuenta para cobranza.
+- **Permiso** `ver` de `ventas/comisiones/comisiones`, aparte de los otros dos.

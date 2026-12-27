@@ -85,7 +85,7 @@ class ComisionesService
         $movimiento = fn (?string $nota, string $cuando, array $neto) => [
             'folio' => $f['folio'], 'nota' => $nota, 'cliente_id' => $f['cliente_id'], 'vendedor_id' => $f['vendedor_id'], 'moneda' => $f['moneda'],
             'fecha' => $f['fecha'], 'vence' => $f['vence'], 'pago' => $cuando, 'dias' => $dias, 'contado' => $contado,
-            'tramo' => $vendedor['tramo'], 'pct' => $vendedor['pct'], 'utilidad' => $neto['utilidad'], 'comision' => $this->parte($neto['utilidad'], $vendedor['pct']),
+            'capturado' => $nota === null ? $f['liquidacion']['capturado'] : null, 'tramo' => $vendedor['tramo'], 'pct' => $vendedor['pct'], 'utilidad' => $neto['utilidad'], 'comision' => $this->parte($neto['utilidad'], $vendedor['pct']),
             'cobranza_pct' => $cobranza, 'cobranza' => $this->parte($neto['utilidad'], $cobranza), 'sin_costo' => $neto['sin_costo'], 'renglones' => $neto['renglones'],
         ];
 

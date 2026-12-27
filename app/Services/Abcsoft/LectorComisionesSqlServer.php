@@ -85,19 +85,30 @@ class LectorComisionesSqlServer extends LectorAbcsoft implements LectorComisione
         });
     }
 
-    /** @return array<int, list<array{pago: bool, fecha: string, importe: float}>> por folio */
+    /** @return array<int, list<array{pago: bool, fecha: string, capturado: ?string, importe: float}>> por folio */
     private function abonos(ConnectionInterface $db, int $clave, string $hasta): array
     {
         $salida = [];
         $filas = $this->activos($db, 'CXC_ABONOS', 'a', $clave)
             ->where('a.TIPOMOVCARGO', self::FACTURA)->where('a.FECHA', '<=', "{$hasta}T23:59:59")
             ->orderBy('a.FECHA')->orderBy('a.TIPOMOVIMIENTO')->orderBy('a.FOLIO')
-            ->get(['a.FOLIOCARGO as folio', 'a.TIPOMOVIMIENTO as tipo', 'a.FECHA as fecha', 'a.IMPORTE as importe']);
+            ->get(['a.FOLIOCARGO as folio', 'a.TIPOMOVIMIENTO as tipo', 'a.FECHA as fecha', 'a.FECHACAPTURA as capturado', 'a.CONCEPTO as concepto', 'a.IMPORTE as importe']);
         foreach ($filas as $a) {
-            $salida[(int) $a->folio][] = ['pago' => ! in_array(trim((string) $a->tipo), self::NOTAS, true), 'fecha' => (string) $this->fecha($a->fecha), 'importe' => (float) $a->importe];
+            $salida[(int) $a->folio][] = [
+                'pago' => ! in_array(trim((string) $a->tipo), self::NOTAS, true) && ! $this->perdonado((string) $a->concepto),
+                'fecha' => (string) $this->fecha($a->fecha),
+                'capturado' => $this->fecha($a->capturado),
+                'importe' => (float) $a->importe,
+            ];
         }
 
         return $salida;
+    }
+
+    /** Un ajuste «Depuracion…» borra un saldo que nadie pagó, salvo que diga que la factura ya se había cobrado. */
+    private function perdonado(string $concepto): bool
+    {
+        return stripos($concepto, 'depurac') !== false && stripos($concepto, 'cobrada') === false;
     }
 
     /** @return array<int, list<array{nota: string, fecha: string, total: float, renglones: array<int, array{venta: float, cantidad: float}>}>> por folio */

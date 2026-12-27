@@ -36,28 +36,28 @@ class ReglasComision
      * El día en que la factura se terminó de pagar: el primero en que el saldo llega a un peso o menos. Los ajustes de
      * centavos que se capturan meses después no la mueven. De contado es la que se cobra al facturar (PUE) y no tiene pagos.
      *
-     * @param  list<array{pago: bool, fecha: string, importe: float}>  $abonos  del más viejo al más nuevo
-     * @return array{estado: 'liquidada'|'pendiente'|'sin_pago', fecha: ?string, contado: bool}
+     * @param  list<array{pago: bool, fecha: string, capturado?: ?string, importe: float}>  $abonos  del más viejo al más nuevo
+     * @return array{estado: 'liquidada'|'pendiente'|'sin_pago', fecha: ?string, contado: bool, capturado: ?string} `capturado`: cuándo se registró ese último pago
      */
     public function liquidacion(float $total, bool $pue, string $fecha, array $abonos): array
     {
         $pagado = array_sum(array_column(array_filter($abonos, fn (array $a) => $a['pago']), 'importe'));
         if ($pue && $pagado <= self::SALDO_MINIMO) {
-            return ['estado' => 'liquidada', 'fecha' => $fecha, 'contado' => true];
+            return ['estado' => 'liquidada', 'fecha' => $fecha, 'contado' => true, 'capturado' => null];
         }
 
         $saldo = $total;
         foreach ($abonos as $a) {
             $saldo -= $a['importe'];
             if (round($saldo, 2) <= self::SALDO_MINIMO) {
-                // Saldada con puras notas de crédito: nadie la pagó.
+                // Saldada con puras notas de crédito, o perdonada: nadie la pagó.
                 return $pagado > self::SALDO_MINIMO
-                    ? ['estado' => 'liquidada', 'fecha' => $a['fecha'], 'contado' => false]
-                    : ['estado' => 'sin_pago', 'fecha' => null, 'contado' => false];
+                    ? ['estado' => 'liquidada', 'fecha' => $a['fecha'], 'contado' => false, 'capturado' => $a['capturado'] ?? null]
+                    : ['estado' => 'sin_pago', 'fecha' => null, 'contado' => false, 'capturado' => null];
             }
         }
 
-        return ['estado' => 'pendiente', 'fecha' => null, 'contado' => false];
+        return ['estado' => 'pendiente', 'fecha' => null, 'contado' => false, 'capturado' => null];
     }
 
     /** Días entre el vencimiento y el pago: negativo si se adelantó. */

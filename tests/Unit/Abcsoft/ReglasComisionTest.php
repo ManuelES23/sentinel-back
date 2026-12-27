@@ -16,10 +16,10 @@ class ReglasComisionTest extends TestCase
         return new ReglasComision($config['comisiones'][2], $config['grupo'][2]);
     }
 
-    /** @return array{pago: bool, fecha: string, importe: float} */
-    private function abono(string $fecha, float $importe, bool $pago = true): array
+    /** @return array{pago: bool, fecha: string, capturado: ?string, importe: float} */
+    private function abono(string $fecha, float $importe, bool $pago = true, ?string $capturado = null): array
     {
-        return ['pago' => $pago, 'fecha' => $fecha, 'importe' => $importe];
+        return ['pago' => $pago, 'fecha' => $fecha, 'capturado' => $capturado, 'importe' => $importe];
     }
 
     /** @return array<string, array{int, int, float}> */
@@ -61,9 +61,9 @@ class ReglasComisionTest extends TestCase
 
     public function test_se_liquida_con_el_abono_que_deja_el_saldo_en_un_peso(): void
     {
-        $abonos = [$this->abono('2026-09-10', 400), $this->abono('2026-10-10', 599), $this->abono('2026-12-01', 1)];
+        $abonos = [$this->abono('2026-09-10', 400), $this->abono('2026-10-10', 599, true, '2026-11-02'), $this->abono('2026-12-01', 1)];
 
-        $this->assertSame(['estado' => 'liquidada', 'fecha' => '2026-10-10', 'contado' => false], $this->reglas()->liquidacion(1000, false, '2026-08-01', $abonos));
+        $this->assertSame(['estado' => 'liquidada', 'fecha' => '2026-10-10', 'contado' => false, 'capturado' => '2026-11-02'], $this->reglas()->liquidacion(1000, false, '2026-08-01', $abonos));
         $this->assertSame('pendiente', $this->reglas()->liquidacion(1000.01, false, '2026-08-01', array_slice($abonos, 0, 2))['estado']);
         $this->assertSame('pendiente', $this->reglas()->liquidacion(1000, false, '2026-08-01', [])['estado']);
     }
@@ -73,18 +73,18 @@ class ReglasComisionTest extends TestCase
         $nota = $this->abono('2026-10-10', 600, false);
 
         $this->assertSame('sin_pago', $this->reglas()->liquidacion(600, false, '2026-08-01', [$nota])['estado']);
-        $this->assertSame(['estado' => 'liquidada', 'fecha' => '2026-10-10', 'contado' => false], $this->reglas()->liquidacion(1000, false, '2026-08-01', [$this->abono('2026-09-01', 400), $nota]));
+        $this->assertSame(['estado' => 'liquidada', 'fecha' => '2026-10-10', 'contado' => false, 'capturado' => null], $this->reglas()->liquidacion(1000, false, '2026-08-01', [$this->abono('2026-09-01', 400), $nota]));
     }
 
     public function test_contado_se_gana_al_facturar_aunque_tenga_una_nota(): void
     {
         $r = $this->reglas();
-        $contado = ['estado' => 'liquidada', 'fecha' => '2026-08-01', 'contado' => true];
+        $contado = ['estado' => 'liquidada', 'fecha' => '2026-08-01', 'contado' => true, 'capturado' => null];
 
         $this->assertSame($contado, $r->liquidacion(1000, true, '2026-08-01', []));
         $this->assertSame($contado, $r->liquidacion(1000, true, '2026-08-01', [$this->abono('2026-08-02', 200, false)]));
         // Con pagos registrados se lleva como las de crédito.
-        $this->assertSame(['liquidada', '2026-09-05', false], array_values($r->liquidacion(1000, true, '2026-08-01', [$this->abono('2026-09-05', 1000)])));
+        $this->assertSame(['liquidada', '2026-09-05', false, null], array_values($r->liquidacion(1000, true, '2026-08-01', [$this->abono('2026-09-05', 1000)])));
         $this->assertSame('pendiente', $r->liquidacion(1000, true, '2026-08-01', [$this->abono('2026-09-05', 500)])['estado']);
     }
 

@@ -27,7 +27,7 @@ class LectorComisionesTest extends TestCase
         $c->statement('CREATE TABLE FAC_FACTURASDETALLE (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, INDICE integer, IDPRODUCTO text, DESCRIPCION text, CLASEPRODUCTO text, CANTIDAD real, UNIDADDEVENTA text, SUBTOTALMN real, COSTOINV real, ESTATUS text)');
         $c->statement('CREATE TABLE FAC_NOTASCREDITO (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, FECHA text, TIPOMOVFACT text, FOLIOFACT integer, SUBTOTALMN real, TOTALMN real, ESTATUS text)');
         $c->statement('CREATE TABLE FAC_NOTASCREDITODETALLE (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, FECHA text, TIPOMOVFACT text, FOLIOFACT integer, INDICEFACT integer, CANTIDAD real, SUBTOTALMN real, COSTOINV real, ESTATUS text)');
-        $c->statement('CREATE TABLE CXC_ABONOS (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, TIPOMOVCARGO text, FOLIOCARGO integer, FECHA text, IMPORTE real, IMPORTEMN real, ESTATUS text)');
+        $c->statement('CREATE TABLE CXC_ABONOS (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, TIPOMOVCARGO text, FOLIOCARGO integer, FECHA text, FECHACAPTURA text, CONCEPTO text, IMPORTE real, IMPORTEMN real, ESTATUS text)');
         $c->statement('CREATE TABLE INV_PRODUCTOS (IDEMPRESA integer, ID text, DESCRIPCION text, IDLINEA integer)');
         $c->statement('CREATE TABLE INV_LINEAS (IDEMPRESA integer, ID integer, DESCRIPCION text)');
         $c->statement('CREATE TABLE CXC_CLIENTES (IDEMPRESA integer, ID integer, RAZONSOCIAL text)');
@@ -63,7 +63,7 @@ class LectorComisionesTest extends TestCase
     private function abono(int $folio, string $fecha, float $importe = 1160, array $extra = []): void
     {
         DB::connection(self::CONEXION)->table('CXC_ABONOS')->insert($extra + [
-            'IDEMPRESA' => 2, 'TIPOMOVIMIENTO' => 'RM', 'FOLIO' => ++$this->abono, 'TIPOMOVCARGO' => 'FE', 'FOLIOCARGO' => $folio, 'FECHA' => "{$fecha}T00:00:00", 'IMPORTE' => $importe, 'IMPORTEMN' => $importe, 'ESTATUS' => 'Activo',
+            'IDEMPRESA' => 2, 'TIPOMOVIMIENTO' => 'RM', 'FOLIO' => ++$this->abono, 'TIPOMOVCARGO' => 'FE', 'FOLIOCARGO' => $folio, 'FECHA' => "{$fecha}T00:00:00", 'FECHACAPTURA' => "{$fecha}T00:00:00", 'CONCEPTO' => 'Abono', 'IMPORTE' => $importe, 'IMPORTEMN' => $importe, 'ESTATUS' => 'Activo',
         ]);
     }
 
@@ -102,7 +102,7 @@ class LectorComisionesTest extends TestCase
     public function test_factura_liquidada_con_todo_lo_que_se_ve(): void
     {
         $this->factura(1);
-        $this->abono(1, '2026-11-11');
+        $this->abono(1, '2026-11-11', 1160, ['FECHACAPTURA' => '2026-12-02T00:00:00']);
 
         $r = $this->resumen();
 
@@ -112,7 +112,7 @@ class LectorComisionesTest extends TestCase
         $this->assertSame([['id' => 'A1', 'nombre' => 'Herbicida', 'linea' => 'HERBICIDAS', 'unidad' => 'Litros']], $r['productos']);
         $this->assertSame([[
             'folio' => 1, 'nota' => null, 'cliente_id' => 7, 'vendedor_id' => 5, 'moneda' => 'MN', 'fecha' => '2026-10-01', 'vence' => '2026-11-01', 'pago' => '2026-11-11', 'dias' => 10,
-            'contado' => false, 'tramo' => 1, 'pct' => 7.0, 'utilidad' => 200.0, 'comision' => 14.0, 'cobranza_pct' => 0.5, 'cobranza' => 1.0, 'sin_costo' => 0.0, 'renglones' => [['A1', 10.0, 1000.0, 800.0]],
+            'contado' => false, 'capturado' => '2026-12-02', 'tramo' => 1, 'pct' => 7.0, 'utilidad' => 200.0, 'comision' => 14.0, 'cobranza_pct' => 0.5, 'cobranza' => 1.0, 'sin_costo' => 0.0, 'renglones' => [['A1', 10.0, 1000.0, 800.0]],
         ]], $r['movimientos']);
         $this->assertSame([], $r['pendientes']);
     }
@@ -186,6 +186,25 @@ class LectorComisionesTest extends TestCase
         $this->nota(1, 1, '2026-10-10', 1000, [], ['TIPOMOVIMIENTO' => 'EA']);
 
         $this->assertSame([['2026-10-10', 200.0]], $this->movimientos('pago', 'utilidad'));
+    }
+
+    public function test_un_saldo_perdonado_no_es_un_pago(): void
+    {
+        // Perdonada completa: nadie la pagó.
+        $this->factura(1);
+        $this->abono(1, '2026-11-02', 1160, ['TIPOMOVIMIENTO' => 'AD', 'CONCEPTO' => 'Depuracion, autoriza X']);
+        // Se pagó casi todo y se perdonó el resto.
+        $this->factura(2);
+        $this->abono(2, '2026-10-20', 1100);
+        $this->abono(2, '2026-11-02', 60, ['TIPOMOVIMIENTO' => 'AD', 'CONCEPTO' => 'Depuracion de saldos']);
+        // Estas sí son dinero.
+        $this->factura(3);
+        $this->abono(3, '2026-11-02', 1160, ['TIPOMOVIMIENTO' => 'AD', 'CONCEPTO' => 'Depuracion por factura cobrada el 13-10-2022']);
+        $this->factura(4);
+        $this->abono(4, '2026-11-02', 1160, ['TIPOMOVIMIENTO' => 'AD', 'CONCEPTO' => 'Venta contado I1-632']);
+
+        $this->assertSame([[2, '2026-11-02'], [3, '2026-11-02'], [4, '2026-11-02']], $this->movimientos('folio', 'pago'));
+        $this->assertSame([], $this->resumen()['pendientes']);
     }
 
     public function test_devuelta_completa_no_paga_ni_queda_pendiente(): void
