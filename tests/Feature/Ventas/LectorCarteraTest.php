@@ -114,13 +114,13 @@ class LectorCarteraTest extends TestCase
         $this->assertSame([4], array_keys($this->cargos()));
     }
 
-    public function test_dolares_traen_saldo_en_ambas_monedas(): void
+    public function test_dolares_pasan_a_pesos_al_tipo_de_cambio_de_la_factura(): void
     {
         $this->cargo(1, ['IDMONEDA' => 'DL', 'IMPORTE' => 100, 'IMPORTEMN' => 1800]);
-        $this->abono(1, 40, ['IMPORTEMN' => 700]);
+        $this->abono(1, 40, ['IMPORTEMN' => 700]); // cobrado a 17.50: esa diferencia ya no se debe
 
         $c = $this->cargos()[1];
-        $this->assertSame(['DL', 60.0, 1100.0], [$c['moneda'], $c['saldo'], $c['saldo_mn']]);
+        $this->assertSame(['DL', 60.0, 1080.0], [$c['moneda'], $c['saldo'], $c['saldo_mn']]);
     }
 
     public function test_sin_cliente_ni_vendedor_en_catalogo_usa_lo_del_cargo(): void

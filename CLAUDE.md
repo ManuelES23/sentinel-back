@@ -699,7 +699,7 @@ ABCSoft es el sistema administrativo (SQL Server) donde CanAgro factura y cobra.
 
 - **Conexión `abcsoft`** (`config/database.php`): mismas variables `LEGACY_DB_*` que `legacy_sqlsrv` (importación de combustible), con espera de 5 s para conectar y 15 s por consulta. `config/abcsoft.php` liga el slug de la empresa con su `IDEMPRESA`; una empresa sin clave responde 404.
 - **Qué es deuda** (`LectorCarteraSqlServer`): `CXC_CARGOS` activos − `CXC_ABONOS` activos por tipo, folio e índice, con saldo > 1 en la moneda del cargo. **No usar** `SALDADO` ni `IMPORTEPAGOS` (ABCSoft no los mantiene) ni partir de `FAC_FACTURAS`: las ventas de contado (PUE) no tienen cargo y el tablero viejo las contaba como deuda. Tipo `RM` = remisión, mercancía sin facturar: va aparte (`clase = remision`).
-- `saldo_mn` = pesos de la factura − pesos de sus abonos (no se convierte con el tipo de cambio de hoy). `dias` = hoy (Mazatlán) − vencimiento; 0 es «vence hoy», no vencido.
+- `saldo_mn` = saldo en su moneda × tipo de cambio de la factura (`IMPORTEMN / IMPORTE`); no el de hoy ni el de los abonos. `dias` = hoy (Mazatlán) − vencimiento; 0 es «vence hoy», no vencido.
 - **Rutas** (`routes/ventas.php`, grupo `{empresa}/ventas` con `EmpresaDeLaRuta`): `GET cartera` → `{leido_en, hoy, clientes, cargos}` completo (el front filtra y suma) y `GET cartera/facturas/{tipo}/{folio}` → productos y abonos.
 - **Permiso** `ver` de `ventas/cartera/cartera` (`PermisoSubmodulo`): también lo necesita un admin. `VentasAbcsoftSeeder` crea la estructura y no concede nada.
 - **Errores:** toda falla de PDO se vuelve `AbcsoftNoDisponible` → 503 sin la excepción original (trae servidor, usuario y SQL). Lo nuevo que lea ABCSoft debe pasar por `leer()`.
