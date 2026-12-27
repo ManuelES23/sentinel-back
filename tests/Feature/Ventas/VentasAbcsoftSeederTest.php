@@ -1,0 +1,38 @@
+<?php
+
+namespace Tests\Feature\Ventas;
+
+use App\Models\Application;
+use App\Models\Module;
+use App\Models\Submodule;
+use App\Models\SubmodulePermissionType;
+use App\Models\User;
+use App\Models\UserSubmodulePermission;
+use Database\Seeders\VentasAbcsoftSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\CreatesAssetFixtures;
+use Tests\TestCase;
+
+class VentasAbcsoftSeederTest extends TestCase
+{
+    use CreatesAssetFixtures;
+    use RefreshDatabase;
+
+    public function test_crea_ventas_solo_en_empresas_con_clave_sin_duplicar_ni_conceder(): void
+    {
+        $canagro = $this->crearEmpresaActivos('canagro', 'CanAgro', 'CA');
+        $this->crearEmpresaActivos('otra', 'Otra', 'OT');
+        User::factory()->create(['email' => 'admin@sentinel.com']);
+
+        $this->seed(VentasAbcsoftSeeder::class);
+        $this->seed(VentasAbcsoftSeeder::class);
+
+        $apps = Application::where('slug', 'ventas')->get();
+        $this->assertSame([$canagro->id], $apps->pluck('enterprise_id')->all());
+        $modulo = Module::where('application_id', $apps[0]->id)->sole();
+        $submodulo = Submodule::where('module_id', $modulo->id)->sole();
+        $this->assertSame(['cartera', 'cartera'], [$modulo->slug, $submodulo->slug]);
+        $this->assertSame(['ver'], SubmodulePermissionType::where('submodule_id', $submodulo->id)->pluck('slug')->all());
+        $this->assertSame(0, UserSubmodulePermission::where('submodule_id', $submodulo->id)->where('is_granted', true)->count());
+    }
+}

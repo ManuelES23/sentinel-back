@@ -1,0 +1,12 @@
+<?php
+
+use App\Http\Controllers\Api\Ventas\CarteraController;
+use Illuminate\Support\Facades\Route;
+
+/*
+ * Ventas (empresas que facturan en ABCSoft; hoy CanAgro). Se incluye UNA vez en el grupo genérico
+ * {empresa}/ventas de routes/api.php (middleware EmpresaDeLaRuta). Solo lectura.
+ */
+Route::get('cartera', [CarteraController::class, 'index'])->name('ventas.cartera');
+Route::get('cartera/facturas/{tipo}/{folio}', [CarteraController::class, 'factura'])
+    ->where(['tipo' => '[A-Z]{2}', 'folio' => '[0-9]{1,9}'])->name('ventas.cartera.factura');

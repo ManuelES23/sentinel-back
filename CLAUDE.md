@@ -693,6 +693,18 @@ Spec y plan: `docs/superpowers/{specs/2026-12-02-crm-sbp-clientes-por-vendedor-d
 - **Pruebas** (`tests/Feature/CRM/`): `ClientesPorVendedorInterruptorTest`, `CarteraVisibilidadTest`, `CarteraBusquedasTest`, `CarteraAsignacionTest`, `CarteraTraspasoTest`, `VendedoresCierranSbpTest`, `CorregirGanadaTest`.
 - **Despliegue:** el back primero y las 3 migraciones en **un solo** `php artisan migrate` con tres `--path`, justo después del pull. Sin `100000` el interruptor se lee apagado y nada falla; sin `120000` responden 500 Presupuestos (resumen y comparativo anual), «compró antes» y, con el interruptor ya encendido, «Corregir: no se vendió». Si `110000` se niega, `120000` no llega a correr. Antes de avisar a los vendedores, Gerencia asigna los clientes pendientes.
 
+## Ventas · Cartera de ABCSoft (CanAgro, spec 2026-12-26)
+
+ABCSoft es el sistema administrativo (SQL Server) donde CanAgro factura y cobra. SENTINEL lo lee EN VIVO y **nunca le escribe**. Spec: `docs/superpowers/specs/2026-12-26-canagro-cartera-design.md` (repo externo).
+
+- **Conexión `abcsoft`** (`config/database.php`): mismas variables `LEGACY_DB_*` que `legacy_sqlsrv` (importación de combustible), con espera de 5 s para conectar y 15 s por consulta. `config/abcsoft.php` liga el slug de la empresa con su `IDEMPRESA`; una empresa sin clave responde 404.
+- **Qué es deuda** (`LectorCarteraSqlServer`): `CXC_CARGOS` activos − `CXC_ABONOS` activos por tipo, folio e índice, con saldo > 1 en la moneda del cargo. **No usar** `SALDADO` ni `IMPORTEPAGOS` (ABCSoft no los mantiene) ni partir de `FAC_FACTURAS`: las ventas de contado (PUE) no tienen cargo y el tablero viejo las contaba como deuda. Tipo `RM` = remisión, mercancía sin facturar: va aparte (`clase = remision`).
+- `saldo_mn` = pesos de la factura − pesos de sus abonos (no se convierte con el tipo de cambio de hoy). `dias` = hoy (Mazatlán) − vencimiento; 0 es «vence hoy», no vencido.
+- **Rutas** (`routes/ventas.php`, grupo `{empresa}/ventas` con `EmpresaDeLaRuta`): `GET cartera` → `{leido_en, hoy, clientes, cargos}` completo (el front filtra y suma) y `GET cartera/facturas/{tipo}/{folio}` → productos y abonos.
+- **Permiso** `ver` de `ventas/cartera/cartera` (`PermisoSubmodulo`): también lo necesita un admin. `VentasAbcsoftSeeder` crea la estructura y no concede nada.
+- **Errores:** toda falla de PDO se vuelve `AbcsoftNoDisponible` → 503 sin la excepción original (trae servidor, usuario y SQL). Lo nuevo que lea ABCSoft debe pasar por `leer()`.
+- **Pruebas:** `php artisan test tests/Feature/Ventas` (SQLite; el SQL debe seguir siendo ANSI y los números se ligan como enteros: SQLite compara mal un decimal ligado como texto).
+
 ## Acceso cruzado de entidades (cross-enterprise)
 Tabla pivot `enterprise_entity` (`enterprise_id`, `entity_id`, `access_level: read|write`) — permite que una empresa acceda a bodegas/plantas de otra. Ver `EntityAccessController` (Admin).
 
