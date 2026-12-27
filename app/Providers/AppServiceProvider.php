@@ -51,6 +51,10 @@ class AppServiceProvider extends ServiceProvider
             \App\Services\Abcsoft\LectorCartera::class,
             \App\Services\Abcsoft\LectorCarteraSqlServer::class,
         );
+        $this->app->bind(
+            \App\Services\Abcsoft\LectorComisiones::class,
+            \App\Services\Abcsoft\LectorComisionesSqlServer::class,
+        );
     }
 
     /**

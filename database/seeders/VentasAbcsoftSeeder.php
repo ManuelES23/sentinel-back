@@ -11,19 +11,23 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Aplicación «Ventas» con Cartera y Facturación en las empresas que facturan en ABCSoft (config/abcsoft.php). Repetible: al
+ * Aplicación «Ventas» con Cartera, Facturación y Comisiones en las empresas que facturan en ABCSoft (config/abcsoft.php). Repetible: al
  * correrlo otra vez solo agrega lo que falte. No da acceso ni permisos a nadie: son solo de dirección y se conceden en el panel.
  *
  * Ejecutar: php artisan db:seed --class=VentasAbcsoftSeeder
  */
 class VentasAbcsoftSeeder extends Seeder
 {
-    private const DESCRIPCION = 'Cartera y facturación leídas de ABCSoft';
+    private const DESCRIPCION = 'Cartera, facturación y comisiones leídas de ABCSoft';
+
+    /** Las de cuando había menos pantallas. */
+    private const ANTERIORES = ['Cartera leída de ABCSoft', 'Cartera y facturación leídas de ABCSoft'];
 
     /** Módulo (y su único submódulo) => nombre, ícono y qué permite su permiso `ver`. */
     private const PANTALLAS = [
         'cartera' => ['Cartera', 'Wallet', 'Ver la cartera completa de la empresa'],
         'facturacion' => ['Facturación', 'ReceiptText', 'Ver la venta, los costos y la utilidad de la empresa'],
+        'comisiones' => ['Comisiones', 'Percent', 'Ver las comisiones de todos los vendedores y la utilidad de cada factura'],
     ];
 
     public function run(): void
@@ -39,8 +43,8 @@ class VentasAbcsoftSeeder extends Seeder
                     ['enterprise_id' => $empresa->id, 'slug' => 'ventas'],
                     ['name' => 'Ventas', 'description' => self::DESCRIPCION, 'icon' => 'TrendingUp', 'path' => "/{$empresa->slug}/ventas", 'is_active' => true],
                 );
-                // La de cuando solo había Cartera; si la cambiaron en el panel, se respeta.
-                if ($app->description === 'Cartera leída de ABCSoft') {
+                // Si la cambiaron en el panel, se respeta.
+                if (in_array($app->description, self::ANTERIORES, true)) {
                     $app->update(['description' => self::DESCRIPCION]);
                 }
                 $orden = 0;
@@ -59,7 +63,7 @@ class VentasAbcsoftSeeder extends Seeder
                     );
                 }
             });
-            $this->command?->info("Ventas › Cartera y Facturación listas en {$empresa->name}. Falta dar los permisos a dirección en el panel.");
+            $this->command?->info("Ventas › Cartera, Facturación y Comisiones listas en {$empresa->name}. Falta dar los permisos a dirección en el panel.");
         }
     }
 }

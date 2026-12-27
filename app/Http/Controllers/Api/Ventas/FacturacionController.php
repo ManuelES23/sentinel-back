@@ -17,6 +17,6 @@ class FacturacionController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        return $this->conClave($request, 'facturacion', 'facturación', fn (int $clave) => response()->json(['success' => true, 'data' => $this->facturacion->resumen($clave)]));
+        return $this->conClave($request, 'facturacion', 'la facturación', fn (int $clave) => response()->json(['success' => true, 'data' => $this->facturacion->resumen($clave)]));
     }
 }

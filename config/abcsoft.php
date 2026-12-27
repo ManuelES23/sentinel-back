@@ -18,4 +18,18 @@ return [
     'grupo' => [
         2 => [34, 81],
     ],
+
+    // IDEMPRESA → qué comisión paga cada factura, en % de su utilidad. Cambiarlo aquí recalcula también los meses anteriores.
+    'comisiones' => [
+        2 => [
+            // [hasta cuántos días después del vencimiento, %]; null = más que el anterior.
+            'tramos' => [[0, 8], [15, 7], [45, 6], [null, 3]],
+            // Empresas del grupo (arriba): siempre lo mismo, se paguen cuando se paguen.
+            'grupo' => 4,
+            // Vendedores de ABCSoft que no comisionan.
+            'sin_comision' => [3],
+            // Solo facturas a crédito (PPD). Excluidos: Agrícola Daniella, Agrícola Papapo y las dos de Splendid.
+            'cobranza' => ['tiempo' => 1, 'vencida' => 0.5, 'excluidos' => [2, 4, 34, 81]],
+        ],
+    ],
 ];
