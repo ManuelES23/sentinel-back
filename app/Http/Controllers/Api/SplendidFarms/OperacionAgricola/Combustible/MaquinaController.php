@@ -29,7 +29,8 @@ class MaquinaController extends Controller
     {
         $this->exigirPermiso('configurar');
 
-        $activo = FixedAsset::where('enterprise_id', $this->empresaSf())->findOrFail($fixedAssetId);
+        // withTrashed: una máquina dada de baja sigue saliendo en «Máquinas» y sus despachos se pueden sacar de los lotes.
+        $activo = FixedAsset::withTrashed()->where('enterprise_id', $this->empresaSf())->findOrFail($fixedAssetId);
         $d = $request->validate(['va_a_lotes' => 'required|boolean'], $this->mensajesCombustible(), $this->atributosCombustible());
         $nuevo = (bool) $d['va_a_lotes'];
 
