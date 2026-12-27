@@ -6,17 +6,16 @@ namespace App\Services\ActivosFijos;
 use App\Models\Employee;
 use App\Models\Enterprise;
 use App\Models\SfEmployee;
-use App\Models\User;
-use App\Models\UserEnterpriseAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Personas a las que se puede asignar un activo de una empresa: empleados activos
- * (employees y sf_employees) y usuarios con acceso vigente a la empresa. La búsqueda
- * alimenta el selector del front; resolver() es la única fuente de los datos que se
- * copian a la asignación (nunca se confía en lo que mande el cliente).
+ * Personas a las que se puede asignar un activo: solo empleados activos (employees y
+ * sf_employees) de la empresa indicada, nunca usuarios del sistema (las asignaciones
+ * antiguas a un usuario se conservan en el historial). La búsqueda alimenta el selector
+ * del front; resolver() es la única fuente de los datos que se copian a la asignación
+ * (nunca se confía en lo que mande el cliente).
  */
 class ResponsablesActivo
 {
@@ -37,16 +36,7 @@ class ResponsablesActivo
         ])->orderBy('sf_employees.first_name')->orderBy('sf_employees.last_name')->limit(self::LIMITE)->get()
             ->map(fn (SfEmployee $e) => $this->deEmpleadoSf($e));
 
-        // Un usuario ligado a un empleado de la misma empresa se ofrece como empleado, no como usuario.
-        $usuarios = $this->filtrar($this->usuariosConAcceso($empresa), $texto, ['users.name', 'users.email'])
-            ->whereNotIn('users.id', Employee::query()
-                ->where('enterprise_id', $empresa->id)
-                ->whereNotNull('user_id')
-                ->select('user_id'))
-            ->orderBy('users.name')->limit(self::LIMITE)->get()
-            ->map(fn (User $u) => $this->deUsuario($u));
-
-        return $empleados->concat($empleadosSf)->concat($usuarios)
+        return $empleados->concat($empleadosSf)
             ->sortBy(fn (array $p) => mb_strtolower($p['nombre']))
             ->take(self::LIMITE)
             ->values();
@@ -62,13 +52,12 @@ class ResponsablesActivo
         $persona = match ($tipo) {
             'employee' => ($e = $this->empleadosActivos($empresa)->whereKey($id)->first()) ? $this->deEmpleado($e) : null,
             'sf_employee' => ($e = $this->empleadosSfActivos($empresa)->whereKey($id)->first()) ? $this->deEmpleadoSf($e) : null,
-            'user' => ($u = $this->usuariosConAcceso($empresa)->whereKey($id)->first()) ? $this->deUsuario($u) : null,
             default => null,
         };
 
         if (! $persona) {
             throw ValidationException::withMessages([
-                'assignee_id' => 'La persona seleccionada no es válida: debe estar activa y pertenecer a la empresa del activo.',
+                'assignee_id' => 'La persona seleccionada no es válida: debe ser un empleado activo de la empresa elegida.',
             ]);
         }
 
@@ -88,16 +77,6 @@ class ResponsablesActivo
         return SfEmployee::query()
             ->where('sf_employees.enterprise_id', $empresa->id)
             ->where('sf_employees.status', 'active');
-    }
-
-    /** Acceso a la empresa vigente: activo y sin vencer. */
-    private function usuariosConAcceso(Enterprise $empresa): Builder
-    {
-        return User::query()->whereIn('users.id', UserEnterpriseAccess::query()
-            ->where('enterprise_id', $empresa->id)
-            ->where('is_active', true)
-            ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
-            ->select('user_id'));
     }
 
     /**
@@ -138,10 +117,5 @@ class ResponsablesActivo
             'puesto' => $e->position,
             'departamento' => $e->department,
         ];
-    }
-
-    private function deUsuario(User $u): array
-    {
-        return ['tipo' => 'user', 'id' => $u->id, 'nombre' => $u->name, 'puesto' => null, 'departamento' => null];
     }
 }

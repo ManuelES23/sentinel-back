@@ -3,6 +3,7 @@
 
 namespace App\Services\ActivosFijos;
 
+use App\Models\Enterprise;
 use App\Models\FixedAsset;
 use App\Models\FixedAssetAssignment;
 use App\Models\User;
@@ -38,9 +39,10 @@ class AsignadorActivos
         return null;
     }
 
-    public function asignar(FixedAsset $asset, array $datos, User $por): FixedAssetAssignment
+    /** `$empresaResponsable`: empresa del empleado; sin ella, la dueña del activo. */
+    public function asignar(FixedAsset $asset, array $datos, User $por, ?Enterprise $empresaResponsable = null): FixedAssetAssignment
     {
-        return DB::transaction(function () use ($asset, $datos, $por) {
+        return DB::transaction(function () use ($asset, $datos, $por, $empresaResponsable) {
             $activo = $this->bloquearActivo($asset);
 
             if ($this->activaDe($activo)) {
@@ -49,7 +51,7 @@ class AsignadorActivos
                 ]);
             }
 
-            return $this->crear($activo, $datos, $por);
+            return $this->crear($activo, $datos, $por, $empresaResponsable);
         });
     }
 
@@ -64,9 +66,9 @@ class AsignadorActivos
     }
 
     /** Devolución y nueva entrega en una sola transacción: si algo falla, no cambia nada. */
-    public function reasignar(FixedAsset $asset, array $devolucion, array $nueva, User $por): FixedAssetAssignment
+    public function reasignar(FixedAsset $asset, array $devolucion, array $nueva, User $por, ?Enterprise $empresaResponsable = null): FixedAssetAssignment
     {
-        return DB::transaction(function () use ($asset, $devolucion, $nueva, $por) {
+        return DB::transaction(function () use ($asset, $devolucion, $nueva, $por, $empresaResponsable) {
             $activo = $this->bloquearActivo($asset);
             $actual = $this->activaDe($activo);
 
@@ -86,7 +88,7 @@ class AsignadorActivos
 
             $this->cerrar($actual, $activo, $devolucion, $por);
 
-            return $this->crear($activo->refresh(), $nueva, $por);
+            return $this->crear($activo->refresh(), $nueva, $por, $empresaResponsable);
         });
     }
 
@@ -149,13 +151,13 @@ class AsignadorActivos
             ->first();
     }
 
-    private function crear(FixedAsset $activo, array $datos, User $por): FixedAssetAssignment
+    private function crear(FixedAsset $activo, array $datos, User $por, ?Enterprise $empresaResponsable): FixedAssetAssignment
     {
         if ($motivo = $this->motivoBloqueo($activo)) {
             throw ValidationException::withMessages(['asset' => $motivo]);
         }
 
-        $persona = $this->responsables->resolver($datos['assignee_type'], (int) $datos['assignee_id'], $activo->enterprise);
+        $persona = $this->responsables->resolver($datos['assignee_type'], (int) $datos['assignee_id'], $empresaResponsable ?? $activo->enterprise);
 
         $asignacion = FixedAssetAssignment::create([
             'enterprise_id' => $activo->enterprise_id,

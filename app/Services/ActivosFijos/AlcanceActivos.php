@@ -147,4 +147,24 @@ class AlcanceActivos
 
         return $empresa;
     }
+
+    /**
+     * Empresa de la que sale el responsable de un activo. Fuera de GE siempre es la
+     * dueña del activo (se ignora lo que mande el cliente). En GE se elige entre las
+     * visibles; si no se manda, es la dueña del activo.
+     */
+    public function empresaDelResponsable(FixedAsset $activo, Request $request, string $campo): Enterprise
+    {
+        if (! $this->esCorporativo($request) || ! $request->filled($campo)) {
+            return $activo->enterprise;
+        }
+
+        $empresa = $this->empresasVisibles($request)->firstWhere('id', (int) $request->input($campo));
+
+        if (! $empresa) {
+            throw ValidationException::withMessages([$campo => 'Selecciona una empresa válida para el responsable.']);
+        }
+
+        return $empresa;
+    }
 }

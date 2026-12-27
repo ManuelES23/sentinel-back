@@ -108,6 +108,10 @@ class AsignacionActivoController extends Controller
             'data' => [
                 'asignaciones' => $asignaciones,
                 'areas' => $areas,
+                // Solo en GE: el formulario pide primero de qué empresa es el responsable.
+                'empresas_responsable' => $this->alcance->esCorporativo($request)
+                    ? $this->alcance->empresasVisibles($request)->map->only(['id', 'name'])->values()
+                    : [],
                 'asignable' => $motivo === null,
                 'motivo_bloqueo' => $motivo,
                 'asignacion_activa_id' => $asignaciones->first(fn (FixedAssetAssignment $a) => $a->returned_at === null)?->id,
@@ -119,11 +123,12 @@ class AsignacionActivoController extends Controller
     {
         $this->permisos->autorizar($request, self::SUBMODULO, 'create');
         $this->alcance->autorizarActivo($asset, $request);
-        $request->validate(['q' => ['nullable', 'string', 'max:100']]);
+        $request->validate(['q' => ['nullable', 'string', 'max:100'], 'enterprise_id' => ['nullable', 'integer']]);
+        $empresa = $this->alcance->empresaDelResponsable($asset, $request, 'enterprise_id');
 
         return response()->json([
             'success' => true,
-            'data' => $this->responsables->buscar($asset->enterprise, (string) $request->input('q', '')),
+            'data' => $this->responsables->buscar($empresa, (string) $request->input('q', '')),
         ]);
     }
 
@@ -133,7 +138,8 @@ class AsignacionActivoController extends Controller
         $this->alcance->autorizarActivo($asset, $request);
 
         $datos = $request->validate($this->reglasEntrega($asset));
-        $asignacion = $this->asignador->asignar($asset, $datos, $request->user());
+        $empresa = $this->alcance->empresaDelResponsable($asset, $request, 'assignee_enterprise_id');
+        $asignacion = $this->asignador->asignar($asset, $datos, $request->user(), $empresa);
         $this->emitir($asset->enterprise, $asset->id);
 
         return response()->json([
@@ -153,7 +159,8 @@ class AsignacionActivoController extends Controller
             $this->reglasDevolucion('devolucion.'),
             ['asignacion' => ['required', 'array'], 'devolucion' => ['required', 'array']],
         ));
-        $nueva = $this->asignador->reasignar($asset, $datos['devolucion'], $datos['asignacion'], $request->user());
+        $empresa = $this->alcance->empresaDelResponsable($asset, $request, 'asignacion.assignee_enterprise_id');
+        $nueva = $this->asignador->reasignar($asset, $datos['devolucion'], $datos['asignacion'], $request->user(), $empresa);
         $this->emitir($asset->enterprise, $asset->id);
 
         return response()->json([
@@ -305,6 +312,7 @@ class AsignacionActivoController extends Controller
         return [
             "{$prefijo}assignee_type" => ['required', Rule::in(FixedAssetAssignment::TIPOS)],
             "{$prefijo}assignee_id" => ['required', 'integer'],
+            "{$prefijo}assignee_enterprise_id" => ['nullable', 'integer'],
             "{$prefijo}area_id" => ['nullable', 'integer', $this->reglaArea($asset->entity_id)],
             "{$prefijo}assigned_at" => ['nullable', 'date', 'before_or_equal:today'],
             "{$prefijo}condition_out" => ['required', Rule::in(FixedAssetAssignment::CONDICIONES)],

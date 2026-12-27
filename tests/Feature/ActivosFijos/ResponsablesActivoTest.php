@@ -75,25 +75,14 @@ class ResponsablesActivoTest extends TestCase
         $this->assertSame([], $this->servicio->buscar($this->enterprise, 'Baja')->all());
     }
 
-    public function test_ofrece_usuarios_con_acceso_vigente_y_omite_a_los_ligados_a_un_empleado(): void
+    public function test_no_ofrece_usuarios_del_sistema(): void
     {
-        $libre = User::factory()->create(['name' => 'Usuario Libre', 'role' => 'user']);
-        $ligado = User::factory()->create(['name' => 'Usuario Ligado', 'role' => 'user']);
-        $vencido = User::factory()->create(['name' => 'Usuario Vencido', 'role' => 'user']);
-        User::factory()->create(['name' => 'Usuario Sin Acceso', 'role' => 'user']);
-        $this->accesoVigente($libre);
-        $this->accesoVigente($ligado);
-        $this->accesoVigente($vencido, ['expires_at' => now()->subDay()]);
-        $this->crearEmpleado($this->enterprise, ['first_name' => 'Lucía', 'last_name' => 'Ligada', 'user_id' => $ligado->id]);
+        $usuario = User::factory()->create(['name' => 'Usuario Con Acceso', 'role' => 'user']);
+        $this->accesoVigente($usuario);
+        $this->crearEmpleado($this->enterprise, ['first_name' => 'Lucía', 'last_name' => 'Ligada', 'user_id' => $usuario->id]);
 
-        $nombres = $this->servicio->buscar($this->enterprise, 'Usuario')->pluck('nombre')->all();
-
-        $this->assertSame(['Usuario Libre'], $nombres);
-        $this->assertSame(
-            [['tipo' => 'user', 'id' => $libre->id, 'nombre' => 'Usuario Libre', 'puesto' => null, 'departamento' => null]],
-            $this->servicio->buscar($this->enterprise, 'Libre')->all(),
-        );
-        $this->assertSame(['Lucía Ligada'], $this->servicio->buscar($this->enterprise, 'Ligada')->pluck('nombre')->all());
+        $this->assertSame([], $this->servicio->buscar($this->enterprise, 'Usuario')->all());
+        $this->assertSame(['Lucía Ligada'], $this->servicio->buscar($this->enterprise, '')->pluck('nombre')->all());
     }
 
     public function test_cada_palabra_de_la_busqueda_debe_coincidir_y_los_comodines_se_escapan(): void
@@ -118,26 +107,19 @@ class ResponsablesActivoTest extends TestCase
     {
         $empleado = $this->crearEmpleado($this->enterprise, ['first_name' => 'Ana', 'last_name' => 'Pérez']);
         $sf = $this->crearEmpleadoSf($this->enterprise);
-        $usuario = User::factory()->create(['name' => 'Usuario Libre', 'role' => 'user']);
-        $this->accesoVigente($usuario);
 
         $this->assertSame('Ana Pérez', $this->servicio->resolver('employee', $empleado->id, $this->enterprise)['nombre']);
         $this->assertSame('Jornalero', $this->servicio->resolver('sf_employee', $sf->id, $this->enterprise)['puesto']);
-        $this->assertSame(
-            ['tipo' => 'user', 'id' => $usuario->id, 'nombre' => 'Usuario Libre', 'puesto' => null, 'departamento' => null],
-            $this->servicio->resolver('user', $usuario->id, $this->enterprise),
-        );
     }
 
-    public function test_resolver_rechaza_a_personas_de_otra_empresa_inactivas_o_sin_acceso(): void
+    public function test_resolver_rechaza_a_personas_de_otra_empresa_inactivas_y_a_usuarios(): void
     {
         $ajeno = $this->crearEmpleado($this->corporativo);
         $baja = $this->crearEmpleado($this->enterprise, ['status' => 'terminated']);
-        $sinAcceso = User::factory()->create(['role' => 'user']);
-        $vencido = User::factory()->create(['role' => 'user']);
-        $this->accesoVigente($vencido, ['expires_at' => now()->subDay()]);
+        $usuario = User::factory()->create(['role' => 'user']);
+        $this->accesoVigente($usuario);
 
-        foreach ([['employee', $ajeno->id], ['employee', $baja->id], ['user', $sinAcceso->id], ['user', $vencido->id], ['employee', 999999]] as [$tipo, $id]) {
+        foreach ([['employee', $ajeno->id], ['employee', $baja->id], ['user', $usuario->id], ['employee', 999999]] as [$tipo, $id]) {
             try {
                 $this->servicio->resolver($tipo, $id, $this->enterprise);
                 $this->fail("Se esperaba rechazo para {$tipo} {$id}");
