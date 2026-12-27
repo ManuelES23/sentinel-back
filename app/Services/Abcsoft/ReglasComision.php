@@ -34,30 +34,33 @@ class ReglasComision
 
     /**
      * El día en que la factura se terminó de pagar: el primero en que el saldo llega a un peso o menos. Los ajustes de
-     * centavos que se capturan meses después no la mueven. De contado es la que se cobra al facturar (PUE) y no tiene pagos.
+     * centavos que se capturan meses después no la mueven. Cuenta (se paga la comisión) cuando ABCSoft ya lo sabía: casi siempre
+     * se captura días después, a veces con el mes ya terminado, y entonces quedaría fuera de los dos meses. De contado es la que se cobra al facturar (PUE) y no tiene pagos.
      *
      * @param  list<array{pago: bool, fecha: string, capturado?: ?string, importe: float}>  $abonos  del más viejo al más nuevo
-     * @return array{estado: 'liquidada'|'pendiente'|'sin_pago', fecha: ?string, contado: bool, capturado: ?string} `capturado`: cuándo se registró ese último pago
+     * @return array{estado: 'liquidada'|'pendiente'|'sin_pago', fecha: ?string, contado: bool, cuenta: ?string}
      */
     public function liquidacion(float $total, bool $pue, string $fecha, array $abonos): array
     {
         $pagado = array_sum(array_column(array_filter($abonos, fn (array $a) => $a['pago']), 'importe'));
         if ($pue && $pagado <= self::SALDO_MINIMO) {
-            return ['estado' => 'liquidada', 'fecha' => $fecha, 'contado' => true, 'capturado' => null];
+            return ['estado' => 'liquidada', 'fecha' => $fecha, 'contado' => true, 'cuenta' => $fecha];
         }
 
         $saldo = $total;
+        $cuenta = '';
         foreach ($abonos as $a) {
             $saldo -= $a['importe'];
+            $cuenta = max($cuenta, $a['fecha'], $a['capturado'] ?? '');
             if (round($saldo, 2) <= self::SALDO_MINIMO) {
                 // Saldada con puras notas de crédito, o perdonada: nadie la pagó.
                 return $pagado > self::SALDO_MINIMO
-                    ? ['estado' => 'liquidada', 'fecha' => $a['fecha'], 'contado' => false, 'capturado' => $a['capturado'] ?? null]
-                    : ['estado' => 'sin_pago', 'fecha' => null, 'contado' => false, 'capturado' => null];
+                    ? ['estado' => 'liquidada', 'fecha' => $a['fecha'], 'contado' => false, 'cuenta' => $cuenta]
+                    : ['estado' => 'sin_pago', 'fecha' => null, 'contado' => false, 'cuenta' => null];
             }
         }
 
-        return ['estado' => 'pendiente', 'fecha' => null, 'contado' => false, 'capturado' => null];
+        return ['estado' => 'pendiente', 'fecha' => null, 'contado' => false, 'cuenta' => null];
     }
 
     /** Días entre el vencimiento y el pago: negativo si se adelantó. */

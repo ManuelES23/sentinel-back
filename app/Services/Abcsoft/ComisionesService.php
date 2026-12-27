@@ -5,7 +5,7 @@ namespace App\Services\Abcsoft;
 use Carbon\CarbonImmutable;
 
 /**
- * Comisiones de los últimos 12 meses: cada factura paga una sola vez, cuando se termina de pagar, sobre su utilidad sin
+ * Comisiones de los últimos 12 meses: cada factura paga una sola vez, cuando se captura el pago que la liquida, sobre su utilidad sin
  * impuestos y sin lo devuelto. El front las filtra y suma; aquí se decide cuánto paga cada una, ya redondeado a centavos.
  */
 class ComisionesService
@@ -30,7 +30,7 @@ class ComisionesService
             $f['liquidacion'] = $reglas->liquidacion($f['total'], $f['forma'] === 'PUE', $f['fecha'], $f['abonos']);
             $devuelta = array_filter($f['notas'], fn (array $n) => $n['fecha'] >= $desde) !== [];
             if (match ($f['liquidacion']['estado']) {
-                'liquidada' => $f['liquidacion']['fecha'] >= $desde || $devuelta,
+                'liquidada' => $f['liquidacion']['cuenta'] >= $desde || $devuelta,
                 'pendiente' => $reglas->comisiona($f['vendedor_id']),
                 default => false,
             }) {
@@ -78,28 +78,28 @@ class ComisionesService
      */
     private function movimientos(ReglasComision $reglas, array $f, array $renglones, string $desde): array
     {
-        ['fecha' => $pago, 'contado' => $contado] = $f['liquidacion'];
+        ['fecha' => $pago, 'contado' => $contado, 'cuenta' => $cuenta] = $f['liquidacion'];
         $dias = $contado ? 0 : $reglas->atraso($f['vence'], $pago);
         $vendedor = $reglas->vendedor($f['vendedor_id'], $f['cliente_id'], $dias);
         $cobranza = $reglas->cobranza($f['forma'] === 'PPD', $f['cliente_id'], $dias);
-        $movimiento = fn (?string $nota, string $cuando, array $neto) => [
+        $movimiento = fn (?string $nota, string $cuando, string $cuenta, array $neto) => [
             'folio' => $f['folio'], 'nota' => $nota, 'cliente_id' => $f['cliente_id'], 'vendedor_id' => $f['vendedor_id'], 'moneda' => $f['moneda'],
-            'fecha' => $f['fecha'], 'vence' => $f['vence'], 'pago' => $cuando, 'dias' => $dias, 'contado' => $contado,
-            'capturado' => $nota === null ? $f['liquidacion']['capturado'] : null, 'tramo' => $vendedor['tramo'], 'pct' => $vendedor['pct'], 'utilidad' => $neto['utilidad'], 'comision' => $this->parte($neto['utilidad'], $vendedor['pct']),
+            'fecha' => $f['fecha'], 'vence' => $f['vence'], 'pago' => $cuando, 'cuenta' => $cuenta, 'dias' => $dias, 'contado' => $contado,
+            'tramo' => $vendedor['tramo'], 'pct' => $vendedor['pct'], 'utilidad' => $neto['utilidad'], 'comision' => $this->parte($neto['utilidad'], $vendedor['pct']),
             'cobranza_pct' => $cobranza, 'cobranza' => $this->parte($neto['utilidad'], $cobranza), 'sin_costo' => $neto['sin_costo'], 'renglones' => $neto['renglones'],
         ];
 
-        $antes = array_filter($f['notas'], fn (array $n) => $n['fecha'] <= $pago);
+        $antes = array_filter($f['notas'], fn (array $n) => $n['fecha'] <= $cuenta);
         $neto = $this->neto($renglones, $antes);
-        $salida = $pago >= $desde && $neto['venta'] > 1 ? [$movimiento(null, $pago, $neto)] : [];
+        $salida = $cuenta >= $desde && $neto['venta'] > 1 ? [$movimiento(null, $pago, $cuenta, $neto)] : [];
 
         foreach ($f['notas'] as $n) {
-            if ($n['fecha'] <= $pago || $n['fecha'] < $desde) {
+            if ($n['fecha'] <= $cuenta || $n['fecha'] < $desde) {
                 continue;
             }
             $quita = $this->devuelto($renglones, $n);
             if ($quita['utilidad'] !== 0.0) {
-                $salida[] = $movimiento($n['nota'], $n['fecha'], $quita);
+                $salida[] = $movimiento($n['nota'], $n['fecha'], $n['fecha'], $quita);
             }
         }
 

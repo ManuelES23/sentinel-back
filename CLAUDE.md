@@ -1480,6 +1480,6 @@ Spec `docs/superpowers/specs/2026-12-26-combustible-estacion-design.md` del repo
 - **Qué es pago:** todo abono menos las notas (`DV`, `NC`) y los ajustes «Depuracion…» (saldo perdonado), salvo que digan «cobrada». Saldada sin pagos no comisiona.
 - **Base:** utilidad sin impuestos de los renglones con costo. El costo de lo devuelto es la parte proporcional del de la factura, no el `COSTOINV` de la nota. Una `NC` no trae productos y puede repartirse entre varias facturas: lo que toca a cada una sale de `CXC_ABONOS`.
 - **Nota posterior a la liquidación:** movimiento aparte (`nota`), en su fecha y con el porcentaje de la factura.
-- **`capturado`** (`FECHACAPTURA` del pago que la liquidó): es rutina que se capture a principios del mes siguiente; el front avisa.
+- **Mes en que cuenta** (`cuenta`, decisión del usuario 2026-12-27): cuando ABCSoft ya tenía capturados (`FECHACAPTURA`) todos los abonos que la liquidan; es rutina capturarlos a principios del mes siguiente. `pago` es la fecha real y de ella salen los días de atraso. Las notas hasta `cuenta` bajan la base; las posteriores son descuento.
 - Sin vendedor, con uno borrado del catálogo o en `sin_comision`: `tramo = null`; sí cuenta para cobranza.
 - **Permiso** `ver` de `ventas/comisiones/comisiones`, aparte de los otros dos.
