@@ -39,7 +39,8 @@ class LectorComisionesSqlServer extends LectorAbcsoft implements LectorComisione
                     'folio' => (int) $f->folio,
                     'cliente_id' => (int) $f->cliente_id,
                     'cliente' => $this->texto($f->cliente) ?? $this->texto($f->cliente_doc) ?? 'Sin nombre',
-                    'vendedor_id' => (int) $f->vendedor_id > 0 ? (int) $f->vendedor_id : null,
+                    // Sin vendedor, o con uno que ya borraron del catálogo: no hay a quién pagarle.
+                    'vendedor_id' => $this->texto($f->vendedor) === null ? null : (int) $f->vendedor_id,
                     'vendedor' => $this->texto($f->vendedor),
                     'moneda' => $this->moneda($f->moneda),
                     'fecha' => (string) $this->fecha($f->fecha),

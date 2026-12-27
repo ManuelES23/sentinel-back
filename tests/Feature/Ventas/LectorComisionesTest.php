@@ -232,10 +232,13 @@ class LectorComisionesTest extends TestCase
         $this->abono(1, '2026-10-20');
         $this->factura(2, ['IDVENDEDOR' => 3]);
         $this->factura(3, ['IDVENDEDOR' => null]);
+        // Un vendedor que ya no está en el catálogo.
+        $this->factura(4, ['IDVENDEDOR' => 99, 'IDCLIENTE' => 34]);
+        $this->abono(4, '2026-10-20');
 
         $r = $this->resumen();
 
-        $this->assertSame([[null, 200.0, 0.0, 2.0]], $this->movimientos('tramo', 'utilidad', 'comision', 'cobranza'));
+        $this->assertSame([[null, 200.0, 0.0, 2.0], [null, 200.0, 0.0, 0.0]], $this->movimientos('tramo', 'utilidad', 'comision', 'cobranza'));
         $this->assertSame([['id' => 3, 'nombre' => 'Sin comisión', 'comisiona' => false]], $r['vendedores']);
         $this->assertSame([], $r['pendientes']);
     }
