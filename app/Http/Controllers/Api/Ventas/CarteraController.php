@@ -17,12 +17,12 @@ class CarteraController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        return $this->conClave($request, 'cartera', 'cartera', fn (int $clave) => response()->json(['success' => true, 'data' => $this->cartera->resumen($clave)]));
+        return $this->conClave($request, 'cartera', 'la cartera', fn (int $clave) => response()->json(['success' => true, 'data' => $this->cartera->resumen($clave)]));
     }
 
     public function factura(Request $request, string $tipo, string $folio): JsonResponse
     {
-        return $this->conClave($request, 'cartera', 'cartera', function (int $clave) use ($tipo, $folio) {
+        return $this->conClave($request, 'cartera', 'la cartera', function (int $clave) use ($tipo, $folio) {
             $detalle = $this->cartera->detalle($clave, $tipo, (int) $folio);
 
             return $detalle === null

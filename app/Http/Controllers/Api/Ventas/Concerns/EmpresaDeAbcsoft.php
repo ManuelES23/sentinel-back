@@ -14,7 +14,7 @@ trait EmpresaDeAbcsoft
 {
     /**
      * @param  string  $pantalla  slug del módulo y de su submódulo en la aplicación «ventas»
-     * @param  string  $nombre  cómo se le dice en los mensajes
+     * @param  string  $nombre  cómo se le dice en los mensajes, con su artículo: «la cartera»
      * @param  Closure(int): JsonResponse  $responder  recibe el IDEMPRESA
      */
     private function conClave(Request $request, string $pantalla, string $nombre, Closure $responder): JsonResponse
@@ -23,10 +23,10 @@ trait EmpresaDeAbcsoft
         $empresa = Enterprise::where('slug', (string) $request->header('X-Enterprise-Slug'))->firstOrFail();
         $clave = config('abcsoft.empresas')[$empresa->slug] ?? null;
         if ($clave === null) {
-            return $this->error("Esta empresa no lleva su {$nombre} en ABCSoft.", 404);
+            return $this->error("Esta empresa no lleva {$nombre} en ABCSoft.", 404);
         }
         if (! PermisoSubmodulo::tiene($request->user()?->id, $empresa->id, 'ventas', $pantalla, $pantalla, 'ver')) {
-            return $this->error("No tienes permiso para ver la {$nombre}.", 403);
+            return $this->error("No tienes permiso para ver {$nombre}.", 403);
         }
 
         try {
