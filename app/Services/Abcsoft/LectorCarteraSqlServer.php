@@ -32,7 +32,7 @@ class LectorCarteraSqlServer implements LectorCartera
                 ->where('ESTATUS', self::ACTIVO)
                 ->groupBy('TIPOMOVCARGO', 'FOLIOCARGO', 'INDICECARGO')
                 ->select('TIPOMOVCARGO', 'FOLIOCARGO', 'INDICECARGO')
-                ->selectRaw('SUM(IMPORTE) as abonado, SUM(IMPORTEMN) as abonado_mn');
+                ->selectRaw('SUM(IMPORTE) as abonado');
 
             $filas = $db->table('CXC_CARGOS as c')
                 ->leftJoinSub($abonos, 'a', fn (JoinClause $j) => $j
@@ -49,7 +49,7 @@ class LectorCarteraSqlServer implements LectorCartera
                     'c.TIPOMOVIMIENTO as tipo', 'c.FOLIO as folio', 'c.INDICE as indice', 'c.IDCLIENTE as cliente_id',
                     'k.RAZONSOCIAL as cliente', 'c.RAZONSOCIAL as cliente_cargo', 'k.LIMITECREDITO as limite', 'v.NOMBRE as vendedor',
                     'c.IDMONEDA as moneda', 'c.FECHA as fecha', 'c.FECHAVENCIMIENTO as vence', 'c.IMPORTE as total',
-                    'c.IMPORTEMN as total_mn', 'a.abonado', 'a.abonado_mn',
+                    'c.IMPORTEMN as total_mn', 'a.abonado',
                 ]);
 
             $cargos = [];
@@ -72,7 +72,8 @@ class LectorCarteraSqlServer implements LectorCartera
                     'total' => round((float) $f->total, 2),
                     'total_mn' => round((float) $f->total_mn, 2),
                     'saldo' => $saldo,
-                    'saldo_mn' => round((float) $f->total_mn - (float) $f->abonado_mn, 2),
+                    // Al tipo de cambio de la factura. Restar los abonos en pesos dejaría la diferencia cambiaria de lo ya cobrado.
+                    'saldo_mn' => round($saldo * (float) $f->total_mn / (float) $f->total, 2),
                 ];
             }
 
