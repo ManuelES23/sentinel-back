@@ -344,10 +344,6 @@ class AsignacionApiTest extends TestCase
 
     public function test_busca_responsables_de_la_empresa_del_activo(): void
     {
-        // La búsqueda también recorre users.name y users.email de los usuarios con acceso a la
-        // empresa. El usuario de las fixtures se crea con nombre y correo aleatorios de Faker, y
-        // si contienen "ana" (Susana, Diana...) entra en los resultados y la cuenta sale 2.
-        $this->actingUser->update(['name' => 'Usuario Prueba', 'email' => 'usuario.prueba@example.test']);
         $activo = $this->crearActivo();
         $this->crearEmpleado($this->enterprise, ['first_name' => 'Ana', 'last_name' => 'Pérez']);
         $this->crearEmpleado($this->corporativo, ['first_name' => 'Ana', 'last_name' => 'Ajena']);
@@ -362,7 +358,7 @@ class AsignacionApiTest extends TestCase
         $this->getJson(self::BASE."/activos/{$activo->id}/responsables?q=Ana")->assertForbidden();
     }
 
-    public function test_los_responsables_tambien_ofrecen_a_los_usuarios_con_acceso_a_la_empresa(): void
+    public function test_los_responsables_no_ofrecen_ni_aceptan_usuarios_del_sistema(): void
     {
         $this->actingUser->update(['name' => 'Ana Usuaria', 'email' => 'ana.usuaria@example.test']);
         $activo = $this->crearActivo();
@@ -370,11 +366,55 @@ class AsignacionApiTest extends TestCase
 
         $this->getJson(self::BASE."/activos/{$activo->id}/responsables?q=Ana")
             ->assertOk()
-            ->assertJsonCount(2, 'data')
-            ->assertJsonPath('data.0.nombre', 'Ana Pérez')
-            ->assertJsonPath('data.0.tipo', 'employee')
-            ->assertJsonPath('data.1.nombre', 'Ana Usuaria')
-            ->assertJsonPath('data.1.tipo', 'user');
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.nombre', 'Ana Pérez');
+        $this->postJson(self::BASE."/activos/{$activo->id}/asignaciones", $this->datosAsignacion('user', $this->actingUser->id))
+            ->assertStatus(422)->assertJsonValidationErrors(['assignee_id']);
+    }
+
+    public function test_en_ge_se_elige_la_empresa_del_responsable(): void
+    {
+        $activo = $this->crearActivo();
+        $propia = $this->crearEmpleado($this->enterprise, ['first_name' => 'Ana', 'last_name' => 'Pérez']);
+        $corporativa = $this->crearEmpleado($this->corporativo, ['first_name' => 'Ana', 'last_name' => 'Corporativa']);
+        $url = self::BASE_GE."/activos/{$activo->id}";
+
+        $empresas = $this->getJson("{$url}/asignaciones")->assertOk()->json('data.empresas_responsable');
+        $this->assertEqualsCanonicalizing([$this->enterprise->id, $this->corporativo->id], array_column($empresas, 'id'));
+
+        $this->getJson("{$url}/responsables?q=Ana&enterprise_id={$this->enterprise->id}")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $propia->id);
+        $this->getJson("{$url}/responsables?q=Ana&enterprise_id={$this->corporativo->id}")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.nombre', 'Ana Corporativa');
+        $this->getJson("{$url}/responsables?enterprise_id=999999")
+            ->assertStatus(422)->assertJsonValidationErrors(['enterprise_id']);
+
+        // El empleado debe ser de la empresa elegida.
+        $this->postJson("{$url}/asignaciones", $this->datosAsignacion('employee', $corporativa->id, ['assignee_enterprise_id' => $this->enterprise->id]))
+            ->assertStatus(422)->assertJsonValidationErrors(['assignee_id']);
+        // La asignación sigue siendo de la empresa dueña del activo.
+        $this->postJson("{$url}/asignaciones", $this->datosAsignacion('employee', $corporativa->id, ['assignee_enterprise_id' => $this->corporativo->id]))
+            ->assertCreated()
+            ->assertJsonPath('data.assignee_name', 'Ana Corporativa')
+            ->assertJsonPath('data.enterprise_id', $this->enterprise->id);
+
+        $otra = $this->crearEmpleado($this->corporativo, ['first_name' => 'Beto', 'last_name' => 'Corporativo']);
+        $this->postJson("{$url}/reasignar", [
+            'devolucion' => ['condition_in' => 'bueno', 'return_reason' => 'otro'],
+            'asignacion' => $this->datosAsignacion('employee', $otra->id, ['assignee_enterprise_id' => $this->corporativo->id]),
+        ])->assertCreated()->assertJsonPath('data.assignee_name', 'Beto Corporativo');
+    }
+
+    public function test_fuera_de_ge_no_se_puede_elegir_otra_empresa(): void
+    {
+        $activo = $this->crearActivo();
+        $ajena = $this->crearEmpleado($this->corporativo, ['first_name' => 'Ana', 'last_name' => 'Ajena']);
+        $url = self::BASE."/activos/{$activo->id}";
+
+        $this->getJson("{$url}/asignaciones")->assertOk()->assertJsonPath('data.empresas_responsable', []);
+        $this->getJson("{$url}/responsables?enterprise_id={$this->corporativo->id}")->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson("{$url}/asignaciones", $this->datosAsignacion('employee', $ajena->id, ['assignee_enterprise_id' => $this->corporativo->id]))
+            ->assertStatus(422)->assertJsonValidationErrors(['assignee_id']);
     }
 
     public function test_la_lista_filtra_por_estado_y_busqueda_y_respeta_el_alcance(): void
