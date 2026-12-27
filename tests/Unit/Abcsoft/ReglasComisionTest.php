@@ -63,9 +63,18 @@ class ReglasComisionTest extends TestCase
     {
         $abonos = [$this->abono('2026-09-10', 400), $this->abono('2026-10-10', 599, true, '2026-11-02'), $this->abono('2026-12-01', 1)];
 
-        $this->assertSame(['estado' => 'liquidada', 'fecha' => '2026-10-10', 'contado' => false, 'capturado' => '2026-11-02'], $this->reglas()->liquidacion(1000, false, '2026-08-01', $abonos));
+        $this->assertSame(['estado' => 'liquidada', 'fecha' => '2026-10-10', 'contado' => false, 'cuenta' => '2026-11-02'], $this->reglas()->liquidacion(1000, false, '2026-08-01', $abonos));
         $this->assertSame('pendiente', $this->reglas()->liquidacion(1000.01, false, '2026-08-01', array_slice($abonos, 0, 2))['estado']);
         $this->assertSame('pendiente', $this->reglas()->liquidacion(1000, false, '2026-08-01', [])['estado']);
+    }
+
+    public function test_cuenta_cuando_ya_estaba_capturado_todo_lo_que_la_liquida(): void
+    {
+        // El de agosto se capturó en septiembre, después del que la terminó de pagar.
+        $abonos = [$this->abono('2026-08-28', 400, true, '2026-09-02'), $this->abono('2026-08-30', 600, true, '2026-08-30'), $this->abono('2026-10-05', 1, true, '2026-11-05')];
+        $this->assertSame(['2026-08-30', '2026-09-02'], [$this->reglas()->liquidacion(1000, false, '2026-08-01', $abonos)['fecha'], $this->reglas()->liquidacion(1000, false, '2026-08-01', $abonos)['cuenta']]);
+        // Capturado antes de su fecha: vale la fecha.
+        $this->assertSame('2026-09-10', $this->reglas()->liquidacion(1000, false, '2026-08-01', [$this->abono('2026-09-10', 1000, true, '2026-08-20')])['cuenta']);
     }
 
     public function test_con_puras_notas_nadie_pago_y_con_pago_mas_nota_si(): void
@@ -73,18 +82,18 @@ class ReglasComisionTest extends TestCase
         $nota = $this->abono('2026-10-10', 600, false);
 
         $this->assertSame('sin_pago', $this->reglas()->liquidacion(600, false, '2026-08-01', [$nota])['estado']);
-        $this->assertSame(['estado' => 'liquidada', 'fecha' => '2026-10-10', 'contado' => false, 'capturado' => null], $this->reglas()->liquidacion(1000, false, '2026-08-01', [$this->abono('2026-09-01', 400), $nota]));
+        $this->assertSame(['estado' => 'liquidada', 'fecha' => '2026-10-10', 'contado' => false, 'cuenta' => '2026-10-10'], $this->reglas()->liquidacion(1000, false, '2026-08-01', [$this->abono('2026-09-01', 400), $nota]));
     }
 
     public function test_contado_se_gana_al_facturar_aunque_tenga_una_nota(): void
     {
         $r = $this->reglas();
-        $contado = ['estado' => 'liquidada', 'fecha' => '2026-08-01', 'contado' => true, 'capturado' => null];
+        $contado = ['estado' => 'liquidada', 'fecha' => '2026-08-01', 'contado' => true, 'cuenta' => '2026-08-01'];
 
         $this->assertSame($contado, $r->liquidacion(1000, true, '2026-08-01', []));
         $this->assertSame($contado, $r->liquidacion(1000, true, '2026-08-01', [$this->abono('2026-08-02', 200, false)]));
         // Con pagos registrados se lleva como las de crédito.
-        $this->assertSame(['liquidada', '2026-09-05', false, null], array_values($r->liquidacion(1000, true, '2026-08-01', [$this->abono('2026-09-05', 1000)])));
+        $this->assertSame(['liquidada', '2026-09-05', false, '2026-09-05'], array_values($r->liquidacion(1000, true, '2026-08-01', [$this->abono('2026-09-05', 1000)])));
         $this->assertSame('pendiente', $r->liquidacion(1000, true, '2026-08-01', [$this->abono('2026-09-05', 500)])['estado']);
     }
 
