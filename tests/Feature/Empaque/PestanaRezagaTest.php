@@ -129,6 +129,7 @@ class PestanaRezagaTest extends TestCase
 
     public function test_venta_regalia_y_desecho_separados_y_monto_solo_de_venta(): void
     {
+        $this->concederPermisosSalidaRezaga(['view']);
         $r = $this->crearRezagaBins($this->crearProcesoBins(10));
         $this->salida(['fecha_venta' => '2026-02-03'], [$r, 100, 1, 300]);
         $this->salida(['fecha_venta' => '2026-02-04'], [$r, 50, 1, 101]);
@@ -163,6 +164,7 @@ class PestanaRezagaTest extends TestCase
 
     public function test_salida_cancelada_no_cuenta(): void
     {
+        $this->concederPermisosSalidaRezaga(['view']);
         $r = $this->crearRezagaBins($this->crearProcesoBins(10));
         $this->salida(['fecha_venta' => '2026-02-03'], [$r, 100, 1, 300]);
         $this->salida(['fecha_venta' => '2026-02-04', 'status' => 'cancelada'], [$r, 999, 9, 999]);
@@ -209,6 +211,7 @@ class PestanaRezagaTest extends TestCase
 
     public function test_salida_con_rezagas_de_dos_productores_filtrada(): void
     {
+        $this->concederPermisosSalidaRezaga(['view']);
         $juan = $this->crearRezagaBins($this->crearProcesoBins(10));
         $maria = $this->crearRezagaBins($this->procesoDeMaria(), ['cantidad_bins' => 1, 'cantidad_kg' => 200]);
         $suelta = $this->crearRezagaBins($this->crearProcesoBins(10), ['proceso_id' => null, 'cantidad_bins' => 4, 'cantidad_kg' => 90]);
@@ -260,8 +263,34 @@ class PestanaRezagaTest extends TestCase
         $this->assertSame(6, $d['almacen']['bins']);
     }
 
+    public function test_lista_con_permiso_de_ver_salidas(): void
+    {
+        $this->concederPermisosSalidaRezaga(['view']);
+
+        $this->assertSame([], $this->rezaga()['lista']);
+
+        $salida = $this->salida([], [$this->crearRezagaBins($this->crearProcesoBins(10)), 100, 1, 300]);
+
+        $this->assertSame([$salida->id], array_column($this->rezaga()['lista'], 'id'));
+    }
+
+    public function test_sin_permiso_de_ver_salidas_no_hay_lista_pero_si_totales(): void
+    {
+        // Poder capturar no es poder ver.
+        $this->concederPermisosSalidaRezaga(['create']);
+        $this->salida([], [$this->crearRezagaBins($this->crearProcesoBins(10)), 100, 1, 300]);
+
+        $d = $this->rezaga();
+
+        $this->assertNull($d['lista']);
+        $this->assertEquals(100, $d['salidas']['venta']['kg']);
+        $this->assertEquals(300, $d['salidas']['monto']);
+        $this->assertCount(1, $d['salidas_por_dia']);
+    }
+
     public function test_lista_no_expone_revision_privada(): void
     {
+        $this->concederPermisosSalidaRezaga(['view']);
         $r = $this->crearRezagaBins($this->crearProcesoBins(10));
         $salida = $this->salida([
             'ticket_transferencia_path' => 'tickets/secreto.pdf',

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque;
 
 use App\Http\Controllers\Controller;
+use App\Models\SalidaRezagaEmpaque;
 use App\Models\Temporada;
 use App\Services\Empaque\OrigenEmpaque;
 use App\Services\Empaque\PeriodoEmpaque;
@@ -45,7 +46,14 @@ class PestanasEmpaqueController extends Controller
     public function rezaga(Request $request, RezagaEmpaquePestana $rezaga): JsonResponse
     {
         [$temporada, $entityId, $periodo, $origen] = $this->filtros($request);
-        ['periodo' => $fechas, 'sin_origen' => $sinOrigen, 'datos' => $datos] = $rezaga->de($temporada, $entityId, $periodo, $origen);
+        ['periodo' => $fechas, 'sin_origen' => $sinOrigen, 'datos' => $datos] = $rezaga->de(
+            $temporada,
+            $entityId,
+            $periodo,
+            $origen,
+            // La lista dice a quién se vendió y en cuánto: pide lo mismo que Salidas de rezaga.
+            SalidaRezagaEmpaque::usuarioPuede($request->user()?->id, SalidaRezagaEmpaque::submoduloId(), 'view'),
+        );
 
         return $this->pestana($temporada, $entityId, $periodo, $sinOrigen, $datos, $fechas);
     }

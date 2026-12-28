@@ -74,6 +74,26 @@ class SalidaRezagaEmpaque extends Model
         return $atributos;
     }
 
+    /** El submódulo cuyos permisos mandan sobre las salidas de rezaga. */
+    public static function submoduloId(): ?int
+    {
+        return Submodule::query()->where('slug', 'salida-rezaga')->value('id');
+    }
+
+    public static function usuarioPuede(?int $userId, ?int $submoduloId, string $permiso): bool
+    {
+        if (! $submoduloId || ! $userId) {
+            return false;
+        }
+
+        return UserSubmodulePermission::query()
+            ->where('user_id', $userId)
+            ->where('submodule_id', $submoduloId)
+            ->whereHas('permissionType', fn ($q) => $q->where('slug', $permiso))
+            ->where('is_granted', true)
+            ->exists();
+    }
+
     public function temporada() { return $this->belongsTo(Temporada::class); }
     public function entity() { return $this->belongsTo(Entity::class); }
     public function creador() { return $this->belongsTo(User::class, 'created_by'); }

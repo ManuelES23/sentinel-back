@@ -5,10 +5,8 @@ namespace App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque;
 use App\Http\Controllers\Controller;
 use App\Models\SalidaRezagaEmpaque;
 use App\Models\RezagaEmpaque;
-use App\Models\Submodule;
 use App\Models\Temporada;
 use App\Models\TipoCarga;
-use App\Models\UserSubmodulePermission;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -786,19 +784,7 @@ class SalidaRezagaEmpaqueController extends Controller
 
     private function userHasPermission(Request $request, string $permissionSlug): bool
     {
-        $submoduleId = $this->getSubmoduleId();
-        $userId = $request->user()?->id;
-
-        if (!$submoduleId || !$userId) {
-            return false;
-        }
-
-        return UserSubmodulePermission::query()
-            ->where('user_id', $userId)
-            ->where('submodule_id', $submoduleId)
-            ->whereHas('permissionType', fn($q) => $q->where('slug', $permissionSlug))
-            ->where('is_granted', true)
-            ->exists();
+        return SalidaRezagaEmpaque::usuarioPuede($request->user()?->id, $this->getSubmoduleId(), $permissionSlug);
     }
 
     private function maskSensitiveReviewFields($salidas, Request $request): void
@@ -835,9 +821,7 @@ class SalidaRezagaEmpaqueController extends Controller
             return $this->submoduleId;
         }
 
-        $this->submoduleId = Submodule::query()
-            ->where('slug', 'salida-rezaga')
-            ->value('id');
+        $this->submoduleId = SalidaRezagaEmpaque::submoduloId();
 
         return $this->submoduleId;
     }

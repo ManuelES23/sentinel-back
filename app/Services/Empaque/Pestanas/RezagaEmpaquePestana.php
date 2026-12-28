@@ -30,7 +30,7 @@ class RezagaEmpaquePestana
     /**
      * @return array{periodo: array, sin_origen: ?array{kg: float, bins: int}, datos: array}
      */
-    public function de(Temporada $t, ?int $entityId, PeriodoEmpaque $p, OrigenEmpaque $origen): array
+    public function de(Temporada $t, ?int $entityId, PeriodoEmpaque $p, OrigenEmpaque $origen, bool $conLista): array
     {
         $todas = $this->generada->filas($t->id, $entityId, null, null);
         $suyas = $todas->filter(fn (object $f) => $origen->proceso($f->proceso_id));
@@ -58,7 +58,8 @@ class RezagaEmpaquePestana
                 'por_dia' => $this->porDia($delPeriodo),
                 'salidas_por_dia' => $this->salidasPorDia($salidas),
                 'productores' => $this->productores($delPeriodo, $recibidasPeriodo),
-                'lista' => $salidas
+                // Sin permiso va en null, que no es lo mismo que no tener salidas.
+                'lista' => ! $conLista ? null : $salidas
                     ->sort(fn (array $a, array $b) => [$b['fecha'], $b['id']] <=> [$a['fecha'], $a['id']])
                     ->values()
                     ->all(),
