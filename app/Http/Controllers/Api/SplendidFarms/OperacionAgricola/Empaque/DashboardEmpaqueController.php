@@ -11,6 +11,7 @@ use App\Models\RecepcionEmpaque;
 use App\Models\RezagaEmpaque;
 use App\Models\SalidaRezagaEmpaque;
 use App\Models\Temporada;
+use App\Services\Empaque\RezagaGenerada;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -151,40 +152,20 @@ class DashboardEmpaqueController extends Controller
         $rezBase = RezagaEmpaque::query();
         $applyBase($rezBase);
 
-        $rezPeriodo = (clone $rezBase);
-        $applyRange($rezPeriodo, 'fecha');
-        $rezPeriodo = $rezPeriodo
-            ->selectRaw('COALESCE(SUM(cantidad_kg),0) as generada_kg')
-            ->first();
+        // Generada = lo que queda + lo que ya salió de las rezagas del período.
+        $rezGenerada = app(RezagaGenerada::class)->de((int) $temporadaId, $entityId ? (int) $entityId : null, $from, $to);
 
         $rezDisponible = (clone $rezBase)
             ->where('status', 'pendiente')
             ->selectRaw('COALESCE(SUM(cantidad_kg),0) as disponible_kg')
             ->first();
 
-        // En bins: disponible = bins que quedan en rezaga pendiente; generada = los que
-        // quedan (de cualquier status) más los ya vendidos de las rezagas del período.
+        // En bins: disponible = bins que quedan en rezaga pendiente.
         $rezBinsDisponible = 0;
-        $rezBinsGenerada = 0;
         if ($enBins) {
             $rezBinsDisponible = (int) (clone $rezBase)
                 ->where('status', 'pendiente')
                 ->sum('cantidad_bins');
-
-            $rezBinsPeriodo = (clone $rezBase);
-            $applyRange($rezBinsPeriodo, 'fecha');
-            $rezBinsRestantes = (int) $rezBinsPeriodo->sum('cantidad_bins');
-
-            $rezBinsVendidos = DB::table('venta_rezaga_empaque_detalles as d')
-                ->join('rezaga_empaque as r', 'r.id', '=', 'd.rezaga_id')
-                ->whereNull('r.deleted_at')
-                ->where('r.temporada_id', $temporadaId)
-                ->when($entityId, fn ($q) => $q->where('r.entity_id', $entityId))
-                ->when($from, fn ($q) => $q->whereDate('r.fecha', '>=', $from))
-                ->when($to, fn ($q) => $q->whereDate('r.fecha', '<=', $to))
-                ->sum('d.bins');
-
-            $rezBinsGenerada = $rezBinsRestantes + (int) $rezBinsVendidos;
         }
 
         // ── Salida Rezaga ──────────────────────────────────────────────────
@@ -218,7 +199,7 @@ class DashboardEmpaqueController extends Controller
 
         $kgRecibido  = floatval($recPeriodo->kg ?? 0);
         $kgProducido = floatval($prodPeriodoPallets->kg ?? 0);
-        $kgRezaga    = floatval($rezPeriodo->generada_kg ?? 0);
+        $kgRezaga    = $rezGenerada['kg'];
 
         $yieldPct  = $kgRecibido > 0 ? round($kgProducido / $kgRecibido * 100, 2) : null;
         $rezagaPct = $kgRecibido > 0 ? round($kgRezaga    / $kgRecibido * 100, 2) : null;
@@ -421,9 +402,9 @@ class DashboardEmpaqueController extends Controller
                         'manifiestos' => intval($embPeriodo->manifiestos ?? 0),
                     ],
                     'rezaga' => [
-                        'generada_kg'   => round(floatval($rezPeriodo->generada_kg ?? 0), 1),
+                        'generada_kg'   => round($rezGenerada['kg'], 1),
                         'disponible_kg' => round(floatval($rezDisponible->disponible_kg ?? 0), 1),
-                        ...($enBins ? ['generada_bins' => $rezBinsGenerada, 'disponible_bins' => $rezBinsDisponible] : []),
+                        ...($enBins ? ['generada_bins' => $rezGenerada['bins'], 'disponible_bins' => $rezBinsDisponible] : []),
                     ],
                     'salida_rezaga' => [
                         'kg'    => round(floatval($salidaPeriodo->kg ?? 0), 1),
