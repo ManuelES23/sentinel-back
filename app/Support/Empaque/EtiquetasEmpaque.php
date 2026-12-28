@@ -9,6 +9,8 @@ final class EtiquetasEmpaque
 
     public const SIN_PRESENTACION = 'Sin presentación';
 
+    public const SIN_ETIQUETA = 'Sin etiqueta';
+
     /** Sin el prefijo «Calibre», «8 x 6» → «8×6» y solo la primera letra en mayúscula. */
     public static function calibre(?string $v): string
     {
@@ -28,6 +30,18 @@ final class EtiquetasEmpaque
         $v = self::limpiar($v);
 
         return $v === '' ? self::SIN_PRESENTACION : $v;
+    }
+
+    /** La primera que no esté vacía (etiqueta y, si no, marca). */
+    public static function etiqueta(?string ...$textos): string
+    {
+        foreach ($textos as $texto) {
+            if (($v = self::limpiar($texto)) !== '') {
+                return $v;
+            }
+        }
+
+        return self::SIN_ETIQUETA;
     }
 
     /** Llave para agrupar etiquetas sin distinguir mayúsculas. */

@@ -4,6 +4,7 @@ namespace App\Services\Empaque;
 
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -20,6 +21,51 @@ final class PeriodoEmpaque
         public readonly bool $ultimoMovimiento = false,
         public readonly ?array $comparado = null,
     ) {
+    }
+
+    /**
+     * Como viaja en el JSON: siempre con fechas; en `temporada`, las del primer y último
+     * de los días con movimiento (`$fechas`, Y-m-d).
+     */
+    public function aArreglo(Collection $fechas): array
+    {
+        $hoy = Carbon::today()->toDateString();
+
+        return [
+            'clave' => $this->clave,
+            'desde' => $this->desde ?? $fechas->min() ?? $hoy,
+            'hasta' => $this->hasta ?? $fechas->max() ?? $hoy,
+            'ultimo_movimiento' => $this->ultimoMovimiento,
+            'comparado' => $this->comparado,
+        ];
+    }
+
+    /**
+     * `aArreglo` para quien no tiene ya leída la temporada: cuenta recepciones, producción y
+     * cajas embarcadas, como Ejecutivo. Solo consulta si al periodo le faltan fechas; quien ya
+     * leyó los pallets de la temporada los pasa en `$partes`. En `$otras`, las fechas (Y-m-d) de
+     * lo propio de una pestaña.
+     */
+    public function aArregloDeTemporada(int $temporadaId, ?int $entityId, ?PartesDePallets $partes = null, ?Collection $otras = null): array
+    {
+        if ($this->desde !== null && $this->hasta !== null) {
+            return $this->aArreglo(collect());
+        }
+
+        $fechas = fn (string $tabla, string $columna): Collection => DB::table($tabla)
+            ->whereNull('deleted_at')
+            ->where('temporada_id', $temporadaId)
+            ->when($entityId, fn ($q) => $q->where('entity_id', $entityId))
+            ->distinct()
+            ->pluck($columna)
+            ->map(fn (string $f) => substr($f, 0, 10));
+
+        return $this->aArreglo($fechas('recepciones_empaque', 'fecha_recepcion')
+            ->merge($fechas('produccion_empaque', 'fecha_produccion'))
+            ->merge(($partes ?? PartesDePallets::deTemporada($temporadaId))
+                ->embarcadas($entityId, $this->desde, $this->hasta)
+                ->pluck('fecha'))
+            ->merge($otras ?? []));
     }
 
     /** `$desde` y `$hasta` nulos = sin límite (`temporada`). */
