@@ -7,6 +7,7 @@ use App\Models\Etapa;
 use App\Models\Temporada;
 use App\Services\Cosecha\ConsultasCosecha;
 use App\Services\Cosecha\EmpaqueEnVivo;
+use App\Support\Empaque\RepartoEnteros;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -250,7 +251,7 @@ class DashboardCosechaController extends Controller
                 continue; // pallet de un proceso borrado
             }
             $campo = $e->tipo_venta === 'exportacion' ? 'cajas_exportacion' : 'cajas_nacional';
-            $reparto = $this->repartir((int) $e->cajas, $pallet['total'], array_column($pallet['partes'], 1));
+            $reparto = RepartoEnteros::repartir((int) $e->cajas, $pallet['total'], array_column($pallet['partes'], 1));
             foreach ($pallet['partes'] as $i => [$etapaId]) {
                 if ($reparto[$i] <= 0) {
                     continue;
@@ -289,43 +290,6 @@ class DashboardCosechaController extends Controller
             ->orderBy('d.produccion_id')
             ->orderBy('e.tipo_venta')
             ->get();
-    }
-
-    /**
-     * Reparte $cantidad cajas en enteros proporcionales a $partes (resto mayor), sobre
-     * una base de $total cajas: si las partes suman menos que el pallet (un renglón de
-     * un proceso borrado), lo que le tocaba a ese renglón no se asigna a nadie.
-     *
-     * @param  int[]  $partes
-     * @return int[] con las mismas llaves que $partes
-     */
-    private function repartir(int $cantidad, int $total, array $partes): array
-    {
-        $suma = array_sum($partes);
-        $base = max($total, $suma);
-        if ($base <= 0) {
-            return array_map(fn () => 0, $partes);
-        }
-
-        $asignable = (int) round($cantidad * $suma / $base);
-        $enteros = [];
-        $restos = [];
-        foreach ($partes as $i => $parte) {
-            $exacto = $suma > 0 ? $asignable * $parte / $suma : 0;
-            $enteros[$i] = (int) floor($exacto);
-            $restos[$i] = $exacto - $enteros[$i];
-        }
-        arsort($restos);
-        $falta = $asignable - array_sum($enteros);
-        foreach (array_keys($restos) as $i) {
-            if ($falta <= 0) {
-                break;
-            }
-            $enteros[$i]++;
-            $falta--;
-        }
-
-        return $enteros;
     }
 
     /** Arma la fila de una etapa con el formato de la respuesta. */
