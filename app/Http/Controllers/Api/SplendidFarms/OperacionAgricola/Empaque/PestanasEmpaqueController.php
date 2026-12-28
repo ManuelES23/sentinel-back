@@ -7,6 +7,7 @@ use App\Models\Temporada;
 use App\Services\Empaque\OrigenEmpaque;
 use App\Services\Empaque\PeriodoEmpaque;
 use App\Services\Empaque\Pestanas\EntradaEmpaque;
+use App\Services\Empaque\Pestanas\ProduccionEmpaque;
 use App\Support\Empaque\ModoEmpaque;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,14 +23,29 @@ class PestanasEmpaqueController extends Controller
         return $this->pestana($temporada, $entityId, $periodo, null, $entrada->de($temporada, $entityId, $periodo, $origen));
     }
 
-    /** Lo que llevan todas las pestañas, más lo propio de cada una. */
-    private function pestana(Temporada $t, ?int $entityId, PeriodoEmpaque $p, mixed $sinOrigen, array $datos): JsonResponse
+    public function produccion(Request $request, ProduccionEmpaque $produccion): JsonResponse
     {
+        [$temporada, $entityId, $periodo, $origen] = $this->filtros($request);
+        ['periodo' => $fechas, 'sin_origen' => $sinOrigen, 'datos' => $datos] = $produccion->de($temporada, $entityId, $periodo, $origen);
+
+        return $this->pestana($temporada, $entityId, $periodo, $sinOrigen, $datos, $fechas);
+    }
+
+    /** Lo que llevan todas las pestañas, más lo propio de cada una. */
+    private function pestana(
+        Temporada $t,
+        ?int $entityId,
+        PeriodoEmpaque $p,
+        mixed $sinOrigen,
+        array $datos,
+        ?array $periodo = null,
+    ): JsonResponse {
         return response()->json([
             'success' => true,
             'data' => [
                 'modo' => ModoEmpaque::de($t, $entityId),
-                'periodo' => $p->aArregloDeTemporada($t->id, $entityId),
+                // Quien ya leyó la temporada manda sus fechas y se ahorra leerla otra vez.
+                'periodo' => $periodo ?? $p->aArregloDeTemporada($t->id, $entityId),
                 'opciones' => OrigenEmpaque::opciones($t->id, $entityId),
                 'sin_origen' => $sinOrigen,
             ] + $datos,

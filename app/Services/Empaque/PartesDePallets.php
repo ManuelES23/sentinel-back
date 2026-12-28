@@ -15,9 +15,10 @@ use Illuminate\Support\Facades\DB;
  * cuarto frío y lo embarcado, así una caja no cambia de celda entre medidas.
  *
  * Cada fila trae `produccion_id`, `fecha` (Y-m-d), `presentacion`, `calibre`, `variedad`,
- * `productor_id`, `productor`, `proceso_id`, `cajas`, `kg_catalogo` y `kg`; las de `embarcadas`,
- * además, `embarque_id` y `destino`. `proceso_id` es el del renglón (o el del pallet, si no tiene
- * renglones o le faltan cajas); las copiadas del embarque no lo tienen.
+ * `productor_id`, `productor`, `proceso_id`, `etiqueta`, `cajas`, `kg_catalogo` y `kg`; las de
+ * `embarcadas`, además, `embarque_id` y `destino`. `proceso_id` es el del renglón (o el del pallet,
+ * si no tiene renglones o le faltan cajas); las copiadas del embarque no lo tienen, ni `etiqueta`.
+ * `etiqueta` es la etiqueta o marca del renglón y, si no trae, la del pallet.
  */
 class PartesDePallets
 {
@@ -41,7 +42,7 @@ class PartesDePallets
             ->whereNull('p.deleted_at')
             ->get([
                 'p.id', 'p.entity_id', 'p.proceso_id', 'p.fecha_produccion', 'p.total_cajas', 'p.peso_neto_kg',
-                'p.peso_bascula_kg', 'p.presentacion', 'p.calibre', 'p.is_cola', 'p.en_cuarto_frio', 'p.status',
+                'p.peso_bascula_kg', 'p.presentacion', 'p.calibre', 'p.etiqueta', 'p.marca', 'p.is_cola', 'p.en_cuarto_frio', 'p.status',
                 'v.nombre as variedad',
             ]);
 
@@ -50,7 +51,7 @@ class PartesDePallets
             ->where('p.temporada_id', $temporadaId)
             ->whereNull('p.deleted_at')
             ->orderBy('d.numero_entrada')
-            ->get(['d.produccion_id', 'd.proceso_id', 'd.total_cajas', 'd.peso_neto_kg', 'd.presentacion', 'd.calibre']);
+            ->get(['d.produccion_id', 'd.proceso_id', 'd.total_cajas', 'd.peso_neto_kg', 'd.presentacion', 'd.calibre', 'd.etiqueta', 'd.marca']);
 
         $procesos = self::procesos($pallets->pluck('proceso_id')->merge($renglones->pluck('proceso_id')));
         $porPallet = $renglones->groupBy('produccion_id');
@@ -202,6 +203,7 @@ class PartesDePallets
             'proceso_id' => $r->proceso_id,
             'presentacion' => trim((string) $r->presentacion) !== '' ? $r->presentacion : $pallet->presentacion,
             'calibre' => trim((string) $r->calibre) !== '' ? $r->calibre : $pallet->calibre,
+            'etiqueta' => EtiquetasEmpaque::etiqueta($r->etiqueta, $r->marca, $pallet->etiqueta, $pallet->marca),
             'cajas' => max(0, (int) $r->total_cajas),
             // Peso de catálogo de sus cajas: un mismo pallet puede juntar cajas de distinto tamaño.
             'kg_por_caja' => $r->peso_neto_kg > 0 && $r->total_cajas > 0 ? $r->peso_neto_kg / $r->total_cajas : null,
@@ -213,6 +215,7 @@ class PartesDePallets
                 'proceso_id' => $pallet->proceso_id,
                 'presentacion' => $pallet->presentacion,
                 'calibre' => $pallet->calibre,
+                'etiqueta' => EtiquetasEmpaque::etiqueta($pallet->etiqueta, $pallet->marca),
                 'cajas' => $total - $suma,
                 'kg_por_caja' => null,
             ];
@@ -236,6 +239,7 @@ class PartesDePallets
                 'variedad' => $pallet->variedad ?: ($proceso->variedad ?? null) ?: self::SIN_VARIEDAD,
                 'productor_id' => isset($proceso->productor_id) ? (int) $proceso->productor_id : null,
                 'productor' => $productor !== '' ? $productor : self::SIN_PRODUCTOR,
+                'etiqueta' => $cruda['etiqueta'],
                 'cajas' => $cajas[$i],
                 'kg_por_caja' => $cruda['kg_por_caja'],
             ];
