@@ -92,12 +92,16 @@ class SalidaRezagaEmpaque extends Model
 
     public function getRevisionEstadoAttribute(): string
     {
-        if (is_null($this->revision_kilos_ok) || is_null($this->revision_importe_ok)) {
+        return self::estadoRevision($this->revision_kilos_ok, $this->revision_importe_ok);
+    }
+
+    /** El estado que resume las dos revisiones; también para quien lee la tabla sin modelo. */
+    public static function estadoRevision(mixed $kilosOk, mixed $importeOk): string
+    {
+        if (is_null($kilosOk) || is_null($importeOk)) {
             return 'sin_revisar';
         }
 
-        return $this->revision_kilos_ok && $this->revision_importe_ok
-            ? 'ok'
-            : 'con_diferencias';
+        return $kilosOk && $importeOk ? 'ok' : 'con_diferencias';
     }
 }

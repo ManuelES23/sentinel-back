@@ -9,6 +9,7 @@ use App\Services\Empaque\PeriodoEmpaque;
 use App\Services\Empaque\Pestanas\EmbarquesEmpaque;
 use App\Services\Empaque\Pestanas\EntradaEmpaque;
 use App\Services\Empaque\Pestanas\ProduccionEmpaque;
+use App\Services\Empaque\Pestanas\RezagaEmpaquePestana;
 use App\Support\Empaque\ModoEmpaque;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -38,6 +39,14 @@ class PestanasEmpaqueController extends Controller
         ['periodo' => $fechas, 'sin_origen' => $sinOrigen, 'datos' => $datos] = $embarques->de($temporada, $entityId, $periodo, $origen);
 
         return $this->pestana($temporada, $entityId, $periodo, $sinOrigen, $datos, $fechas);
+    }
+
+    public function rezaga(Request $request, RezagaEmpaquePestana $rezaga): JsonResponse
+    {
+        [$temporada, $entityId, $periodo, $origen] = $this->filtros($request);
+        ['sin_origen' => $sinOrigen, 'datos' => $datos] = $rezaga->de($temporada, $entityId, $periodo, $origen);
+
+        return $this->pestana($temporada, $entityId, $periodo, $sinOrigen, $datos);
     }
 
     /** Lo que llevan todas las pestañas, más lo propio de cada una. */
