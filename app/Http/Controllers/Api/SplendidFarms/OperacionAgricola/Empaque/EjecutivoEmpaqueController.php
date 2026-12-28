@@ -13,6 +13,35 @@ class EjecutivoEmpaqueController extends Controller
 {
     public function ejecutivo(Request $request, EjecutivoEmpaque $ejecutivo): JsonResponse
     {
+        [$temporada, $entityId, $periodo] = $this->filtros($request);
+
+        return response()->json([
+            'success' => true,
+            'data' => $ejecutivo->resumen($temporada, $entityId, $periodo),
+        ]);
+    }
+
+    public function detalle(Request $request, EjecutivoEmpaque $ejecutivo): JsonResponse
+    {
+        $pedido = $request->validate([
+            'campo' => 'required|in:dia,productor,presentacion,calibre',
+            'valor' => ['required', 'string', ...match ($request->query('campo')) {
+                'dia' => ['date_format:Y-m-d'],
+                'productor' => ['regex:/^(sin|[0-9]+)$/'],
+                default => [],
+            }],
+        ]);
+        [$temporada, $entityId, $periodo] = $this->filtros($request);
+
+        return response()->json([
+            'success' => true,
+            'data' => $ejecutivo->detalle($temporada, $entityId, $periodo, $pedido['campo'], $pedido['valor']),
+        ]);
+    }
+
+    /** @return array{0: Temporada, 1: ?int, 2: PeriodoEmpaque} */
+    private function filtros(Request $request): array
+    {
         $datos = $request->validate([
             'temporada_id' => 'required|integer|exists:temporadas,id',
             'entity_id' => 'nullable|integer|exists:entities,id',
@@ -31,9 +60,6 @@ class EjecutivoEmpaqueController extends Controller
             $entityId,
         );
 
-        return response()->json([
-            'success' => true,
-            'data' => $ejecutivo->resumen($temporada, $entityId, $periodo),
-        ]);
+        return [$temporada, $entityId, $periodo];
     }
 }

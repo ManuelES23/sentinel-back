@@ -129,6 +129,35 @@ class PartesDePallets
         return collect($filas);
     }
 
+    /**
+     * A cada fila de `producidas` le anota cuántas de sus cajas ya se embarcaron en
+     * `exportacion` y en `nacional`, sin importar la fecha ni el empaque que las cargó.
+     * El total del pallet se reparte entre sus partes, así nunca se pasan de sus cajas.
+     *
+     * @param  Collection<int, object>  $producidas  pallets completos, con todas sus partes
+     */
+    public function conDestinos(Collection $producidas): Collection
+    {
+        $porPallet = $this->embarques->groupBy('produccion_id');
+
+        return $producidas->groupBy('produccion_id')->flatMap(function (Collection $filas, int $id) use ($porPallet) {
+            $suyos = $porPallet->get($id, collect());
+            $partes = $filas->pluck('cajas')->all();
+            $total = array_sum($partes);
+            $exportacion = min($total, (int) $suyos->where('tipo_venta', 'exportacion')->sum('cajas'));
+            $nacional = min($total - $exportacion, (int) $suyos->where('tipo_venta', '!==', 'exportacion')->sum('cajas'));
+
+            $deExportacion = RepartoEnteros::repartir($exportacion, $total, $partes);
+            $libres = array_map(fn (int $cajas, int $fuera) => $cajas - $fuera, $partes, $deExportacion);
+            $deNacional = RepartoEnteros::repartir($nacional, $total - $exportacion, $libres);
+
+            return $filas->values()->map(fn (object $f, int $i) => (object) ((array) $f + [
+                'exportacion' => $deExportacion[$i],
+                'nacional' => $deNacional[$i],
+            ]));
+        });
+    }
+
     private function delPallet(callable $filtro): Collection
     {
         $filas = [];

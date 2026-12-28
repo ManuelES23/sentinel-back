@@ -10,6 +10,7 @@ use App\Support\Empaque\ModoEmpaque;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * El dashboard ejecutivo de empaque, contado en cajas. Lee una sola vez la temporada
@@ -93,6 +94,115 @@ class EjecutivoEmpaque
             'calidad' => $this->calidad($t->id, $entityId, $p),
             'kilos' => $this->kilos($delPeriodo, $producidas),
         ];
+    }
+
+    /**
+     * Lo que abre una celda, un día o un productor. Sale de las mismas filas que el
+     * resumen, así su total es el de la celda tocada. `dia` y `productor` traen sus
+     * datos completos (ese día; toda la temporada); `presentacion` y `calibre`, los del
+     * periodo sobre lo producido.
+     */
+    public function detalle(Temporada $t, ?int $entityId, PeriodoEmpaque $p, string $campo, string $valor): array
+    {
+        $partes = PartesDePallets::deTemporada($t->id);
+        $recepciones = $this->recepciones($t->id, $entityId);
+        $pctTotal = $entro = $rendimiento = $recibido = null;
+
+        if ($campo === 'dia') {
+            $desde = $hasta = $valor;
+            $filas = $partes->conDestinos($partes->producidas($entityId, $valor, $valor));
+            $recibido = $this->entre($recepciones, $valor, $valor);
+            $titulo = Str::ucfirst(Carbon::parse($valor)->locale('es')->isoFormat('dddd, D [de] MMMM'));
+        } elseif ($campo === 'productor') {
+            $id = $valor === 'sin' ? null : (int) $valor;
+            $filas = $partes->conDestinos($partes->producidas($entityId, null, null))->whereStrict('productor_id', $id);
+            $recibido = $recepciones->whereStrict('productor_id', $id);
+            $titulo = $this->nombreProductor($id, $filas);
+            ['desde' => $desde, 'hasta' => $hasta] = $this->periodo(
+                PeriodoEmpaque::resolver('temporada', null, null, $t->id, $entityId),
+                $recepciones,
+                $this->produccionPorDia($t->id, $entityId),
+                $partes->embarcadas($entityId, null, null),
+            );
+        } else {
+            $etiqueta = $campo === 'calibre'
+                ? EtiquetasEmpaque::calibre($valor)
+                : EtiquetasEmpaque::presentacion($valor);
+            $clave = EtiquetasEmpaque::clave($etiqueta);
+            $todas = $partes->conDestinos($partes->producidas($entityId, $p->desde, $p->hasta));
+            $filas = $todas->filter(fn (object $f) => EtiquetasEmpaque::clave($f->$campo) === $clave);
+            $titulo = $this->agrupar($filas, $campo)[0]['nombre'] ?? $etiqueta;
+            $pctTotal = $this->entre2($filas->sum('cajas') * 100, $todas->sum('cajas'));
+            ['desde' => $desde, 'hasta' => $hasta] = $this->periodo(
+                $p,
+                $recepciones,
+                $this->produccionPorDia($t->id, $entityId),
+                $partes->embarcadas($entityId, $p->desde, $p->hasta),
+            );
+        }
+
+        $cajas = $filas->sum('cajas');
+        if ($recibido !== null) {
+            $entro = $this->entro(ModoEmpaque::de($t, $entityId), $recibido);
+            $rendimiento = $filas->isEmpty() ? null : $this->entre2($cajas, $entro);
+        }
+
+        $exportacion = $filas->sum('exportacion');
+        $nacional = $filas->sum('nacional');
+
+        return [
+            'campo' => $campo,
+            'titulo' => $titulo,
+            'desde' => $desde,
+            'hasta' => $hasta,
+            'cajas' => $cajas,
+            'pct_total' => $pctTotal,
+            'entro' => $entro,
+            'rendimiento' => $rendimiento,
+            'desglose' => [
+                'presentaciones' => $this->agrupar($filas, 'presentacion'),
+                'calibres' => $this->agrupar($filas, 'calibre'),
+                'productores' => $this->agrupar($filas, 'productor', 'productor_id'),
+                'destinos' => $this->porCajas(collect([
+                    ['nombre' => 'Exportación', 'cajas' => $exportacion],
+                    ['nombre' => 'Nacional', 'cajas' => $nacional],
+                    ['nombre' => 'Por embarcar', 'cajas' => $cajas - $exportacion - $nacional],
+                ])->where('cajas', '>', 0)),
+            ],
+        ];
+    }
+
+    /**
+     * Cajas por etiqueta (sin distinguir mayúsculas, con la escritura que lleva más) o,
+     * con `$llave`, por ese id.
+     *
+     * @return array<int, array{nombre: string, cajas: int}>
+     */
+    private function agrupar(Collection $filas, string $campo, ?string $llave = null): array
+    {
+        return $this->porCajas($filas
+            ->groupBy(fn (object $f) => $llave ? ($f->$llave ?? 0) : EtiquetasEmpaque::clave($f->$campo))
+            ->map(fn (Collection $g) => [
+                'nombre' => (string) $g->groupBy($campo)->map->sum('cajas')->sortDesc()->keys()->first(),
+                'cajas' => $g->sum('cajas'),
+            ]));
+    }
+
+    private function porCajas(Collection $lista): array
+    {
+        return $lista
+            ->sort(fn (array $a, array $b) => $b['cajas'] <=> $a['cajas'] ?: strnatcasecmp($a['nombre'], $b['nombre']))
+            ->values()
+            ->all();
+    }
+
+    private function nombreProductor(?int $id, Collection $filas): string
+    {
+        $productor = $id === null ? null : DB::table('productores')->where('id', $id)->first(['nombre', 'apellido']);
+
+        return $productor === null
+            ? ($filas->first()->productor ?? 'Sin productor')
+            : trim($productor->nombre.' '.$productor->apellido);
     }
 
     /** Recepciones de la temporada; `kilos` son los de báscula donde la hay. */

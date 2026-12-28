@@ -1483,3 +1483,25 @@ Spec `docs/superpowers/specs/2026-12-26-combustible-estacion-design.md` del repo
 - **Mes en que cuenta** (`cuenta`, decisión del usuario 2026-12-27): cuando ABCSoft ya tenía capturados (`FECHACAPTURA`) todos los abonos que la liquidan; es rutina capturarlos a principios del mes siguiente. `pago` es la fecha real y de ella salen los días de atraso. Las notas hasta `cuenta` bajan la base; las posteriores son descuento.
 - Sin vendedor, con uno borrado del catálogo o en `sin_comision`: `tramo = null`; sí cuenta para cobranza.
 - **Permiso** `ver` de `ventas/comisiones/comisiones`, aparte de los otros dos.
+
+## Empaque · Dashboard ejecutivo en cajas (2026-12-27)
+
+Spec: `docs/superpowers/specs/2026-12-27-dashboard-empaque-cajas-design.md` (repo externo). Las reglas viven en `Services\Empaque\EjecutivoEmpaque` (con `PartesDePallets`, `PeriodoEmpaque`, `RezagaGenerada`, `Support\Empaque\{ModoEmpaque,EtiquetasEmpaque,RepartoEnteros}`), no en el controlador.
+
+### Rutas (bajo `splendidfarms/operacion-agricola/empaque`, mismo acceso que `dashboard/kpis`)
+- `GET dashboard/ejecutivo`: `temporada_id`, `entity_id`, `periodo` (`hoy|7d|temporada|personalizado`; por omisión `hoy`), `from`/`to` (solo `personalizado`). Devuelve `modo`, `periodo`, `linea`, `rendimiento`, `matriz`, `calibres`, `presentaciones`, `por_dia`, `productores`, `rezaga`, `calidad`, `kilos`.
+- `GET dashboard/ejecutivo/detalle`: los mismos más `campo` (`dia|productor|presentacion|calibre`) y `valor` (`Y-m-d`; id o `sin`; la etiqueta). Devuelve `{campo, titulo, desde, hasta, cajas, pct_total, entro, rendimiento, desglose: {presentaciones, calibres, productores, destinos}}`, cada lista `[{nombre, cajas}]` por cajas desc y sumando `cajas`. `dia` usa ese día y `productor` toda la temporada (traen `entro` y `rendimiento`; `pct_total` null); `presentacion` y `calibre` usan el periodo sobre lo producido (traen `pct_total`; `entro` y `rendimiento` null). Un valor sin datos da 200 con ceros.
+- Las listas llevan su valor adentro, nunca como llave (`fetchAPI` convierte las llaves a camelCase).
+
+### Reglas
+- **Modo** (de toda la temporada, no del periodo): `opera_en_bins` → `bins`; si no, el tipo de carga con más recepciones (≤ 1 kg → `kilos`, se muestran toneladas; nombre «Bin…» → `bins`; otro → `cajas_campo`); sin recepciones, `cajas_campo` si el cultivo es mango y `bins` si no. Entró = Σ `cantidad_recibida`.
+- **Producidas**: Σ `total_cajas` por `fecha_produccion`, sin borrados ni colas (`is_cola`; las colas se avisan aparte). Con renglones en `produccion_empaque_detalles` (sea o no mixto), presentación, calibre y productor salen de ellos; un campo vacío toma el del pallet; si suman menos que el pallet la diferencia va con sus datos, si suman más se reparten en proporción. Sin proceso → «Sin productor» (las cajas sí cuentan).
+- **Cuarto frío**: foto actual (`en_cuarto_frio`, status distinto de `embarcado`/`eliminado`). **Embarcadas**: renglones de embarques no borrados ni cancelados, por `fecha_embarque`; con empaque, por `COALESCE(d.entity_id, e.entity_id)`; exportación o nacional según `tipo_venta`. Las tres medidas se reparten igual.
+- **Destinos del detalle**: lo ya embarcado de cada pallet (cualquier fecha y empaque, tope en sus cajas) repartido entre sus partes; el resto es «Por embarcar». No se usa el destino planeado.
+- **Rendimiento** = cajas ÷ entró; sin recepción o sin cajas, null.
+- **Etiquetas**: calibre sin prefijo «Calibre», «8 x 6» → «8×6», agrupado sin distinguir mayúsculas; presentación por su texto recortado. Se comparan como texto estricto («8»≠«08», «10»≠«10.0»).
+- **Rezaga generada** = `cantidad_kg` + `venta_rezaga_empaque_detalles.peso_kg` por la fecha de la rezaga (bins igual); el desecho ya está en esos renglones. % sobre kilos recibidos (báscula primero). Temporada con menos de 1 % (`REZAGA_MINIMA`) → `capturada: false`. `dashboard/kpis` usa la misma generada.
+- **Periodos**: «Hoy» en la zona de la aplicación; sin movimiento, el último día que lo hubo. Hoy compara contra el día anterior con producción y 7 días contra los 7 previos; temporada y personalizado no comparan.
+
+### Despliegue
+`git pull` y `php artisan optimize:clear` en el back, **antes** de que Netlify publique el front. Sin migraciones ni permisos nuevos.
