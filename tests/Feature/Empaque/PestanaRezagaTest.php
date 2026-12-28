@@ -84,7 +84,8 @@ class PestanaRezagaTest extends TestCase
         $juan = $this->crearProcesoBins(10);
         $vieja = $this->crearRezagaBins($juan, ['fecha' => '2026-02-01', 'cantidad_bins' => 1, 'cantidad_kg' => 150]);
         $this->crearRezagaBins($this->procesoDeMaria(), ['subtipo_rezaga' => 'producto', 'fecha' => '2026-02-09', 'cantidad_bins' => 2, 'cantidad_kg' => 300.25]);
-        $this->salida([], [$vieja, 50, 1, 100]);
+        // El día de la venta ya tiene movimiento: si no, `periodo` sería más ancho que el de Ejecutivo.
+        $this->salida(['fecha_venta' => '2026-02-01'], [$vieja, 50, 1, 100]);
 
         foreach (['hoy', '7d', 'temporada'] as $periodo) {
             $d = $this->rezaga(['periodo' => $periodo]);
@@ -158,6 +159,39 @@ class PestanaRezagaTest extends TestCase
         $this->assertEquals(30, $dia['salidas']['desecho']['kg']);
         $this->assertNull($dia['salidas']['ticket_promedio']);
         $this->assertCount(1, $dia['lista']);
+    }
+
+    public function test_salida_cancelada_no_cuenta(): void
+    {
+        $r = $this->crearRezagaBins($this->crearProcesoBins(10));
+        $this->salida(['fecha_venta' => '2026-02-03'], [$r, 100, 1, 300]);
+        $this->salida(['fecha_venta' => '2026-02-04', 'status' => 'cancelada'], [$r, 999, 9, 999]);
+
+        foreach ([[], ['productor_id' => $this->productorPrincipal->id]] as $filtro) {
+            $d = $this->rezaga($filtro);
+
+            $this->assertEquals(['kg' => 100, 'bins' => 1, 'n' => 1], $d['salidas']['venta']);
+            $this->assertEquals(300, $d['salidas']['monto']);
+            $this->assertEquals(300, $d['salidas']['ticket_promedio']);
+            $this->assertSame(['2026-02-03'], array_column($d['salidas_por_dia'], 'fecha'));
+            $this->assertCount(1, $d['lista']);
+        }
+    }
+
+    public function test_periodo_de_temporada_cubre_las_salidas(): void
+    {
+        $r = $this->crearRezagaBins($this->crearProcesoBins(10));
+        $this->salida(['fecha_venta' => '2025-12-01'], [$r, 10, 1, 30]);
+        $this->salida(['fecha_venta' => '2026-03-15'], [$r, 10, 1, 30]);
+        $this->salida(['fecha_venta' => '2026-04-01', 'status' => 'cancelada'], [$r, 10, 1, 30]);
+        $this->salida(['fecha_venta' => '2026-05-01'], [$r, 10, 1, 30])->delete();
+
+        foreach ([[], ['productor_id' => $this->productorSecundario->id]] as $filtro) {
+            $d = $this->rezaga($filtro);
+
+            $this->assertSame('2025-12-01', $d['periodo']['desde']);
+            $this->assertSame('2026-03-15', $d['periodo']['hasta']);
+        }
     }
 
     public function test_almacen_es_lo_que_queda(): void

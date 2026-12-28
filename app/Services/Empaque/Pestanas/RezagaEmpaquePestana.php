@@ -28,7 +28,7 @@ class RezagaEmpaquePestana
     }
 
     /**
-     * @return array{sin_origen: ?array{kg: float, bins: int}, datos: array}
+     * @return array{periodo: array, sin_origen: ?array{kg: float, bins: int}, datos: array}
      */
     public function de(Temporada $t, ?int $entityId, PeriodoEmpaque $p, OrigenEmpaque $origen): array
     {
@@ -41,6 +41,8 @@ class RezagaEmpaquePestana
         $salidas = $this->salidas($t->id, $entityId, $p, $origen);
 
         return [
+            // En `temporada` las fechas cubren también las de las salidas; el origen no las cambia.
+            'periodo' => $p->aArregloDeTemporada($t->id, $entityId, null, $this->fechasDeSalida($t->id, $entityId)),
             'sin_origen' => $this->sinOrigen($this->entre($todas, $p->desde, $p->hasta), $origen),
             'datos' => [
                 'generada' => $this->generadaConPct(
@@ -127,10 +129,7 @@ class RezagaEmpaquePestana
      */
     private function salidas(int $temporadaId, ?int $entityId, PeriodoEmpaque $p, OrigenEmpaque $origen): Collection
     {
-        $vigentes = fn (Builder $q): Builder => $q
-            ->whereNull('v.deleted_at')
-            ->where('v.temporada_id', $temporadaId)
-            ->when($entityId, fn ($q) => $q->where('v.entity_id', $entityId))
+        $vigentes = fn (Builder $q): Builder => $this->vigentes($q, $temporadaId, $entityId)
             ->when($p->desde, fn ($q) => $q->whereDate('v.fecha_venta', '>=', $p->desde))
             ->when($p->hasta, fn ($q) => $q->whereDate('v.fecha_venta', '<=', $p->hasta));
 
@@ -165,6 +164,23 @@ class RezagaEmpaquePestana
                 ];
             })
             ->values();
+    }
+
+    /** Las salidas que cuentan (ni borradas ni canceladas), sobre el alias `v`. */
+    private function vigentes(Builder $q, int $temporadaId, ?int $entityId): Builder
+    {
+        return $q->whereNull('v.deleted_at')
+            ->where('v.status', '<>', 'cancelada')
+            ->where('v.temporada_id', $temporadaId)
+            ->when($entityId, fn ($q) => $q->where('v.entity_id', $entityId));
+    }
+
+    private function fechasDeSalida(int $temporadaId, ?int $entityId): Collection
+    {
+        return $this->vigentes(DB::table('venta_rezaga_empaque as v'), $temporadaId, $entityId)
+            ->distinct()
+            ->pluck('v.fecha_venta')
+            ->map(fn (string $f) => substr($f, 0, 10));
     }
 
     private function totales(Collection $salidas): array

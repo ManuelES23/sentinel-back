@@ -200,7 +200,7 @@ class PestanaProduccionTest extends TestCase
         $this->assertSame(1, $d['cifras']['cuarto_frio_pallets']);
         $this->assertSame(20, array_sum(array_column($d['matriz'], 'producidas')));
         $this->assertSame([['id' => $this->productorSecundario->id, 'nombre' => 'María López', 'cajas' => 20, 'kilos' => 200]], $d['productores']);
-        $this->assertSame(['cajas' => 0], $d['sin_origen']);
+        $this->assertNull($d['sin_origen']);
         // 200 kg en cajas contra los 1000 recibidos de ese lote.
         $this->assertEquals(20, $d['kilos']['aprovechamiento']);
     }

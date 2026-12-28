@@ -41,9 +41,10 @@ class ProduccionEmpaque
         [$colas, $pallets] = $this->entre($registros, $p->desde, $p->hasta)->partition('is_cola');
         $pallets = $this->palletsSuyos($pallets, $producidas, $origen);
 
-        $sinOrigen = $origen->activo()
-            ? ['cajas' => $delPeriodo->reject(fn (object $f) => $origen->tieneOrigen($f->proceso_id))->sum('cajas')]
-            : null;
+        $fuera = $origen->activo()
+            ? $delPeriodo->reject(fn (object $f) => $origen->tieneOrigen($f->proceso_id))->sum('cajas')
+            : 0;
+        $sinOrigen = $fuera ? ['cajas' => $fuera] : null;
 
         [$matriz, $calibres, $presentaciones] = MatrizCalibres::armar($producidas, $cuartoFrio, collect());
 

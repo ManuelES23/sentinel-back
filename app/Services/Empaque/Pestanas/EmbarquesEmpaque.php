@@ -49,12 +49,13 @@ class EmbarquesEmpaque
         ]);
 
         [$matriz, $calibres, $presentaciones] = MatrizCalibres::armar(collect(), collect(), $filas);
+        $fuera = $origen->activo()
+            ? $delPeriodo->reject(fn (object $f) => $origen->tieneOrigen($f->proceso_id))->sum('cajas')
+            : 0;
 
         return [
             'periodo' => $p->aArregloDeTemporada($t->id, $entityId, $partes),
-            'sin_origen' => $origen->activo()
-                ? ['cajas' => $delPeriodo->reject(fn (object $f) => $origen->tieneOrigen($f->proceso_id))->sum('cajas')]
-                : null,
+            'sin_origen' => $fuera ? ['cajas' => $fuera] : null,
             'datos' => [
                 'cifras' => $this->sumas($filas) + [
                     'embarques' => $cerrados->count(),

@@ -231,4 +231,11 @@ class PestanaEmbarquesTest extends TestCase
         $this->assertSame(1, array_sum(array_column($d['por_dia'], 'embarques')));
         $this->assertSame(20, $this->embarques(['lote_id' => $lote->id])['cifras']['cajas']);
     }
+
+    public function test_filtro_que_no_excluye_nada_no_reporta_sin_origen(): void
+    {
+        $this->cargar($this->embarque(), $this->dia()['produccion'], 50);
+
+        $this->assertNull($this->embarques(['productor_id' => $this->productorPrincipal->id])['sin_origen']);
+    }
 }

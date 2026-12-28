@@ -45,9 +45,9 @@ class PestanasEmpaqueController extends Controller
     public function rezaga(Request $request, RezagaEmpaquePestana $rezaga): JsonResponse
     {
         [$temporada, $entityId, $periodo, $origen] = $this->filtros($request);
-        ['sin_origen' => $sinOrigen, 'datos' => $datos] = $rezaga->de($temporada, $entityId, $periodo, $origen);
+        ['periodo' => $fechas, 'sin_origen' => $sinOrigen, 'datos' => $datos] = $rezaga->de($temporada, $entityId, $periodo, $origen);
 
-        return $this->pestana($temporada, $entityId, $periodo, $sinOrigen, $datos);
+        return $this->pestana($temporada, $entityId, $periodo, $sinOrigen, $datos, $fechas);
     }
 
     public function calidad(Request $request, CalidadEmpaquePestana $calidad): JsonResponse
