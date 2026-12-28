@@ -2,7 +2,9 @@
 
 namespace App\Services\Empaque\Pestanas;
 
+use App\Models\ProduccionEmpaque as Pallet;
 use App\Models\Temporada;
+use App\Services\Empaque\EtiquetaGrupoEmpaque;
 use App\Services\Empaque\MatrizCalibres;
 use App\Services\Empaque\OrigenEmpaque;
 use App\Services\Empaque\PartesDePallets;
@@ -18,6 +20,10 @@ use Illuminate\Support\Facades\DB;
  */
 class ProduccionEmpaque
 {
+    public function __construct(private EtiquetaGrupoEmpaque $etiquetaGrupo)
+    {
+    }
+
     /**
      * @return array{periodo: array, sin_origen: ?array{cajas: int}, datos: array}
      */
@@ -62,7 +68,7 @@ class ProduccionEmpaque
                 'calibres' => $calibres,
                 'presentaciones' => $presentaciones,
                 'productores' => $this->productores($producidas),
-                'etiquetas' => $this->porNombre($producidas, 'etiqueta'),
+                'etiquetas' => $this->porNombre($this->conEtiqueta($producidas), 'etiqueta'),
                 'variedades' => $this->porNombre($producidas, 'variedad'),
                 'kilos' => $this->kilos(
                     $producidas,
@@ -132,6 +138,37 @@ class ProduccionEmpaque
             ])
             ->values()
             ->all();
+    }
+
+    /**
+     * A cada fila le pone su `etiqueta` como la nombran Producción, Cuarto Frío y Embarques (la
+     * del grupo «Etiqueta» de su receta) y, sin ella, la etiqueta o la marca capturadas. Manda lo
+     * del renglón y después lo del pallet.
+     */
+    private function conEtiqueta(Collection $producidas): Collection
+    {
+        $pallets = Pallet::query()
+            ->whereIn('id', $producidas->pluck('produccion_id')->unique()->values()->all())
+            ->with('detalles:id,produccion_id,numero_entrada,recipe_id,etiquetas_omitidas,etiqueta,marca')
+            ->get(['id', 'recipe_id', 'etiquetas_omitidas', 'etiqueta', 'marca']);
+        $this->etiquetaGrupo->exponer($pallets);
+
+        $pallets = $pallets->keyBy('id');
+        $renglones = $pallets->flatMap->detalles->keyBy('id');
+
+        return $producidas->map(function (object $f) use ($pallets, $renglones) {
+            $pallet = $pallets->get($f->produccion_id);
+            $renglon = $renglones->get($f->detalle_id);
+
+            return (object) ((array) $f + ['etiqueta' => EtiquetasEmpaque::etiqueta(
+                $renglon?->etiqueta_grupo,
+                $renglon?->etiqueta,
+                $renglon?->marca,
+                $pallet?->etiqueta_grupo,
+                $pallet?->etiqueta,
+                $pallet?->marca,
+            )]);
+        });
     }
 
     /** Con el productor del proceso, como Ejecutivo y su ventana de detalle. */

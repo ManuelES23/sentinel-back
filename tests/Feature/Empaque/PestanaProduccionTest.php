@@ -2,20 +2,21 @@
 
 namespace Tests\Feature\Empaque;
 
+use App\Models\Brand;
 use App\Models\Lote;
-use App\Models\ProduccionEmpaque;
+use App\Models\ProduccionEmpaqueConsumo;
 use App\Models\ProduccionEmpaqueDetalle;
 use App\Models\ZonaCultivo;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
-use Tests\Concerns\CreatesReporteEmpaqueFixtures;
+use Tests\Concerns\CreatesProduccionEmpaqueFixtures;
 use Tests\TestCase;
 
 /** GET dashboard/produccion: las cajas, colas, cuarto frío y kilos de lo producido. */
 class PestanaProduccionTest extends TestCase
 {
-    use CreatesReporteEmpaqueFixtures;
+    use CreatesProduccionEmpaqueFixtures;
     use RefreshDatabase;
 
     private const BASE = '/api/splendidfarms/operacion-agricola/empaque/dashboard/';
@@ -28,7 +29,7 @@ class PestanaProduccionTest extends TestCase
     {
         parent::setUp();
         Carbon::setTestNow(Carbon::parse(self::HOY.' 12:00'));
-        $this->setUpReporteEmpaqueFixtures();
+        $this->setUpProduccionEmpaqueFixtures();
         Sanctum::actingAs($this->actingUser);
     }
 
@@ -150,6 +151,36 @@ class PestanaProduccionTest extends TestCase
         $this->assertSame($d['cifras']['cajas'], array_sum(array_column($d['por_dia'], 'cajas')));
         $this->assertSame($d['cifras']['pallets'], array_sum(array_column($d['por_dia'], 'pallets')));
         $this->assertEquals($d['kilos']['en_cajas'], array_sum(array_column($d['productores'], 'kilos')));
+    }
+
+    public function test_la_etiqueta_del_grupo_de_la_receta_manda(): void
+    {
+        // Predeterminada del grupo sin marca (se muestra su nombre) y una alterna con marca.
+        $this->itemEtiqueta->update(['group_key' => 'Etiqueta', 'is_default' => true]);
+        $alterna = $this->insumoEmpaque('INS-ETI2', 'Etiqueta Splendid Farms');
+        $alterna->update(['brand_id' => Brand::create(['code' => 'MRC-SF', 'name' => 'Splendid Farms'])->id]);
+        $this->renglonReceta($alterna, 242, 'por_caja', ['group_key' => 'Etiqueta', 'is_default' => false]);
+        $texto = ['etiqueta' => 'Capturada', 'marca' => 'Marca A'];
+
+        $this->dia(pallet: $texto + ['recipe_id' => $this->receta->id]);
+        // La elegida al producir (su consumo) gana a la predeterminada.
+        $elegida = $this->dia(pallet: $texto + ['recipe_id' => $this->receta->id, 'total_cajas' => 40])['produccion'];
+        ProduccionEmpaqueConsumo::create([
+            'produccion_id' => $elegida->id, 'entity_id' => $this->entity->id, 'product_id' => $alterna->id,
+            'recipe_id' => $this->receta->id, 'group_key' => 'Etiqueta', 'tipo' => 'por_caja',
+            'cajas' => 40, 'cantidad' => 40, 'costo_total' => 0, 'cantidad_devuelta' => 0,
+        ]);
+        // Mixto: un renglón con receta y otro sin ella, que se queda con su propia marca.
+        $mixto = $this->crearRecepcionConProduccionMultiEntrada($this->productorPrincipal, 'M', $this->productorSecundario);
+        $mixto['produccion']->update(['fecha_produccion' => self::HOY] + $texto);
+        ProduccionEmpaqueDetalle::where('numero_entrada', 1)->update(['recipe_id' => $this->receta->id]);
+        ProduccionEmpaqueDetalle::where('numero_entrada', 2)->update(['marca' => 'Marca B']);
+
+        $this->assertSame([
+            ['nombre' => 'Etiqueta térmica 4x2', 'cajas' => 80],
+            ['nombre' => 'Splendid Farms', 'cajas' => 40],
+            ['nombre' => 'Marca B', 'cajas' => 20],
+        ], $this->produccion()['etiquetas']);
     }
 
     public function test_pallet_mixto_reparte_por_renglon_con_filtro_de_lote(): void
