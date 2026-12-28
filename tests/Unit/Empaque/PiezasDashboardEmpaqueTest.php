@@ -15,6 +15,11 @@ class PiezasDashboardEmpaqueTest extends TestCase
         self::assertSame('8×6', EtiquetasEmpaque::calibre(' 8 x 6 '));
         self::assertSame('8×6', EtiquetasEmpaque::calibre('8x6'));
         self::assertSame('18/22', EtiquetasEmpaque::calibre('Calibre 18/22'));
+        self::assertSame('18/22', EtiquetasEmpaque::calibre('Calibre18/22'));
+        self::assertSame('8', EtiquetasEmpaque::calibre('Calibre: 8'));
+        self::assertSame('8', EtiquetasEmpaque::calibre('CALIBRE.8'));
+        self::assertSame('Calibres mixtos', EtiquetasEmpaque::calibre('Calibres mixtos'));
+        self::assertSame('Sin calibre', EtiquetasEmpaque::calibre('Calibre:'));
         self::assertSame('4 docenas', EtiquetasEmpaque::calibre('4 DOCENAS'));
         self::assertSame('Mini cobs', EtiquetasEmpaque::calibre('MINI  COBS'));
         self::assertSame('Sin calibre', EtiquetasEmpaque::calibre('  '));

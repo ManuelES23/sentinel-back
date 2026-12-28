@@ -49,7 +49,7 @@ class PartesDePallets
             ->where('p.temporada_id', $temporadaId)
             ->whereNull('p.deleted_at')
             ->orderBy('d.numero_entrada')
-            ->get(['d.produccion_id', 'd.proceso_id', 'd.total_cajas', 'd.presentacion', 'd.calibre']);
+            ->get(['d.produccion_id', 'd.proceso_id', 'd.total_cajas', 'd.peso_neto_kg', 'd.presentacion', 'd.calibre']);
 
         $procesos = self::procesos($pallets->pluck('proceso_id')->merge($renglones->pluck('proceso_id')));
         $porPallet = $renglones->groupBy('produccion_id');
@@ -192,7 +192,7 @@ class PartesDePallets
      * entero si no tiene), lo que falte con los datos del pallet y, si sobran,
      * repartidas en proporción.
      *
-     * @return array<int, array{presentacion:string, calibre:string, variedad:string, productor_id:?int, productor:string, cajas:int}>
+     * @return array<int, array{presentacion:string, calibre:string, variedad:string, productor_id:?int, productor:string, cajas:int, kg_por_caja:?float}>
      */
     private static function partes(object $pallet, Collection $renglones, Collection $procesos): array
     {
@@ -202,6 +202,8 @@ class PartesDePallets
             'presentacion' => trim((string) $r->presentacion) !== '' ? $r->presentacion : $pallet->presentacion,
             'calibre' => trim((string) $r->calibre) !== '' ? $r->calibre : $pallet->calibre,
             'cajas' => max(0, (int) $r->total_cajas),
+            // Peso de catálogo de sus cajas: un mismo pallet puede juntar cajas de distinto tamaño.
+            'kg_por_caja' => $r->peso_neto_kg > 0 && $r->total_cajas > 0 ? $r->peso_neto_kg / $r->total_cajas : null,
         ])->values()->all();
 
         $suma = array_sum(array_column($crudas, 'cajas'));
@@ -211,6 +213,7 @@ class PartesDePallets
                 'presentacion' => $pallet->presentacion,
                 'calibre' => $pallet->calibre,
                 'cajas' => $total - $suma,
+                'kg_por_caja' => null,
             ];
         }
 
@@ -232,19 +235,25 @@ class PartesDePallets
                 'productor_id' => isset($proceso->productor_id) ? (int) $proceso->productor_id : null,
                 'productor' => $productor !== '' ? $productor : self::SIN_PRODUCTOR,
                 'cajas' => $cajas[$i],
+                'kg_por_caja' => $cruda['kg_por_caja'],
             ];
         }
 
         return $partes;
     }
 
-    /** Los kilos del pallet se prorratean por las cajas de la fila. */
+    /**
+     * Los kilos del pallet se prorratean por las cajas de la fila; los de catálogo salen
+     * del renglón cuando lo trae.
+     */
     private static function fila(object $pallet, array $parte, int $cajas, string $fecha, array $extra = []): object
     {
         $fraccion = $cajas / $pallet->total_cajas;
+        $porCaja = $parte['kg_por_caja'];
+        unset($parte['kg_por_caja']);
 
         return (object) (['produccion_id' => (int) $pallet->id, 'fecha' => $fecha] + array_replace($parte, ['cajas' => $cajas]) + [
-            'kg_catalogo' => (float) $pallet->peso_neto_kg * $fraccion,
+            'kg_catalogo' => (float) ($porCaja === null ? $pallet->peso_neto_kg * $fraccion : $porCaja * $cajas),
             'kg' => (float) ($pallet->peso_bascula_kg ?? $pallet->peso_neto_kg) * $fraccion,
         ] + $extra);
     }

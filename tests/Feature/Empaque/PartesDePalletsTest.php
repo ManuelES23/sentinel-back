@@ -145,6 +145,49 @@ class PartesDePalletsTest extends TestCase
         $this->assertSame([25, 25], $filas->pluck('cajas')->all());
     }
 
+    public function test_el_peso_de_catalogo_sale_del_renglon(): void
+    {
+        // 50 cajas: 30 de 4 kg y 20 de 10 kg.
+        $r = $this->pallet(['peso_neto_kg' => 320, 'en_cuarto_frio' => true]);
+        $this->renglon($r['produccion'], 1, $r['proceso']->id, 30, ['presentacion' => 'Caja 4 kg', 'peso_neto_kg' => 120]);
+        $this->renglon($r['produccion'], 2, $r['proceso']->id, 20, ['presentacion' => 'Caja 10 kg', 'peso_neto_kg' => 200]);
+        $porPresentacion = fn (Collection $filas) => $filas->pluck('kg_catalogo', 'presentacion')->all();
+
+        $p = $this->partes();
+        $this->assertSame(['Caja 4 kg' => 120.0, 'Caja 10 kg' => 200.0], $porPresentacion($p->producidas(null, null, null)));
+        $this->assertSame(['Caja 4 kg' => 120.0, 'Caja 10 kg' => 200.0], $porPresentacion($p->cuartoFrio(null)));
+
+        // Media carga: cada caja conserva el peso de su renglón.
+        $this->embarcar($r['produccion'], 25);
+        $this->assertSame(
+            ['Caja 4 kg' => 60.0, 'Caja 10 kg' => 100.0],
+            $porPresentacion($this->partes()->embarcadas(null, null, null)),
+        );
+    }
+
+    public function test_el_peso_del_pallet_cubre_lo_que_no_trae_renglon_con_peso(): void
+    {
+        $r = $this->pallet(['peso_neto_kg' => 500]);
+        $this->renglon($r['produccion'], 1, $r['proceso']->id, 20, ['calibre' => '7', 'peso_neto_kg' => 80]);
+        $this->renglon($r['produccion'], 2, $r['proceso']->id, 10, ['calibre' => '8']);
+
+        $filas = $this->partes()->producidas(null, null, null);
+
+        // El renglón sin peso y las 20 cajas sin renglón toman el promedio del pallet (10 kg).
+        $this->assertSame([80.0, 100.0, 200.0], $filas->pluck('kg_catalogo')->all());
+    }
+
+    public function test_renglones_que_suman_mas_conservan_su_peso_por_caja(): void
+    {
+        $r = $this->pallet();
+        $this->renglon($r['produccion'], 1, $r['proceso']->id, 40, ['calibre' => '7', 'peso_neto_kg' => 160]);
+        $this->renglon($r['produccion'], 2, $r['proceso']->id, 40, ['calibre' => '9', 'peso_neto_kg' => 400]);
+
+        $filas = $this->partes()->producidas(null, null, null);
+
+        $this->assertSame([100.0, 250.0], $filas->pluck('kg_catalogo')->all());
+    }
+
     public function test_cola_y_borrado_no_cuentan(): void
     {
         $this->pallet(['is_cola' => true, 'en_cuarto_frio' => true]);

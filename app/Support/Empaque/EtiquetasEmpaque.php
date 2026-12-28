@@ -12,7 +12,7 @@ final class EtiquetasEmpaque
     /** Sin el prefijo «Calibre», «8 x 6» → «8×6» y solo la primera letra en mayúscula. */
     public static function calibre(?string $v): string
     {
-        $v = preg_replace('/^calibre\b\s*/iu', '', self::limpiar($v));
+        $v = preg_replace('/^calibre(?![a-záéíóúñ])[\s:.]*/iu', '', self::limpiar($v));
         $v = preg_replace('/(?<=\d)\s*[x×]\s*(?=\d)/iu', '×', $v);
         if ($v === '') {
             return self::SIN_CALIBRE;
