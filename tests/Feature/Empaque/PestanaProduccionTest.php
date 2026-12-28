@@ -4,9 +4,11 @@ namespace Tests\Feature\Empaque;
 
 use App\Models\Brand;
 use App\Models\Lote;
+use App\Models\ProduccionEmpaque;
 use App\Models\ProduccionEmpaqueConsumo;
 use App\Models\ProduccionEmpaqueDetalle;
 use App\Models\ZonaCultivo;
+use App\Services\Empaque\EtiquetaGrupoEmpaque;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -181,6 +183,41 @@ class PestanaProduccionTest extends TestCase
             ['nombre' => 'Splendid Farms', 'cajas' => 40],
             ['nombre' => 'Marca B', 'cajas' => 20],
         ], $this->produccion()['etiquetas']);
+    }
+
+    /** La lectura ligera del dashboard nombra igual que la de las pantallas de empaque. */
+    public function test_la_lectura_ligera_de_etiquetas_nombra_igual_que_las_pantallas(): void
+    {
+        $this->itemEtiqueta->update(['group_key' => ' ETIQUETA ', 'is_default' => true]);
+        $alterna = $this->insumoEmpaque('INS-ETI2', 'Etiqueta alterna');
+        $this->renglonReceta($alterna, 242, 'por_caja', ['group_key' => 'Etiqueta', 'is_default' => false]);
+        $omitida = ['etiquetas_omitidas' => ['grupo:por_caja']];
+
+        $this->crearPallet();
+        $this->crearPallet($omitida);
+        $this->crearPallet(['recipe_id' => null]);
+        $conConsumo = $this->crearPallet();
+        $mixto = $this->crearPallet();
+        $this->crearEntrada($mixto, 1, 100, $omitida);
+        $entrada = $this->crearEntrada($mixto, 2, 140);
+        foreach ([[$conConsumo->id, null, 'Etiqueta'], [$mixto->id, $entrada->id, ' etiqueta']] as [$pallet, $detalle, $grupo]) {
+            ProduccionEmpaqueConsumo::create([
+                'produccion_id' => $pallet, 'detalle_id' => $detalle, 'entity_id' => $this->entity->id,
+                'product_id' => $alterna->id, 'recipe_id' => $this->receta->id, 'group_key' => $grupo,
+                'tipo' => 'por_caja', 'cajas' => 1, 'cantidad' => 1, 'costo_total' => 0, 'cantidad_devuelta' => 0,
+            ]);
+        }
+
+        $servicio = app(EtiquetaGrupoEmpaque::class);
+        $modelos = ProduccionEmpaque::with('detalles')->orderBy('id')->get();
+        $servicio->exponer($modelos);
+        [$pallets, $renglones] = $servicio->leer($modelos->pluck('id'));
+
+        $nombres = fn ($filas) => collect($filas)->mapWithKeys(fn ($f) => [$f->id => $f->etiqueta_grupo])->sortKeys()->all();
+        $this->assertSame($nombres($modelos), $nombres($pallets));
+        $this->assertSame($nombres($modelos->flatMap->detalles), $nombres($renglones));
+        $this->assertContains('Sin etiqueta', $nombres($pallets));
+        $this->assertContains('Etiqueta alterna', $nombres($pallets));
     }
 
     public function test_pallet_mixto_reparte_por_renglon_con_filtro_de_lote(): void

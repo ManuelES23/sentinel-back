@@ -2,7 +2,6 @@
 
 namespace App\Services\Empaque\Pestanas;
 
-use App\Models\ProduccionEmpaque as Pallet;
 use App\Models\Temporada;
 use App\Services\Empaque\EtiquetaGrupoEmpaque;
 use App\Services\Empaque\MatrizCalibres;
@@ -147,14 +146,7 @@ class ProduccionEmpaque
      */
     private function conEtiqueta(Collection $producidas): Collection
     {
-        $pallets = Pallet::query()
-            ->whereIn('id', $producidas->pluck('produccion_id')->unique()->values()->all())
-            ->with('detalles:id,produccion_id,numero_entrada,recipe_id,etiquetas_omitidas,etiqueta,marca')
-            ->get(['id', 'recipe_id', 'etiquetas_omitidas', 'etiqueta', 'marca']);
-        $this->etiquetaGrupo->exponer($pallets);
-
-        $pallets = $pallets->keyBy('id');
-        $renglones = $pallets->flatMap->detalles->keyBy('id');
+        [$pallets, $renglones] = $this->etiquetaGrupo->leer($producidas->pluck('produccion_id')->unique());
 
         return $producidas->map(function (object $f) use ($pallets, $renglones) {
             $pallet = $pallets->get($f->produccion_id);
