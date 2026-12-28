@@ -747,6 +747,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::get('dashboard/kpis', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\DashboardEmpaqueController::class, 'kpis']);
                 Route::get('dashboard/ejecutivo', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\EjecutivoEmpaqueController::class, 'ejecutivo']);
                 Route::get('dashboard/ejecutivo/detalle', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\EjecutivoEmpaqueController::class, 'detalle']);
+                Route::get('dashboard/entrada', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\PestanasEmpaqueController::class, 'entrada']);
 
                 // Recepciones
                 Route::get('recepciones/salidas-disponibles', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\RecepcionEmpaqueController::class, 'salidasDisponibles']);

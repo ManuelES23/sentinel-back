@@ -269,25 +269,16 @@ class EjecutivoEmpaque
         return $b > 0 ? round($a / $b, 2) : null;
     }
 
-    /** En el JSON el periodo siempre lleva fechas; en `temporada`, las del primer y último movimiento, embarques incluidos. */
+    /** En `temporada`, las fechas son las del primer y último movimiento, embarques incluidos. */
     private function periodo(
         PeriodoEmpaque $p,
         Collection $recepciones,
         Collection $produccion,
         Collection $embarcadas,
     ): array {
-        $fechas = $recepciones->pluck('fecha')
+        return $p->aArreglo($recepciones->pluck('fecha')
             ->merge($produccion->pluck('fecha'))
-            ->merge($embarcadas->pluck('fecha'));
-        $hoy = Carbon::today()->toDateString();
-
-        return [
-            'clave' => $p->clave,
-            'desde' => $p->desde ?? $fechas->min() ?? $hoy,
-            'hasta' => $p->hasta ?? $fechas->max() ?? $hoy,
-            'ultimo_movimiento' => $p->ultimoMovimiento,
-            'comparado' => $p->comparado,
-        ];
+            ->merge($embarcadas->pluck('fecha')));
     }
 
     /** Por el empaque que cierra el embarque. */

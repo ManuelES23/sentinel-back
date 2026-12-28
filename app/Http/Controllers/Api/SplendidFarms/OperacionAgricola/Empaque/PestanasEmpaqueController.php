@@ -6,11 +6,36 @@ use App\Http\Controllers\Controller;
 use App\Models\Temporada;
 use App\Services\Empaque\OrigenEmpaque;
 use App\Services\Empaque\PeriodoEmpaque;
+use App\Services\Empaque\Pestanas\EntradaEmpaque;
+use App\Support\Empaque\ModoEmpaque;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /** Las pestañas del dashboard de empaque: comparten temporada, empaque, periodo y origen. */
 class PestanasEmpaqueController extends Controller
 {
+    public function entrada(Request $request, EntradaEmpaque $entrada): JsonResponse
+    {
+        [$temporada, $entityId, $periodo, $origen] = $this->filtros($request);
+
+        // Toda recepción tiene sus propios datos: aquí nada queda «sin origen».
+        return $this->pestana($temporada, $entityId, $periodo, null, $entrada->de($temporada, $entityId, $periodo, $origen));
+    }
+
+    /** Lo que llevan todas las pestañas, más lo propio de cada una. */
+    private function pestana(Temporada $t, ?int $entityId, PeriodoEmpaque $p, mixed $sinOrigen, array $datos): JsonResponse
+    {
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'modo' => ModoEmpaque::de($t, $entityId),
+                'periodo' => $p->aArregloDeTemporada($t->id, $entityId),
+                'opciones' => OrigenEmpaque::opciones($t->id, $entityId),
+                'sin_origen' => $sinOrigen,
+            ] + $datos,
+        ]);
+    }
+
     /** @return array{0: Temporada, 1: ?int, 2: PeriodoEmpaque, 3: OrigenEmpaque} */
     protected function filtros(Request $request): array
     {
