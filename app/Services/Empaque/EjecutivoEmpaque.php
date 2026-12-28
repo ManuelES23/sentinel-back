@@ -56,7 +56,7 @@ class EjecutivoEmpaque
             ];
         }
 
-        [$matriz, $calibres, $presentaciones] = $this->matriz($producidas, $cuartoFrio, $embarcadas);
+        [$matriz, $calibres, $presentaciones] = MatrizCalibres::armar($producidas, $cuartoFrio, $embarcadas);
 
         return [
             'modo' => $modo,
@@ -100,45 +100,56 @@ class EjecutivoEmpaque
      * Lo que abre una celda, un día o un productor. Sale de las mismas filas que el
      * resumen, así su total es el de la celda tocada. `dia` y `productor` traen sus
      * datos completos (ese día; toda la temporada); `presentacion` y `calibre`, los del
-     * periodo sobre lo producido.
+     * periodo sobre lo producido. Con `$soloPeriodo`, también el productor trae solo el
+     * periodo. `$origen` deja fuera la fruta de otro productor, zona o lote.
      */
-    public function detalle(Temporada $t, ?int $entityId, PeriodoEmpaque $p, string $campo, string $valor): array
-    {
+    public function detalle(
+        Temporada $t,
+        ?int $entityId,
+        PeriodoEmpaque $p,
+        string $campo,
+        string $valor,
+        OrigenEmpaque $origen,
+        bool $soloPeriodo = false,
+    ): array {
         $partes = PartesDePallets::deTemporada($t->id);
         $recepciones = $this->recepciones($t->id, $entityId);
         $pctTotal = $entro = $rendimiento = $recibido = null;
+        // El reparto por destino necesita el pallet completo: se filtra después de `conDestinos`.
+        $producidas = fn (?string $de, ?string $a): Collection => $partes
+            ->conDestinos($partes->producidas($entityId, $de, $a))
+            ->filter(fn (object $f) => $origen->proceso($f->proceso_id));
+        $suyas = $recepciones->filter(fn (object $r) => $origen->recepcion($r->id));
+        // Las fechas que se muestran no cambian con el filtro de origen.
+        $fechas = fn (PeriodoEmpaque $de): array => $this->periodo(
+            $de,
+            $recepciones,
+            $this->produccionPorDia($t->id, $entityId),
+            $partes->embarcadas($entityId, $de->desde, $de->hasta),
+        );
 
         if ($campo === 'dia') {
             $desde = $hasta = $valor;
-            $filas = $partes->conDestinos($partes->producidas($entityId, $valor, $valor));
-            $recibido = $this->entre($recepciones, $valor, $valor);
+            $filas = $producidas($valor, $valor);
+            $recibido = $this->entre($suyas, $valor, $valor);
             $titulo = Str::ucfirst(Carbon::parse($valor)->locale('es')->isoFormat('dddd, D [de] MMMM'));
         } elseif ($campo === 'productor') {
             $id = $valor === 'sin' ? null : (int) $valor;
-            $filas = $partes->conDestinos($partes->producidas($entityId, null, null))->whereStrict('productor_id', $id);
-            $recibido = $recepciones->whereStrict('productor_id', $id);
+            $de = $soloPeriodo ? $p : PeriodoEmpaque::resolver('temporada', null, null, $t->id, $entityId);
+            $filas = $producidas($de->desde, $de->hasta)->whereStrict('productor_id', $id);
+            $recibido = $this->entre($suyas, $de->desde, $de->hasta)->whereStrict('productor_id', $id);
             $titulo = $this->nombreProductor($id, $filas);
-            ['desde' => $desde, 'hasta' => $hasta] = $this->periodo(
-                PeriodoEmpaque::resolver('temporada', null, null, $t->id, $entityId),
-                $recepciones,
-                $this->produccionPorDia($t->id, $entityId),
-                $partes->embarcadas($entityId, null, null),
-            );
+            ['desde' => $desde, 'hasta' => $hasta] = $fechas($de);
         } else {
             $etiqueta = $campo === 'calibre'
                 ? EtiquetasEmpaque::calibre($valor)
                 : EtiquetasEmpaque::presentacion($valor);
             $clave = EtiquetasEmpaque::clave($etiqueta);
-            $todas = $partes->conDestinos($partes->producidas($entityId, $p->desde, $p->hasta));
+            $todas = $producidas($p->desde, $p->hasta);
             $filas = $todas->filter(fn (object $f) => EtiquetasEmpaque::clave($f->$campo) === $clave);
             $titulo = $this->agrupar($filas, $campo)[0]['nombre'] ?? $etiqueta;
             $pctTotal = $this->entre2($filas->sum('cajas') * 100, $todas->sum('cajas'));
-            ['desde' => $desde, 'hasta' => $hasta] = $this->periodo(
-                $p,
-                $recepciones,
-                $this->produccionPorDia($t->id, $entityId),
-                $partes->embarcadas($entityId, $p->desde, $p->hasta),
-            );
+            ['desde' => $desde, 'hasta' => $hasta] = $fechas($p);
         }
 
         $cajas = $filas->sum('cajas');
@@ -212,8 +223,9 @@ class EjecutivoEmpaque
             ->whereNull('deleted_at')
             ->where('temporada_id', $temporadaId)
             ->when($entityId, fn ($q) => $q->where('entity_id', $entityId))
-            ->get(['fecha_recepcion', 'productor_id', 'cantidad_recibida', 'peso_recibido_kg', 'peso_bascula'])
+            ->get(['id', 'fecha_recepcion', 'productor_id', 'cantidad_recibida', 'peso_recibido_kg', 'peso_bascula'])
             ->map(fn (object $r) => (object) [
+                'id' => (int) $r->id,
                 'fecha' => substr($r->fecha_recepcion, 0, 10),
                 'productor_id' => $r->productor_id === null ? null : (int) $r->productor_id,
                 'cantidad' => (float) $r->cantidad_recibida,
@@ -257,25 +269,16 @@ class EjecutivoEmpaque
         return $b > 0 ? round($a / $b, 2) : null;
     }
 
-    /** En el JSON el periodo siempre lleva fechas; en `temporada`, las del primer y último movimiento, embarques incluidos. */
+    /** En `temporada`, las fechas son las del primer y último movimiento, embarques incluidos. */
     private function periodo(
         PeriodoEmpaque $p,
         Collection $recepciones,
         Collection $produccion,
         Collection $embarcadas,
     ): array {
-        $fechas = $recepciones->pluck('fecha')
+        return $p->aArreglo($recepciones->pluck('fecha')
             ->merge($produccion->pluck('fecha'))
-            ->merge($embarcadas->pluck('fecha'));
-        $hoy = Carbon::today()->toDateString();
-
-        return [
-            'clave' => $p->clave,
-            'desde' => $p->desde ?? $fechas->min() ?? $hoy,
-            'hasta' => $p->hasta ?? $fechas->max() ?? $hoy,
-            'ultimo_movimiento' => $p->ultimoMovimiento,
-            'comparado' => $p->comparado,
-        ];
+            ->merge($embarcadas->pluck('fecha')));
     }
 
     /** Por el empaque que cierra el embarque. */
@@ -288,67 +291,6 @@ class EjecutivoEmpaque
             ->when($p->desde, fn ($q) => $q->whereDate('fecha_embarque', '>=', $p->desde))
             ->when($p->hasta, fn ($q) => $q->whereDate('fecha_embarque', '<=', $p->hasta))
             ->count();
-    }
-
-    /**
-     * La tabla de presentación × calibre × variedad. Las etiquetas se agrupan sin
-     * distinguir mayúsculas y se muestran con la escritura que lleva más cajas.
-     *
-     * @return array{0: array, 1: string[], 2: array} renglones, calibres y presentaciones
-     */
-    private function matriz(Collection $producidas, Collection $cuartoFrio, Collection $embarcadas): array
-    {
-        $medidas = ['producidas' => $producidas, 'cuarto_frio' => $cuartoFrio, 'embarcadas' => $embarcadas];
-        $todas = collect()->concat($producidas)->concat($cuartoFrio)->concat($embarcadas);
-
-        $escrituras = [];
-        foreach (['presentacion', 'calibre', 'variedad'] as $campo) {
-            $escrituras[$campo] = $todas
-                ->groupBy(fn (object $f) => EtiquetasEmpaque::clave($f->$campo))
-                ->map(fn (Collection $g) => (string) $g->groupBy($campo)->map->sum('cajas')->sortDesc()->keys()->first())
-                ->all();
-        }
-        $nombre = fn (string $campo, object $f) => $escrituras[$campo][EtiquetasEmpaque::clave($f->$campo)];
-
-        $celdas = [];
-        foreach ($medidas as $medida => $filas) {
-            foreach ($filas as $f) {
-                $celda = [
-                    'presentacion' => $nombre('presentacion', $f),
-                    'calibre' => $nombre('calibre', $f),
-                    'variedad' => $nombre('variedad', $f),
-                ];
-                $llave = implode("\0", $celda);
-                $celdas[$llave] ??= $celda + ['producidas' => 0, 'cuarto_frio' => 0, 'embarcadas' => 0];
-                $celdas[$llave][$medida] += $f->cajas;
-            }
-        }
-        $celdas = collect(array_values($celdas));
-
-        $calibres = EtiquetasEmpaque::ordenarCalibres($celdas->pluck('calibre')->unique(null, true)->values()->all());
-
-        $presentaciones = $todas
-            ->groupBy(fn (object $f) => $nombre('presentacion', $f))
-            ->map(fn (Collection $g, $n) => [
-                'nombre' => (string) $n,
-                'kg_catalogo' => round($g->sum('kg_catalogo') / $g->sum('cajas'), 2),
-                'producidas' => $celdas->whereStrict('presentacion', (string) $n)->sum('producidas'),
-            ])
-            ->sort(fn (array $a, array $b) => $b['producidas'] <=> $a['producidas']
-                ?: strnatcasecmp($a['nombre'], $b['nombre']))
-            ->values();
-
-        $ordenPresentacion = array_flip($presentaciones->pluck('nombre')->all());
-        $ordenCalibre = array_flip($calibres);
-        $matriz = $celdas->sort(fn (array $a, array $b) => [$ordenPresentacion[$a['presentacion']], $ordenCalibre[$a['calibre']]]
-            <=> [$ordenPresentacion[$b['presentacion']], $ordenCalibre[$b['calibre']]]
-            ?: strnatcasecmp($a['variedad'], $b['variedad']))->values()->all();
-
-        return [
-            $matriz,
-            $calibres,
-            $presentaciones->map(fn (array $p) => ['nombre' => $p['nombre'], 'kg_catalogo' => $p['kg_catalogo']])->all(),
-        ];
     }
 
     /** Los últimos 30 días con cajas de la temporada, sin importar el periodo. */

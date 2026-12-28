@@ -3,6 +3,7 @@
 namespace App\Services\Empaque;
 
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -24,9 +25,24 @@ class RezagaGenerada
     ];
 
     /**
+     * Con `$origen`, solo la rezaga cuyo proceso lo pasa.
+     *
      * @return array{kg: float, bins: int, tipos: list<array{tipo: string, nombre: string, kg: float, bins: int}>}
      */
-    public function de(int $temporadaId, ?int $entityId, ?string $desde, ?string $hasta): array
+    public function de(int $temporadaId, ?int $entityId, ?string $desde, ?string $hasta, ?OrigenEmpaque $origen = null): array
+    {
+        $filas = $this->filas($temporadaId, $entityId, $desde, $hasta);
+
+        return $this->resumen($origen === null ? $filas : $filas->filter(fn (object $f) => $origen->proceso($f->proceso_id)));
+    }
+
+    /**
+     * Lo generado, por fecha de la rezaga, proceso y tipo: lo que queda y lo que ya salió
+     * van en filas aparte.
+     *
+     * @return Collection<int, object{fecha: string, proceso_id: ?int, tipo: string, kg: float, bins: int}>
+     */
+    public function filas(int $temporadaId, ?int $entityId, ?string $desde, ?string $hasta): Collection
     {
         $filtrar = fn (Builder $q) => $q
             ->whereNull('r.deleted_at')
@@ -34,27 +50,41 @@ class RezagaGenerada
             ->when($entityId, fn ($q) => $q->where('r.entity_id', $entityId))
             ->when($desde, fn ($q) => $q->whereDate('r.fecha', '>=', $desde))
             ->when($hasta, fn ($q) => $q->whereDate('r.fecha', '<=', $hasta))
-            ->groupBy('r.tipo_rezaga', 'r.subtipo_rezaga');
+            ->groupBy('r.fecha', 'r.proceso_id', 'r.tipo_rezaga', 'r.subtipo_rezaga');
+
+        $columnas = 'r.fecha, r.proceso_id, r.tipo_rezaga, r.subtipo_rezaga';
 
         $queda = $filtrar(DB::table('rezaga_empaque as r'))
-            ->selectRaw('r.tipo_rezaga, r.subtipo_rezaga, COALESCE(SUM(r.cantidad_kg),0) as kg, COALESCE(SUM(r.cantidad_bins),0) as bins')
+            ->selectRaw("$columnas, COALESCE(SUM(r.cantidad_kg),0) as kg, COALESCE(SUM(r.cantidad_bins),0) as bins")
             ->get();
 
         $salio = $filtrar(DB::table('venta_rezaga_empaque_detalles as d')->join('rezaga_empaque as r', 'r.id', '=', 'd.rezaga_id'))
-            ->selectRaw('r.tipo_rezaga, r.subtipo_rezaga, COALESCE(SUM(d.peso_kg),0) as kg, COALESCE(SUM(d.bins),0) as bins')
+            ->selectRaw("$columnas, COALESCE(SUM(d.peso_kg),0) as kg, COALESCE(SUM(d.bins),0) as bins")
             ->get();
 
-        $sumas = array_fill_keys(array_keys(self::TIPOS), ['kg' => 0.0, 'bins' => 0]);
-        foreach ($queda->concat($salio) as $fila) {
-            $tipo = $this->tipo($fila->tipo_rezaga, $fila->subtipo_rezaga);
-            $sumas[$tipo]['kg'] += (float) $fila->kg;
-            $sumas[$tipo]['bins'] += (int) $fila->bins;
-        }
+        return $queda->concat($salio)->map(fn (object $f) => (object) [
+            'fecha' => substr($f->fecha, 0, 10),
+            'proceso_id' => $f->proceso_id === null ? null : (int) $f->proceso_id,
+            'tipo' => $this->tipo($f->tipo_rezaga, $f->subtipo_rezaga),
+            'kg' => (float) $f->kg,
+            'bins' => (int) $f->bins,
+        ]);
+    }
+
+    /**
+     * Total y desglose por tipo de unas `filas`.
+     *
+     * @return array{kg: float, bins: int, tipos: list<array{tipo: string, nombre: string, kg: float, bins: int}>}
+     */
+    public function resumen(Collection $filas): array
+    {
+        $porTipo = $filas->groupBy('tipo');
 
         $tipos = [];
         foreach (self::TIPOS as $tipo => $nombre) {
-            $kg = round($sumas[$tipo]['kg'], 2);
-            $bins = $sumas[$tipo]['bins'];
+            $suyas = $porTipo->get($tipo, collect());
+            $kg = round((float) $suyas->sum('kg'), 2);
+            $bins = (int) $suyas->sum('bins');
             if ($kg != 0 || $bins !== 0) {
                 $tipos[] = compact('tipo', 'nombre', 'kg', 'bins');
             }

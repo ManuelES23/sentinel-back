@@ -122,6 +122,39 @@ class EtiquetaGrupoEmpaque
         }
     }
 
+    /**
+     * Lo mismo que `exponer` para quien solo necesita los nombres de muchos pallets (el dashboard):
+     * lee sin modelos, y de los consumos solo los del grupo «Etiqueta».
+     *
+     * @return array{0: Collection<int, FilaEtiqueta>, 1: Collection<int, FilaEtiqueta>} pallets y
+     *         entradas por id, con `etiqueta_grupo`, `etiqueta` y `marca`
+     */
+    public function leer(Collection $ids): array
+    {
+        $ids = $ids->values()->all();
+        $filas = fn (Collection $f): Collection => $f->map(fn (object $fila) => new FilaEtiqueta($fila));
+
+        $entradas = $filas(DB::table('produccion_empaque_detalles')
+            ->whereIn('produccion_id', $ids)
+            ->orderBy('numero_entrada')
+            ->get(['id', 'produccion_id', 'recipe_id', 'etiquetas_omitidas', 'etiqueta', 'marca']));
+        $porPallet = $entradas->groupBy('produccion_id');
+
+        $pallets = $filas(DB::table('produccion_empaque')
+            ->whereNull('deleted_at')
+            ->whereIn('id', $ids)
+            ->get(['id', 'recipe_id', 'etiquetas_omitidas', 'etiqueta', 'marca']));
+        foreach ($pallets as $pallet) {
+            $pallet->detalles = $porPallet->get($pallet->id, collect());
+        }
+
+        if ($pallets->isNotEmpty()) {
+            $this->exponer($pallets, $this->registradaDesdeConsumos($pallets, soloEtiqueta: true));
+        }
+
+        return [$pallets->keyBy('id'), $entradas->keyBy('id')];
+    }
+
     /** fn($palletOEntrada): bool — se desmarcó su etiqueta. Solo consulta recetas si alguien desmarcó algo. */
     private function detectorSinEtiqueta(Collection $producciones): callable
     {
@@ -142,6 +175,10 @@ class EtiquetaGrupoEmpaque
 
         return function ($modelo) use ($etiquetas): bool {
             $omitidas = $modelo->etiquetas_omitidas ?? [];
+            // Sin nada desmarcado no hay qué comparar (y es el caso de casi todos).
+            if ($omitidas === []) {
+                return false;
+            }
             $claves = collect($etiquetas->get($modelo->recipe_id))->pluck('clave')->unique();
             // Una entrada solo responde de las suyas (por caja); las del pallet viven en el pallet.
             if ($modelo->getAttribute('produccion_id')) {
@@ -160,7 +197,7 @@ class EtiquetaGrupoEmpaque
     }
 
     /** Producto elegido en el grupo «Etiqueta» por pallet (sin entrada) y por entrada, según los consumos vigentes. */
-    private function registradaDesdeConsumos(Collection $producciones): callable
+    private function registradaDesdeConsumos(Collection $producciones, bool $soloEtiqueta = false): callable
     {
         $elegidos = [];
         foreach ($producciones->pluck('id')->filter()->unique()->chunk(500) as $ids) {
@@ -168,8 +205,10 @@ class EtiquetaGrupoEmpaque
                 ->whereNotNull('group_key')
                 ->vigentes()
                 ->orderBy('id')
+                // Con muchos pallets: que la base deje solo las etiquetas y sin armar modelos.
+                ->when($soloEtiqueta, fn ($q) => $q->deEtiqueta()->toBase())
                 ->get(['id', 'produccion_id', 'detalle_id', 'group_key', 'product_id'])
-                ->each(function (ProduccionEmpaqueConsumo $c) use (&$elegidos) {
+                ->each(function (object $c) use (&$elegidos) {
                     if (mb_strtolower(trim((string) $c->group_key)) !== self::GRUPO) {
                         return;
                     }

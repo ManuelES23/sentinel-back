@@ -15,8 +15,10 @@ use Illuminate\Support\Facades\DB;
  * cuarto frío y lo embarcado, así una caja no cambia de celda entre medidas.
  *
  * Cada fila trae `produccion_id`, `fecha` (Y-m-d), `presentacion`, `calibre`, `variedad`,
- * `productor_id`, `productor`, `cajas`, `kg_catalogo` y `kg`; las de `embarcadas`, además,
- * `embarque_id` y `destino`.
+ * `productor_id`, `productor`, `proceso_id`, `detalle_id`, `cajas`, `kg_catalogo` y `kg`; las de
+ * `embarcadas`, además, `embarque_id` y `destino`. `proceso_id` es el del renglón (o el del pallet,
+ * si no tiene renglones o le faltan cajas); las copiadas del embarque no lo tienen. `detalle_id` es
+ * el renglón de donde sale la parte, o `null` si sale del pallet.
  */
 class PartesDePallets
 {
@@ -49,7 +51,7 @@ class PartesDePallets
             ->where('p.temporada_id', $temporadaId)
             ->whereNull('p.deleted_at')
             ->orderBy('d.numero_entrada')
-            ->get(['d.produccion_id', 'd.proceso_id', 'd.total_cajas', 'd.peso_neto_kg', 'd.presentacion', 'd.calibre']);
+            ->get(['d.id', 'd.produccion_id', 'd.proceso_id', 'd.total_cajas', 'd.peso_neto_kg', 'd.presentacion', 'd.calibre']);
 
         $procesos = self::procesos($pallets->pluck('proceso_id')->merge($renglones->pluck('proceso_id')));
         $porPallet = $renglones->groupBy('produccion_id');
@@ -192,7 +194,7 @@ class PartesDePallets
      * entero si no tiene), lo que falte con los datos del pallet y, si sobran,
      * repartidas en proporción.
      *
-     * @return array<int, array{presentacion:string, calibre:string, variedad:string, productor_id:?int, productor:string, cajas:int, kg_por_caja:?float}>
+     * @return array<int, array{proceso_id:?int, presentacion:string, calibre:string, variedad:string, productor_id:?int, productor:string, cajas:int, kg_por_caja:?float}>
      */
     private static function partes(object $pallet, Collection $renglones, Collection $procesos): array
     {
@@ -201,6 +203,7 @@ class PartesDePallets
             'proceso_id' => $r->proceso_id,
             'presentacion' => trim((string) $r->presentacion) !== '' ? $r->presentacion : $pallet->presentacion,
             'calibre' => trim((string) $r->calibre) !== '' ? $r->calibre : $pallet->calibre,
+            'detalle_id' => (int) $r->id,
             'cajas' => max(0, (int) $r->total_cajas),
             // Peso de catálogo de sus cajas: un mismo pallet puede juntar cajas de distinto tamaño.
             'kg_por_caja' => $r->peso_neto_kg > 0 && $r->total_cajas > 0 ? $r->peso_neto_kg / $r->total_cajas : null,
@@ -212,6 +215,7 @@ class PartesDePallets
                 'proceso_id' => $pallet->proceso_id,
                 'presentacion' => $pallet->presentacion,
                 'calibre' => $pallet->calibre,
+                'detalle_id' => null,
                 'cajas' => $total - $suma,
                 'kg_por_caja' => null,
             ];
@@ -229,11 +233,13 @@ class PartesDePallets
             $proceso = $procesos->get($cruda['proceso_id']);
             $productor = trim(($proceso->nombre ?? '').' '.($proceso->apellido ?? ''));
             $partes[] = [
+                'proceso_id' => $cruda['proceso_id'] === null ? null : (int) $cruda['proceso_id'],
                 'presentacion' => EtiquetasEmpaque::presentacion($cruda['presentacion']),
                 'calibre' => EtiquetasEmpaque::calibre($cruda['calibre']),
                 'variedad' => $pallet->variedad ?: ($proceso->variedad ?? null) ?: self::SIN_VARIEDAD,
                 'productor_id' => isset($proceso->productor_id) ? (int) $proceso->productor_id : null,
                 'productor' => $productor !== '' ? $productor : self::SIN_PRODUCTOR,
+                'detalle_id' => $cruda['detalle_id'],
                 'cajas' => $cajas[$i],
                 'kg_por_caja' => $cruda['kg_por_caja'],
             ];
@@ -267,6 +273,7 @@ class PartesDePallets
             'calibre' => EtiquetasEmpaque::calibre($d->calibre),
             'variedad' => trim((string) $d->variedad) ?: self::SIN_VARIEDAD,
             'productor_id' => null,
+            'proceso_id' => null,
             'productor' => trim((string) $d->productor) ?: self::SIN_PRODUCTOR,
             'cajas' => (int) $d->cajas,
             'kg_catalogo' => (float) $d->peso_kg,

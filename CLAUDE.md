@@ -1504,5 +1504,11 @@ Spec: `docs/superpowers/specs/2026-12-27-dashboard-empaque-cajas-design.md` (rep
 - **Rezaga generada** = `cantidad_kg` + `venta_rezaga_empaque_detalles.peso_kg` por la fecha de la rezaga (bins igual); el desecho ya está en esos renglones. % sobre kilos recibidos (báscula primero). Temporada con menos de 1 % (`REZAGA_MINIMA`) → `capturada: false`. `dashboard/kpis` usa la misma generada.
 - **Periodos**: «Hoy» en la zona de la aplicación; sin movimiento, el último día que lo hubo. Hoy compara contra el día anterior con producción y 7 días contra los 7 previos; temporada y personalizado no comparan.
 
+### Pestañas (2026-12-27)
+Spec: `docs/superpowers/specs/2026-12-27-dashboard-empaque-pestanas-design.md` (repo externo). `PestanasEmpaqueController` y un servicio por pestaña en `Services\Empaque\Pestanas`; el filtro de origen está en `Services\Empaque\OrigenEmpaque`.
+- `GET dashboard/{entrada|produccion|embarques|rezaga|calidad}`: los parámetros de `dashboard/ejecutivo` más `productor_id`, `zona_cultivo_id` y `lote_id`. Todas devuelven `modo`, `periodo`, `opciones` (`productores`, `zonas`, `lotes`), `sin_origen` y lo propio.
+- `dashboard/ejecutivo/detalle` acepta además esos tres filtros y `alcance=periodo` (el productor, del periodo y no de toda la temporada).
+- Sin filtros cuadran con Ejecutivo: recibido de Entrada = `linea.entro`, cajas de Producción = `linea.cajas`, cajas de Embarques = `linea.embarcadas`, rezaga generada = `rezaga`. Quien cambie uno de esos cálculos mueve los dos.
+
 ### Despliegue
 `git pull` y `php artisan optimize:clear` en el back, **antes** de que Netlify publique el front. Sin migraciones ni permisos nuevos.

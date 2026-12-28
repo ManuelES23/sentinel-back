@@ -74,6 +74,26 @@ class SalidaRezagaEmpaque extends Model
         return $atributos;
     }
 
+    /** El submódulo cuyos permisos mandan sobre las salidas de rezaga. */
+    public static function submoduloId(): ?int
+    {
+        return Submodule::query()->where('slug', 'salida-rezaga')->value('id');
+    }
+
+    public static function usuarioPuede(?int $userId, ?int $submoduloId, string $permiso): bool
+    {
+        if (! $submoduloId || ! $userId) {
+            return false;
+        }
+
+        return UserSubmodulePermission::query()
+            ->where('user_id', $userId)
+            ->where('submodule_id', $submoduloId)
+            ->whereHas('permissionType', fn ($q) => $q->where('slug', $permiso))
+            ->where('is_granted', true)
+            ->exists();
+    }
+
     public function temporada() { return $this->belongsTo(Temporada::class); }
     public function entity() { return $this->belongsTo(Entity::class); }
     public function creador() { return $this->belongsTo(User::class, 'created_by'); }
@@ -92,12 +112,16 @@ class SalidaRezagaEmpaque extends Model
 
     public function getRevisionEstadoAttribute(): string
     {
-        if (is_null($this->revision_kilos_ok) || is_null($this->revision_importe_ok)) {
+        return self::estadoRevision($this->revision_kilos_ok, $this->revision_importe_ok);
+    }
+
+    /** El estado que resume las dos revisiones; también para quien lee la tabla sin modelo. */
+    public static function estadoRevision(mixed $kilosOk, mixed $importeOk): string
+    {
+        if (is_null($kilosOk) || is_null($importeOk)) {
             return 'sin_revisar';
         }
 
-        return $this->revision_kilos_ok && $this->revision_importe_ok
-            ? 'ok'
-            : 'con_diferencias';
+        return $kilosOk && $importeOk ? 'ok' : 'con_diferencias';
     }
 }
