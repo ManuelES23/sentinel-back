@@ -377,6 +377,19 @@ class EjecutivoEmpaqueTest extends TestCase
         $this->assertSame(['producto'], array_column($r['tipos'], 'tipo'));
     }
 
+    public function test_rezaga_pct_de_la_temporada_no_cambia_con_el_periodo(): void
+    {
+        $this->dia('2026-02-01', recepcion: ['peso_bascula' => 3000]);
+        $this->dia(recepcion: ['peso_bascula' => 1000]);
+        $this->rezaga(20);
+
+        $r = $this->datos()['rezaga'];
+
+        $this->assertEquals(2.0, $r['pct']);
+        $this->assertEquals(0.5, $r['pct_temporada']);
+        $this->assertFalse($r['capturada']);
+    }
+
     public function test_kilos_con_bascula_parcial(): void
     {
         $this->dia(recepcion: ['peso_recibido_kg' => 900, 'peso_bascula' => 1100]);
@@ -427,6 +440,7 @@ class EjecutivoEmpaqueTest extends TestCase
         $this->assertNull($d['rendimiento']['periodo']);
         $this->assertNull($d['rendimiento']['temporada']);
         $this->assertNull($d['rezaga']['pct']);
+        $this->assertNull($d['rezaga']['pct_temporada']);
         $this->assertFalse($d['rezaga']['capturada']);
         $this->assertSame([], $d['matriz']);
         $this->assertSame([], $d['por_dia']);

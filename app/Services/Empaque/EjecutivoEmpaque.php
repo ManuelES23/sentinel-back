@@ -424,6 +424,7 @@ class EjecutivoEmpaque
         return [
             'capturada' => $recibidosTemporada > 0 && $temporada['kg'] / $recibidosTemporada >= self::REZAGA_MINIMA,
             'pct' => $this->entre2($periodo['kg'] * 100, $recibidos),
+            'pct_temporada' => $this->entre2($temporada['kg'] * 100, $recibidosTemporada),
         ] + $periodo;
     }
 
