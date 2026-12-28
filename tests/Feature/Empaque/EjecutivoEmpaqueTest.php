@@ -304,6 +304,41 @@ class EjecutivoEmpaqueTest extends TestCase
         $this->assertSame(['Caja'], array_column($d['presentaciones'], 'nombre'));
     }
 
+    public function test_calibres_que_php_compara_como_numeros_no_se_juntan(): void
+    {
+        $this->dia(pallet: ['calibre' => '8']);
+        $this->dia(pallet: ['calibre' => '08']);
+
+        $d = $this->datos();
+
+        $this->assertEqualsCanonicalizing(['8', '08'], $d['calibres']);
+        $this->assertSame([50, 50], array_column($d['matriz'], 'producidas'));
+    }
+
+    public function test_presentaciones_que_php_compara_como_numeros_no_se_mezclan(): void
+    {
+        // En orden: «10» (60) y «9» (55). Si «10.0» (50) se sumara con «10», no cambiaría su propio lugar.
+        $this->dia(pallet: ['presentacion' => '10', 'total_cajas' => 30]);
+        $this->dia(pallet: ['presentacion' => '10.0', 'total_cajas' => 50]);
+        $this->dia(pallet: ['presentacion' => '9', 'total_cajas' => 55]);
+
+        $d = $this->datos();
+
+        $this->assertSame(['9', '10.0', '10'], array_column($d['presentaciones'], 'nombre'));
+        $this->assertSame([55, 50, 30], array_column($d['matriz'], 'producidas'));
+    }
+
+    public function test_temporada_abarca_los_embarques(): void
+    {
+        $r = $this->dia('2026-02-02');
+        $this->embarcar($r['produccion'], 20, ['fecha_embarque' => '2026-02-08']);
+
+        $d = $this->datos(['periodo' => 'temporada']);
+
+        $this->assertSame('2026-02-02', $d['periodo']['desde']);
+        $this->assertSame('2026-02-08', $d['periodo']['hasta']);
+    }
+
     private function rezaga(float $kg): void
     {
         RezagaEmpaque::create([

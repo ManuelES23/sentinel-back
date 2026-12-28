@@ -59,7 +59,7 @@ class EjecutivoEmpaque
 
         return [
             'modo' => $modo,
-            'periodo' => $this->periodo($p, $recepciones, $produccion),
+            'periodo' => $this->periodo($p, $recepciones, $produccion, $embarcadas),
             'linea' => [
                 'entro' => $entro,
                 'recepciones' => $delPeriodo->count(),
@@ -147,10 +147,16 @@ class EjecutivoEmpaque
         return $b > 0 ? round($a / $b, 2) : null;
     }
 
-    /** En el JSON el periodo siempre lleva fechas; en `temporada`, las del primer y último movimiento. */
-    private function periodo(PeriodoEmpaque $p, Collection $recepciones, Collection $produccion): array
-    {
-        $fechas = $recepciones->pluck('fecha')->merge($produccion->pluck('fecha'));
+    /** En el JSON el periodo siempre lleva fechas; en `temporada`, las del primer y último movimiento, embarques incluidos. */
+    private function periodo(
+        PeriodoEmpaque $p,
+        Collection $recepciones,
+        Collection $produccion,
+        Collection $embarcadas,
+    ): array {
+        $fechas = $recepciones->pluck('fecha')
+            ->merge($produccion->pluck('fecha'))
+            ->merge($embarcadas->pluck('fecha'));
         $hoy = Carbon::today()->toDateString();
 
         return [
@@ -209,14 +215,14 @@ class EjecutivoEmpaque
         }
         $celdas = collect(array_values($celdas));
 
-        $calibres = EtiquetasEmpaque::ordenarCalibres($celdas->pluck('calibre')->unique()->values()->all());
+        $calibres = EtiquetasEmpaque::ordenarCalibres($celdas->pluck('calibre')->unique(null, true)->values()->all());
 
         $presentaciones = $todas
             ->groupBy(fn (object $f) => $nombre('presentacion', $f))
             ->map(fn (Collection $g, $n) => [
                 'nombre' => (string) $n,
                 'kg_catalogo' => round($g->sum('kg_catalogo') / $g->sum('cajas'), 2),
-                'producidas' => $celdas->where('presentacion', (string) $n)->sum('producidas'),
+                'producidas' => $celdas->whereStrict('presentacion', (string) $n)->sum('producidas'),
             ])
             ->sort(fn (array $a, array $b) => $b['producidas'] <=> $a['producidas']
                 ?: strnatcasecmp($a['nombre'], $b['nombre']))
