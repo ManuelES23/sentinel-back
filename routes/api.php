@@ -498,7 +498,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::prefix('reportes')->group(function () {
                 Route::get('productores', [App\Http\Controllers\Api\SplendidFarms\Administration\ReporteProductoresController::class, 'index']);
                 Route::prefix('empaque')->group(function () {
-                    Route::get('recepcion', [App\Http\Controllers\Api\SplendidFarms\Administration\ReporteEmpaqueController::class, 'recepcion']);
+                    Route::get('recepcion',[App\Http\Controllers\Api\SplendidFarms\Administration\ReporteEmpaqueController::class, 'recepcion']);
                     Route::get('rezaga-recepciones/empaques', [App\Http\Controllers\Api\SplendidFarms\Administration\ReporteRezagaRecepcionesController::class, 'empaques']);
                     Route::get('rezaga-recepciones', [App\Http\Controllers\Api\SplendidFarms\Administration\ReporteRezagaRecepcionesController::class, 'descargar']);
                 });
@@ -741,7 +741,7 @@ Route::middleware('auth:sanctum')->group(function () {
             // Recepciones, Proceso, Producción, Rezaga, Embarques,
             // Venta de Rezaga, Calidad
             // =====================================================
-            Route::prefix('empaque')->group(function () {
+            Route::prefix('empaque')->middleware(\App\Http\Middleware\AvisaCambioEmpaque::class)->group(function () {
 
                 // Dashboard ejecutivo KPIs
                 Route::get('dashboard/kpis', [App\Http\Controllers\Api\SplendidFarms\OperacionAgricola\Empaque\DashboardEmpaqueController::class, 'kpis']);
