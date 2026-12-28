@@ -39,6 +39,8 @@ class EntradaEmpaque
 
         $delPeriodo = $this->entre($todas, $p->desde, $p->hasta);
         $recibido = $this->cantidad($modo, $delPeriodo);
+        // El balance es de toda la temporada y sin las rechazadas.
+        $aceptadas = $todas->where('rechazada', false);
 
         return [
             'cifras' => [
@@ -64,7 +66,12 @@ class EntradaEmpaque
                 ])
                 ->values()
                 ->all(),
-            'etapas' => $this->etapas($modo, $todas->where('rechazada', false), $this->usaHidrotermico($t->id, $entityId)),
+            'etapas' => $this->etapas($modo, $aceptadas, $this->usaHidrotermico($t->id, $entityId)),
+            // Lo que suman las etapas, más `rechazado`, es todo lo recibido en la temporada.
+            'balance' => [
+                'excedente' => $this->unidades($modo, $aceptadas->sum('excedente')),
+                'rechazado' => $this->cantidad($modo, $todas->where('rechazada', true)),
+            ],
             'por' => [
                 'productor' => $this->por($modo, $delPeriodo, 'productor'),
                 'zona' => $this->por($modo, $delPeriodo, 'zona'),
@@ -160,6 +167,9 @@ class EntradaEmpaque
      * Pone a cada recepción su balance (`partes` y `registros` por etapa), con la cuenta de
      * `ProcesoEmpaqueController::pisoFromRecepciones`: lo que está en una etapa aparta todo
      * lo que entró; lo procesado, solo lo consumido; el resto sigue por pasar.
+     *
+     * Las partes nunca suman más que lo recibido: se llenan primero las etapas activas y
+     * luego lo empacado, y lo que ya no cabe queda en `excedente`.
      */
     private function repartir(Collection $recepciones, Collection $procesos): void
     {
@@ -174,12 +184,21 @@ class EntradaEmpaque
                 $partes[$etapa] += (int) ($etapa === 'empacado' ? $pr->consumido : $pr->entrada);
                 $registros[$etapa] += (int) $pr->registros;
             }
-            $partes['por_pasar'] = max(0, $r->cantidad - array_sum($partes));
+            $saldo = $r->cantidad;
+            $excedente = 0;
+            // El orden de ETAPAS pone las activas antes que `empacado`.
+            foreach ($partes as $etapa => $tomado) {
+                $partes[$etapa] = max(0, min($tomado, $saldo));
+                $saldo -= $partes[$etapa];
+                $excedente += $tomado - $partes[$etapa];
+            }
+            $partes['por_pasar'] = max(0, $saldo);
             // Sin proceso propio: se cuentan las recepciones con algo pendiente.
             $registros['por_pasar'] = $partes['por_pasar'] > 0 ? 1 : 0;
 
             $r->partes = $partes;
             $r->registros = $registros;
+            $r->excedente = $excedente;
         }
     }
 

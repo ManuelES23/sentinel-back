@@ -227,6 +227,43 @@ class PestanaEntradaTest extends TestCase
         $this->assertSame('Rechazada', $d['lista'][0]['etapa']);
     }
 
+    public function test_lo_consumido_de_mas_no_infla_el_balance(): void
+    {
+        // Recibe 100: hay 30 en línea y dos cerrados que consumieron 80 y 25.
+        $r = $this->recepcion();
+        $this->proceso($r, 'procesado', 80);
+        $this->proceso($r, 'procesado', 25);
+        $this->proceso($r, 'en_proceso', 30, 30);
+        // La etapa activa sola ya rebasa lo recibido.
+        $this->proceso($this->recepcion(['cantidad_recibida' => 10]), 'en_proceso', 12, 12);
+        $this->recepcion(['cantidad_recibida' => 5]);
+
+        $d = $this->datos();
+
+        $this->assertEquals(['por_pasar' => 5, 'listo_produccion' => 0, 'en_proceso' => 40, 'empacado' => 70], $this->etapas($d));
+        $this->assertEquals(['excedente' => 37, 'rechazado' => 0], $d['balance']);
+        $this->assertEquals($d['cifras']['recibido'], array_sum($this->etapas($d)) + $d['balance']['rechazado']);
+    }
+
+    public function test_balance_mas_rechazado_es_lo_recibido_en_la_temporada(): void
+    {
+        $tipo = $this->tipo('KG', 1);
+        $this->recepcion(['cantidad_recibida' => 1500, 'tipo_carga_id' => $tipo->id, 'fecha_recepcion' => '2026-02-01']);
+        $this->proceso($this->recepcion(['cantidad_recibida' => 2000, 'tipo_carga_id' => $tipo->id]), 'procesado', 2400);
+        $this->proceso(
+            $this->recepcion(['cantidad_recibida' => 700, 'tipo_carga_id' => $tipo->id, 'status' => 'rechazada', 'fecha_recepcion' => '2026-02-01']),
+            'en_proceso', 900, 900,
+        );
+
+        $d = $this->datos(['periodo' => 'temporada']);
+
+        $this->assertEquals(['excedente' => 0.4, 'rechazado' => 0.7], $d['balance']);
+        $this->assertEquals(4.2, $d['cifras']['recibido']);
+        $this->assertEquals($d['cifras']['recibido'], array_sum($this->etapas($d)) + $d['balance']['rechazado']);
+        // Como el balance, lo rechazado no depende del periodo.
+        $this->assertSame($d['balance'], $this->datos()['balance']);
+    }
+
     public function test_lavado_se_omite_sin_hidrotermico(): void
     {
         $r = $this->recepcion();
