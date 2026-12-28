@@ -42,9 +42,10 @@ final class PeriodoEmpaque
 
     /**
      * `aArreglo` para quien no tiene ya leída la temporada: cuenta recepciones, producción y
-     * cajas embarcadas, como Ejecutivo. Solo consulta si al periodo le faltan fechas.
+     * cajas embarcadas, como Ejecutivo. Solo consulta si al periodo le faltan fechas; quien ya
+     * leyó los pallets de la temporada los pasa en `$partes`.
      */
-    public function aArregloDeTemporada(int $temporadaId, ?int $entityId): array
+    public function aArregloDeTemporada(int $temporadaId, ?int $entityId, ?PartesDePallets $partes = null): array
     {
         if ($this->desde !== null && $this->hasta !== null) {
             return $this->aArreglo(collect());
@@ -60,7 +61,7 @@ final class PeriodoEmpaque
 
         return $this->aArreglo($fechas('recepciones_empaque', 'fecha_recepcion')
             ->merge($fechas('produccion_empaque', 'fecha_produccion'))
-            ->merge(PartesDePallets::deTemporada($temporadaId)
+            ->merge(($partes ?? PartesDePallets::deTemporada($temporadaId))
                 ->embarcadas($entityId, $this->desde, $this->hasta)
                 ->pluck('fecha')));
     }

@@ -16,6 +16,8 @@ use Illuminate\Support\Facades\DB;
  */
 class EntradaEmpaque
 {
+    use AgrupaCajas;
+
     /** Balance de lo recibido, en el orden del recorrido. */
     private const ETAPAS = [
         'por_pasar' => 'Por pasar a proceso',
@@ -263,12 +265,6 @@ class EntradaEmpaque
             ->sort(fn (array $a, array $b) => $b['cantidad'] <=> $a['cantidad'] ?: strnatcasecmp($a['nombre'], $b['nombre']))
             ->values()
             ->all();
-    }
-
-    private function entre(Collection $filas, ?string $desde, ?string $hasta): Collection
-    {
-        return $filas->filter(fn (object $f) => ($desde === null || $f->fecha >= $desde)
-            && ($hasta === null || $f->fecha <= $hasta));
     }
 
     private function cantidad(string $modo, Collection $recepciones): float

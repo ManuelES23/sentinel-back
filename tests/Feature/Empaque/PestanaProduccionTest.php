@@ -3,29 +3,25 @@
 namespace Tests\Feature\Empaque;
 
 use App\Models\Brand;
-use App\Models\Lote;
 use App\Models\ProduccionEmpaque;
 use App\Models\ProduccionEmpaqueConsumo;
 use App\Models\ProduccionEmpaqueDetalle;
-use App\Models\ZonaCultivo;
 use App\Services\Empaque\EtiquetaGrupoEmpaque;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\CreatesProduccionEmpaqueFixtures;
+use Tests\Concerns\PideDashboardEmpaque;
 use Tests\TestCase;
 
 /** GET dashboard/produccion: las cajas, colas, cuarto frío y kilos de lo producido. */
 class PestanaProduccionTest extends TestCase
 {
     use CreatesProduccionEmpaqueFixtures;
+    use PideDashboardEmpaque;
     use RefreshDatabase;
 
-    private const BASE = '/api/splendidfarms/operacion-agricola/empaque/dashboard/';
-
     private const HOY = '2026-02-10';
-
-    private int $folio = 0;
 
     protected function setUp(): void
     {
@@ -39,37 +35,6 @@ class PestanaProduccionTest extends TestCase
     {
         Carbon::setTestNow();
         parent::tearDown();
-    }
-
-    /** Recepción y pallet de 50 cajas (500 kg), ambos en la fecha dada (hoy por omisión). */
-    private function dia(string $fecha = self::HOY, array $recepcion = [], array $pallet = []): array
-    {
-        $r = $this->crearRecepcionConProduccion(
-            $this->productorPrincipal,
-            'P'.++$this->folio,
-            ['fecha_recepcion' => $fecha] + $recepcion,
-        );
-        $r['produccion']->update(['fecha_produccion' => $fecha] + $pallet);
-
-        return $r;
-    }
-
-    private function otroLote(): Lote
-    {
-        return Lote::create([
-            'zona_cultivo_id' => ZonaCultivo::create(['nombre' => 'Zona Sur', 'is_active' => true])->id,
-            'productor_id' => $this->productorSecundario->id,
-            'nombre' => 'Lote 2',
-            'is_active' => true,
-        ]);
-    }
-
-    private function pedir(string $url, array $filtros = []): array
-    {
-        $query = http_build_query($filtros + ['temporada_id' => $this->temporada->id]);
-
-        return $this->getJson(self::BASE.$url.(str_contains($url, '?') ? '&' : '?').$query)
-            ->assertOk()->assertJson(['success' => true])->json('data');
     }
 
     private function produccion(array $filtros = []): array

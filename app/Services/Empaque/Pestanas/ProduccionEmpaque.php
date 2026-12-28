@@ -19,6 +19,8 @@ use Illuminate\Support\Facades\DB;
  */
 class ProduccionEmpaque
 {
+    use AgrupaCajas;
+
     public function __construct(private EtiquetaGrupoEmpaque $etiquetaGrupo)
     {
     }
@@ -174,31 +176,6 @@ class ProduccionEmpaque
                 'cajas' => $g->sum('cajas'),
                 'kilos' => round($g->sum('kg'), 2),
             ]));
-    }
-
-    /** Sin distinguir mayúsculas, con la escritura que lleva más cajas. */
-    private function porNombre(Collection $producidas, string $campo): array
-    {
-        return $this->porCajas($producidas
-            ->groupBy(fn (object $f) => EtiquetasEmpaque::clave($f->$campo))
-            ->map(fn (Collection $g) => [
-                'nombre' => (string) $g->groupBy($campo)->map->sum('cajas')->sortDesc()->keys()->first(),
-                'cajas' => $g->sum('cajas'),
-            ]));
-    }
-
-    private function entre(Collection $filas, ?string $desde, ?string $hasta): Collection
-    {
-        return $filas->filter(fn (object $f) => ($desde === null || $f->fecha >= $desde)
-            && ($hasta === null || $f->fecha <= $hasta));
-    }
-
-    private function porCajas(Collection $lista): array
-    {
-        return $lista
-            ->sort(fn (array $a, array $b) => $b['cajas'] <=> $a['cajas'] ?: strnatcasecmp($a['nombre'], $b['nombre']))
-            ->values()
-            ->all();
     }
 
     private function kilos(Collection $producidas, Collection $recepciones, bool $comparable): array

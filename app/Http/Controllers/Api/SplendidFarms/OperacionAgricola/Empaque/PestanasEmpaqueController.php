@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Temporada;
 use App\Services\Empaque\OrigenEmpaque;
 use App\Services\Empaque\PeriodoEmpaque;
+use App\Services\Empaque\Pestanas\EmbarquesEmpaque;
 use App\Services\Empaque\Pestanas\EntradaEmpaque;
 use App\Services\Empaque\Pestanas\ProduccionEmpaque;
 use App\Support\Empaque\ModoEmpaque;
@@ -27,6 +28,14 @@ class PestanasEmpaqueController extends Controller
     {
         [$temporada, $entityId, $periodo, $origen] = $this->filtros($request);
         ['periodo' => $fechas, 'sin_origen' => $sinOrigen, 'datos' => $datos] = $produccion->de($temporada, $entityId, $periodo, $origen);
+
+        return $this->pestana($temporada, $entityId, $periodo, $sinOrigen, $datos, $fechas);
+    }
+
+    public function embarques(Request $request, EmbarquesEmpaque $embarques): JsonResponse
+    {
+        [$temporada, $entityId, $periodo, $origen] = $this->filtros($request);
+        ['periodo' => $fechas, 'sin_origen' => $sinOrigen, 'datos' => $datos] = $embarques->de($temporada, $entityId, $periodo, $origen);
 
         return $this->pestana($temporada, $entityId, $periodo, $sinOrigen, $datos, $fechas);
     }
