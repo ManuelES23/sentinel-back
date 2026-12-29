@@ -26,8 +26,8 @@ class VentasAbcsoftSeederTest extends TestCase
 
         $this->seed(VentasAbcsoftSeeder::class);
 
-        $this->assertSame('Cartera, facturación y comisiones leídas de ABCSoft', $app->fresh()->description);
-        $this->assertSame(['Cobranza', 'Facturación', 'Comisiones'], Module::where('application_id', $app->id)->orderBy('order')->pluck('name')->all());
+        $this->assertSame('Cartera, facturación, comisiones e inventario leídos de ABCSoft', $app->fresh()->description);
+        $this->assertSame(['Cobranza', 'Facturación', 'Comisiones', 'Inventario'], Module::where('application_id', $app->id)->orderBy('order')->pluck('name')->all());
 
         $app->fresh()->update(['description' => 'Propia']);
         $this->seed(VentasAbcsoftSeeder::class);
@@ -46,7 +46,7 @@ class VentasAbcsoftSeederTest extends TestCase
         $apps = Application::where('slug', 'ventas')->get();
         $this->assertSame([$canagro->id], $apps->pluck('enterprise_id')->all());
         $modulos = Module::where('application_id', $apps[0]->id)->orderBy('order')->get();
-        $this->assertSame(['cartera', 'facturacion', 'comisiones'], $modulos->pluck('slug')->all());
+        $this->assertSame(['cartera', 'facturacion', 'comisiones', 'inventario'], $modulos->pluck('slug')->all());
         foreach ($modulos as $modulo) {
             $submodulo = Submodule::where('module_id', $modulo->id)->sole();
             $this->assertSame($modulo->slug, $submodulo->slug);

@@ -11,23 +11,25 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Aplicación «Ventas» con Cartera, Facturación y Comisiones en las empresas que facturan en ABCSoft (config/abcsoft.php). Repetible: al
- * correrlo otra vez solo agrega lo que falte. No da acceso ni permisos a nadie: son solo de dirección y se conceden en el panel.
+ * Aplicación «Ventas» con Cartera, Facturación, Comisiones e Inventario en las empresas que facturan en ABCSoft (config/abcsoft.php).
+ * Repetible: al correrlo otra vez solo agrega lo que falte. No da acceso ni permisos a nadie: se conceden en el panel. Los tres primeros
+ * son solo de dirección; Inventario no lleva dinero.
  *
  * Ejecutar: php artisan db:seed --class=VentasAbcsoftSeeder
  */
 class VentasAbcsoftSeeder extends Seeder
 {
-    private const DESCRIPCION = 'Cartera, facturación y comisiones leídas de ABCSoft';
+    private const DESCRIPCION = 'Cartera, facturación, comisiones e inventario leídos de ABCSoft';
 
     /** Las de cuando había menos pantallas. */
-    private const ANTERIORES = ['Cartera leída de ABCSoft', 'Cartera y facturación leídas de ABCSoft'];
+    private const ANTERIORES = ['Cartera leída de ABCSoft', 'Cartera y facturación leídas de ABCSoft', 'Cartera, facturación y comisiones leídas de ABCSoft'];
 
     /** Módulo (y su único submódulo) => nombre, ícono y qué permite su permiso `ver`. */
     private const PANTALLAS = [
         'cartera' => ['Cartera', 'Wallet', 'Ver la cartera completa de la empresa'],
         'facturacion' => ['Facturación', 'ReceiptText', 'Ver la venta, los costos y la utilidad de la empresa'],
         'comisiones' => ['Comisiones', 'Percent', 'Ver las comisiones de todos los vendedores y la utilidad de cada factura'],
+        'inventario' => ['Inventario', 'Boxes', 'Ver las existencias por almacén y los movimientos de cada producto, sin costos'],
     ];
 
     public function run(): void
@@ -63,7 +65,7 @@ class VentasAbcsoftSeeder extends Seeder
                     );
                 }
             });
-            $this->command?->info("Ventas › Cartera, Facturación y Comisiones listas en {$empresa->name}. Falta dar los permisos a dirección en el panel.");
+            $this->command?->info("Ventas › Cartera, Facturación, Comisiones e Inventario listas en {$empresa->name}. Falta dar los permisos en el panel.");
         }
     }
 }
