@@ -55,6 +55,10 @@ class AppServiceProvider extends ServiceProvider
             \App\Services\Abcsoft\LectorComisiones::class,
             \App\Services\Abcsoft\LectorComisionesSqlServer::class,
         );
+        $this->app->bind(
+            \App\Services\Abcsoft\LectorInventario::class,
+            \App\Services\Abcsoft\LectorInventarioSqlServer::class,
+        );
     }
 
     /**
