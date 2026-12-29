@@ -3,9 +3,12 @@
 namespace Tests\Feature\Empaque;
 
 use App\Models\Brand;
+use App\Models\Calibre;
 use App\Models\ProduccionEmpaque;
 use App\Models\ProduccionEmpaqueConsumo;
 use App\Models\ProduccionEmpaqueDetalle;
+use App\Models\RecipeCalibre;
+use App\Models\RecipeCalibrePlu;
 use App\Services\Empaque\EtiquetaGrupoEmpaque;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -147,6 +150,34 @@ class PestanaProduccionTest extends TestCase
             ['nombre' => 'Etiqueta térmica 4x2', 'cajas' => 80],
             ['nombre' => 'Splendid Farms', 'cajas' => 40],
             ['nombre' => 'Marca B', 'cajas' => 20],
+        ], $this->produccion()['etiquetas']);
+    }
+
+    /** Sin grupo «Etiqueta» manda la marca del PLU del calibre, como en la pantalla de Producción. */
+    public function test_sin_grupo_la_etiqueta_es_la_marca_del_plu(): void
+    {
+        $marca = fn (string $nombre) => tap($this->insumoEmpaque('PLU-'.$nombre, 'PLU '.$nombre))
+            ->update(['brand_id' => Brand::create(['code' => $nombre, 'name' => $nombre])->id]);
+        $calibre = RecipeCalibre::create([
+            'recipe_id' => $this->receta->id,
+            'calibre_id' => Calibre::create([
+                'cultivo_id' => $this->cultivo->id, 'nombre' => 'Calibre Único', 'valor' => '8', 'is_active' => true,
+            ])->id,
+        ]);
+        foreach (['Orgánica' => true, 'Keitt Kong' => false] as $nombre => $organico) {
+            RecipeCalibrePlu::create([
+                'recipe_calibre_id' => $calibre->id, 'product_id' => $marca($nombre)->id, 'is_organic' => $organico,
+            ]);
+        }
+        $pallet = ['recipe_id' => $this->receta->id, 'marca' => 'Splendid', 'etiqueta' => null];
+
+        $this->dia(pallet: $pallet + ['calibre' => 'CALIBRE UNICO', 'total_cajas' => 30]);
+        $this->dia(pallet: $pallet + ['calibre' => '8', 'total_cajas' => 10]);
+        $this->dia(pallet: $pallet + ['calibre' => '12', 'total_cajas' => 5]);
+
+        $this->assertSame([
+            ['nombre' => 'Keitt Kong', 'cajas' => 40],
+            ['nombre' => 'Splendid', 'cajas' => 5],
         ], $this->produccion()['etiquetas']);
     }
 

@@ -85,7 +85,7 @@ class PestanaEmbarquesTest extends TestCase
         $hoy = $this->dia(pallet: ['calibre' => '10'])['produccion'];
         $this->cargar($this->embarque(['fecha_embarque' => '2026-02-07', 'genera_manifiesto' => false]), $sabado, 20);
         $this->cargar($this->embarque(), $sabado, 30);
-        $this->cargar($this->embarque(['tipo_venta' => 'nacional', 'genera_manifiesto' => true]), $hoy, 15);
+        $this->cargar($this->embarque(['tipo_venta' => 'nacional', 'manifiesto' => 'MAN-9']), $hoy, 15);
         $this->embarque(); // cerrado sin renglones: cuenta como embarque
 
         foreach ([['periodo' => 'hoy'], ['periodo' => '7d'], ['periodo' => 'temporada']] as $filtros) {
@@ -124,7 +124,7 @@ class PestanaEmbarquesTest extends TestCase
     {
         $b = $this->otroEmpaque();
         $pallet = $this->dia()['produccion'];
-        $e = $this->embarque(['entity_id' => $b->id, 'genera_manifiesto' => true]);
+        $e = $this->embarque(['entity_id' => $b->id, 'manifiesto' => 'MAN-9']);
         $this->cargar($e, $pallet, 30, $this->entity);
         $this->cargar($e, $this->dia(pallet: ['entity_id' => $b->id])['produccion'], 50, $b);
 
@@ -205,12 +205,45 @@ class PestanaEmbarquesTest extends TestCase
         $this->assertSame(1, $d['cifras']['pallets']);
     }
 
+    /** Los embarques viejos no traen destino, pero su manifiesto dice a dónde fue. */
+    public function test_sin_destino_capturado_lo_dice_el_manifiesto(): void
+    {
+        $pallet = $this->dia()['produccion'];
+        foreach ([
+            ['SFA-1120 TX', null, 20], ['SFA-2501-NG', null, 12], ['DAN-2001 tx', 'Reynosa', 5],
+            ['NAC-101', null, 3], [null, null, 1],
+        ] as [$manifiesto, $destino, $cajas]) {
+            $this->cargar($this->embarque([
+                'manifiesto' => $manifiesto, 'destino' => $destino, 'consigne_ciudad' => 'NOGALES, AZ',
+            ]), $pallet, $cajas);
+        }
+
+        $this->assertSame([
+            ['nombre' => 'Texas (según manifiesto)', 'cajas' => 20],
+            ['nombre' => 'Nogales (según manifiesto)', 'cajas' => 12],
+            ['nombre' => 'Reynosa', 'cajas' => 5],
+            ['nombre' => 'Sin destino', 'cajas' => 4],
+        ], $this->embarques()['destinos']);
+    }
+
+    /** Como la pantalla de Embarques: números distintos, se genere o no el PDF. */
+    public function test_manifiestos_son_numeros_distintos(): void
+    {
+        foreach (['SFA-1 TX', 'SFA-1 TX', ' SFA-2 TX ', '', null] as $manifiesto) {
+            $this->embarque(['manifiesto' => $manifiesto, 'genera_manifiesto' => false]);
+        }
+
+        $cifras = $this->embarques()['cifras'];
+        $this->assertSame(5, $cifras['embarques']);
+        $this->assertSame(2, $cifras['manifiestos']);
+    }
+
     public function test_filtro_por_productor_reparte_el_pallet(): void
     {
         $mixto = $this->crearRecepcionConProduccionMultiEntrada($this->productorPrincipal, 'M', $this->productorSecundario);
         $lote = $this->otroLote();
         $mixto['recepcionSecundaria']->update(['lote_id' => $lote->id]);
-        $this->cargar($this->embarque(['genera_manifiesto' => true, 'consigne_nombre' => 'Fresh Co']), $mixto['produccion'], 50);
+        $this->cargar($this->embarque(['manifiesto' => 'MAN-9', 'consigne_nombre' => 'Fresh Co']), $mixto['produccion'], 50);
         $soloPrincipal = $this->dia()['produccion'];
         $this->cargar($this->embarque(['genera_manifiesto' => true]), $soloPrincipal, 50);
         $sinProceso = $this->dia();

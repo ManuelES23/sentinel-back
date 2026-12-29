@@ -144,8 +144,8 @@ class ProduccionEmpaque
 
     /**
      * A cada fila le pone su `etiqueta` como la nombran Producción, Cuarto Frío y Embarques (la
-     * del grupo «Etiqueta» de su receta) y, sin ella, la etiqueta o la marca capturadas. Manda lo
-     * del renglón y después lo del pallet.
+     * del grupo «Etiqueta» de su receta o, sin él, la marca del PLU de su calibre) y, sin ninguna,
+     * la etiqueta o la marca capturadas. Manda lo del renglón y después lo del pallet.
      */
     private function conEtiqueta(Collection $producidas): Collection
     {
@@ -157,9 +157,11 @@ class ProduccionEmpaque
 
             return (object) ((array) $f + ['etiqueta' => EtiquetasEmpaque::etiqueta(
                 $renglon?->etiqueta_grupo,
+                $renglon?->etiqueta_plu,
                 $renglon?->etiqueta,
                 $renglon?->marca,
                 $pallet?->etiqueta_grupo,
+                $pallet?->etiqueta_plu,
                 $pallet?->etiqueta,
                 $pallet?->marca,
             )]);
