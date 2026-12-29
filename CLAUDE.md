@@ -1484,6 +1484,18 @@ Spec `docs/superpowers/specs/2026-12-26-combustible-estacion-design.md` del repo
 - Sin vendedor, con uno borrado del catálogo o en `sin_comision`: `tramo = null`; sí cuenta para cobranza.
 - **Permiso** `ver` de `ventas/comisiones/comisiones`, aparte de los otros dos.
 
+## Ventas · Inventario de ABCSoft (CanAgro, spec 2026-12-29)
+
+`GET {empresa}/ventas/inventario` (lista completa) y `GET …/inventario/movimientos?producto=` (12 meses de ventas y los últimos 50 movimientos). Spec: `docs/superpowers/specs/2026-12-29-canagro-inventario-design.md` (repo externo).
+
+- **Nunca lleva dinero** (decisión del usuario): ninguna columna de costo, precio, importe o valor en consultas ni respuesta. Por eso su permiso `ver` de `ventas/inventario/inventario` se le puede dar a un vendedor. Si algún día se pide el valor, va con otro permiso.
+- **ABCSoft no guarda existencias:** son `INV_ENTRADASDETALLE` − `INV_SALIDASDETALLE` activas, por producto y almacén. Los traspasos ya vienen en las dos. No usar `CANTIDADSALIDAS` ni `AGOTADA`: no se mantienen.
+- **Saldo corrido:** por fecha y con las entradas del día primero; así nunca baja de cero en toda la historia. Con la hora de captura salen negativos que no existieron.
+- **Última venta** = salida `RM`, `FE` o `NF` del producto, aunque sea de un almacén donde ya no queda.
+- `config('abcsoft.fuera_de_inventario')`: claves que no son mercancía (`NOTACREDITO`).
+- Lotes y caducidades: ABCSoft tiene las columnas pero nadie las captura (todas en 1899).
+- En una unión (`unionAll`), nombrar las columnas en las dos mitades: SQL Server lo exige y SQLite no avisa. Probar toda consulta nueva contra la copia local.
+
 ## Empaque · Dashboard ejecutivo en cajas (2026-12-27)
 
 Spec: `docs/superpowers/specs/2026-12-27-dashboard-empaque-cajas-design.md` (repo externo). Las reglas viven en `Services\Empaque\EjecutivoEmpaque` (con `PartesDePallets`, `PeriodoEmpaque`, `RezagaGenerada`, `Support\Empaque\{ModoEmpaque,EtiquetasEmpaque,RepartoEnteros}`), no en el controlador.

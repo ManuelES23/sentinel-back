@@ -19,6 +19,11 @@ return [
         2 => [34, 81],
     ],
 
+    // IDEMPRESA → claves de «productos» que no son mercancía y no salen en el inventario.
+    'fuera_de_inventario' => [
+        2 => ['NOTACREDITO'],
+    ],
+
     // IDEMPRESA → qué comisión paga cada factura, en % de su utilidad. Cambiarlo aquí recalcula también los meses anteriores.
     'comisiones' => [
         2 => [
