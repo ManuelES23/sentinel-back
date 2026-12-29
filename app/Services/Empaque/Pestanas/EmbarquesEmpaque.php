@@ -21,6 +21,11 @@ class EmbarquesEmpaque
 {
     use AgrupaCajas;
 
+    private const DESTINO_POR_MANIFIESTO = [
+        'TX' => 'Texas (según manifiesto)',
+        'NG' => 'Nogales (según manifiesto)',
+    ];
+
     /**
      * @return array{periodo: array, sin_origen: ?array{cajas: int}, datos: array}
      */
@@ -60,7 +65,7 @@ class EmbarquesEmpaque
                 'cifras' => $this->sumas($filas) + [
                     'embarques' => $cerrados->count(),
                     'pallets' => $this->pallets($filas),
-                    'manifiestos' => $cerrados->where('genera_manifiesto', true)->count(),
+                    'manifiestos' => $this->manifiestos($cerrados),
                     'kilos' => round($filas->sum('kg'), 2),
                     'anterior' => $p->comparado === null ? null : [
                         'cajas' => $suyas($partes->embarcadas($entityId, $p->comparado['desde'], $p->comparado['hasta']))->sum('cajas'),
@@ -86,7 +91,7 @@ class EmbarquesEmpaque
             ->whereNull('e.deleted_at')
             ->where('e.status', '<>', 'cancelado')
             ->get([
-                'e.id', 'e.entity_id', 'e.fecha_embarque', 'e.folio_embarque', 'e.manifiesto', 'e.genera_manifiesto',
+                'e.id', 'e.entity_id', 'e.fecha_embarque', 'e.folio_embarque', 'e.manifiesto',
                 'e.consigne_nombre', 'e.cliente', 'e.destino', 'de.nombre as destino_catalogo',
                 'e.tipo_venta', 'e.status',
             ])
@@ -96,13 +101,35 @@ class EmbarquesEmpaque
                 'fecha' => substr($e->fecha_embarque, 0, 10),
                 'folio' => $e->folio_embarque,
                 'manifiesto' => $e->manifiesto,
-                'genera_manifiesto' => (bool) $e->genera_manifiesto,
                 'consignatario' => trim((string) $e->consigne_nombre) ?: trim((string) $e->cliente) ?: 'Sin consignatario',
-                'destino' => trim((string) $e->destino_catalogo) ?: trim((string) $e->destino) ?: 'Sin destino',
+                'destino' => $this->destino($e),
                 'tipo_venta' => $e->tipo_venta,
                 'status' => $e->status,
             ])
             ->keyBy('id');
+    }
+
+    /**
+     * El capturado; si no lo hay (embarques de antes del catálogo de destinos), el que dice el
+     * número de manifiesto: «SFA-030 TX» o «SFA-028 NG». La ciudad del consignatario no sirve:
+     * es la de su domicilio, no la de adonde fue el tráiler.
+     */
+    private function destino(object $e): string
+    {
+        $capturado = trim((string) $e->destino_catalogo) ?: trim((string) $e->destino);
+        if ($capturado !== '') {
+            return $capturado;
+        }
+
+        return preg_match('/\d[\s-]*(TX|NG)$/i', trim((string) $e->manifiesto), $m) === 1
+            ? self::DESTINO_POR_MANIFIESTO[strtoupper($m[1])]
+            : 'Sin destino';
+    }
+
+    /** Números de manifiesto distintos, como los cuenta la pantalla de Embarques. */
+    private function manifiestos(Collection $embarques): int
+    {
+        return $embarques->map(fn (object $e) => trim((string) $e->manifiesto))->filter(fn (string $m) => $m !== '')->unique()->count();
     }
 
     /** @return array{cajas: int, exportacion: int, nacional: int} */
