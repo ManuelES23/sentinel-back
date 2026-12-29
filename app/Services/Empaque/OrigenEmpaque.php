@@ -115,7 +115,9 @@ final class OrigenEmpaque
             ->where('r.temporada_id', $this->temporadaId)
             ->whereNull('r.deleted_at')
             ->whereNull('pr.deleted_at')
-            ->pluck('r.id', 'pr.id')
+            // Por `recepcion_id`: con dos columnas `id`, `pluck` se queda con una sola.
+            ->pluck('pr.recepcion_id', 'pr.id')
+            ->map(fn ($id): int => (int) $id)
             ->all();
 
         return $procesoId === null ? null : ($this->deProceso[$procesoId] ?? null);
