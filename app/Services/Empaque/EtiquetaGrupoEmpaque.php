@@ -7,6 +7,7 @@ use App\Models\RecipeItem;
 use App\Support\Empaque\EtiquetasOmitidas;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * `etiqueta_grupo` de pallets de empaque y de sus entradas: la MARCA del producto elegido en el
@@ -127,7 +128,7 @@ class EtiquetaGrupoEmpaque
      * lee sin modelos, y de los consumos solo los del grupo «Etiqueta».
      *
      * @return array{0: Collection<int, FilaEtiqueta>, 1: Collection<int, FilaEtiqueta>} pallets y
-     *         entradas por id, con `etiqueta_grupo`, `etiqueta` y `marca`
+     *         entradas por id, con `etiqueta_grupo`, `etiqueta_plu`, `etiqueta` y `marca`
      */
     public function leer(Collection $ids): array
     {
@@ -137,13 +138,13 @@ class EtiquetaGrupoEmpaque
         $entradas = $filas(DB::table('produccion_empaque_detalles')
             ->whereIn('produccion_id', $ids)
             ->orderBy('numero_entrada')
-            ->get(['id', 'produccion_id', 'recipe_id', 'etiquetas_omitidas', 'etiqueta', 'marca']));
+            ->get(['id', 'produccion_id', 'recipe_id', 'calibre', 'etiquetas_omitidas', 'etiqueta', 'marca']));
         $porPallet = $entradas->groupBy('produccion_id');
 
         $pallets = $filas(DB::table('produccion_empaque')
             ->whereNull('deleted_at')
             ->whereIn('id', $ids)
-            ->get(['id', 'recipe_id', 'etiquetas_omitidas', 'etiqueta', 'marca']));
+            ->get(['id', 'recipe_id', 'calibre', 'etiquetas_omitidas', 'etiqueta', 'marca']));
         foreach ($pallets as $pallet) {
             $pallet->detalles = $porPallet->get($pallet->id, collect());
         }
@@ -152,7 +153,40 @@ class EtiquetaGrupoEmpaque
             $this->exponer($pallets, $this->registradaDesdeConsumos($pallets, soloEtiqueta: true));
         }
 
+        $dePlu = $this->marcaDePlu($pallets->concat($entradas)->pluck('recipe_id'));
+        foreach ($pallets->concat($entradas) as $fila) {
+            $fila->etiqueta_plu = $dePlu($fila->recipe_id, $fila->calibre);
+        }
+
         return [$pallets->keyBy('id'), $entradas->keyBy('id')];
+    }
+
+    /**
+     * fn($recetaId, $calibre): ?string — la marca del PLU (primero el no orgánico) del calibre en
+     * la receta: lo que Producción muestra como etiqueta cuando la receta no tiene el grupo. Lo
+     * mismo que `getRecipeEtiquetaByCalibre` en el front.
+     */
+    private function marcaDePlu(Collection $recetaIds): callable
+    {
+        $llave = fn ($texto): string => mb_strtolower(trim(Str::ascii((string) $texto)));
+
+        $marcas = [];
+        $filas = DB::table('recipe_calibres as rc')
+            ->join('calibres as c', 'c.id', '=', 'rc.calibre_id')
+            ->join('recipe_calibre_plus as rp', 'rp.recipe_calibre_id', '=', 'rc.id')
+            ->join('products as p', fn ($j) => $j->on('p.id', '=', 'rp.product_id')->whereNull('p.deleted_at'))
+            ->join('brands as b', fn ($j) => $j->on('b.id', '=', 'p.brand_id')->whereNull('b.deleted_at'))
+            ->whereIn('rc.recipe_id', $recetaIds->filter()->unique()->values()->all())
+            ->orderBy('rp.is_organic')
+            ->orderBy('rp.id')
+            ->get(['rc.recipe_id', 'c.nombre', 'c.valor', 'b.name', 'b.code']);
+        foreach ($filas as $f) {
+            foreach (array_filter([$llave($f->nombre), $llave($f->valor)], 'strlen') as $calibre) {
+                $marcas[$f->recipe_id][$calibre] ??= $f->name ?: $f->code;
+            }
+        }
+
+        return fn ($recetaId, $calibre): ?string => $marcas[$recetaId ?? 0][$llave($calibre)] ?? null;
     }
 
     /** fn($palletOEntrada): bool — se desmarcó su etiqueta. Solo consulta recetas si alguien desmarcó algo. */

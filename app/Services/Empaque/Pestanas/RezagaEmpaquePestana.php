@@ -205,11 +205,15 @@ class RezagaEmpaquePestana
         ];
     }
 
-    /** Lo que queda registrado en la rezaga hoy. */
+    /**
+     * Lo que queda por salir hoy: la rezaga pendiente, que es la que Salidas de rezaga deja sacar.
+     * Una ya vendida o destruida puede conservar sus kilos, pero ya no está.
+     */
     private function almacen(int $temporadaId, ?int $entityId, OrigenEmpaque $origen): array
     {
         $queda = DB::table('rezaga_empaque')
             ->whereNull('deleted_at')
+            ->where('status', 'pendiente')
             ->where('temporada_id', $temporadaId)
             ->when($entityId, fn ($q) => $q->where('entity_id', $entityId))
             ->groupBy('proceso_id')

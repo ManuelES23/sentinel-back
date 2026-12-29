@@ -203,6 +203,9 @@ class PestanaRezagaTest extends TestCase
         $vendida = $this->crearRezagaBins($proceso, ['cantidad_bins' => 0, 'cantidad_kg' => 0, 'status' => 'vendida']);
         $this->salida([], [$vendida, 450, 3, 0]);
         $this->crearRezagaBins($proceso, ['cantidad_kg' => 500])->delete();
+        // Ya salió, aunque conserve sus kilos: no está en almacén.
+        $this->crearRezagaBins($proceso, ['cantidad_bins' => 4, 'cantidad_kg' => 610, 'status' => 'vendida']);
+        $this->crearRezagaBins($proceso, ['cantidad_bins' => 1, 'cantidad_kg' => 90, 'status' => 'destruida']);
 
         $d = $this->rezaga(['periodo' => 'personalizado', 'from' => '2026-02-09', 'to' => '2026-02-09']);
 
