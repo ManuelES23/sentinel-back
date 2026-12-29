@@ -7,10 +7,10 @@ use App\Models\Etapa;
 use App\Models\Temporada;
 use App\Services\Cosecha\ConsultasCosecha;
 use App\Services\Cosecha\EmpaqueEnVivo;
+use App\Services\Cosecha\RendimientoPorLote;
 use App\Support\Empaque\RepartoEnteros;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -181,7 +181,7 @@ class DashboardCosechaController extends Controller
             'temporada_id' => 'required|integer|exists:temporadas,id',
         ]);
 
-        $filas = $this->embarcadoPorPallet((int) $datos['temporada_id'])
+        $filas = $this->consultas->embarcadoPorPallet((int) $datos['temporada_id'])
             ->map(fn ($e) => [
                 'produccion_id' => (int) $e->produccion_id,
                 'tipo_venta' => $e->tipo_venta === 'exportacion' ? 'exportacion' : 'nacional',
@@ -203,6 +203,18 @@ class DashboardCosechaController extends Controller
         ]);
 
         return response()->json(['success' => true, 'data' => $empaque->paraTemporada((int) $datos['temporada_id'])]);
+    }
+
+    /**
+     * Lo recibido y lo empacado por lote y variedad: tarjetas de los cultivos sin cierres (mango).
+     */
+    public function rendimientoLotes(Request $request, RendimientoPorLote $rendimiento): JsonResponse
+    {
+        $datos = $request->validate([
+            'temporada_id' => 'required|integer|exists:temporadas,id',
+        ]);
+
+        return response()->json(['success' => true, 'data' => $rendimiento->paraTemporada((int) $datos['temporada_id'])]);
     }
 
     /**
@@ -245,7 +257,7 @@ class DashboardCosechaController extends Controller
         }
 
         // Cajas embarcadas por pallet y destino, repartidas entre las partes del pallet.
-        foreach ($this->embarcadoPorPallet($temporadaId) as $e) {
+        foreach ($this->consultas->embarcadoPorPallet($temporadaId) as $e) {
             $pallet = $pallets[$e->produccion_id] ?? null;
             if ($pallet === null) {
                 continue; // pallet de un proceso borrado
@@ -269,27 +281,6 @@ class DashboardCosechaController extends Controller
         }
 
         return ['porEtapa' => $porEtapa, 'sinEtapaCajas' => $sinEtapaCajas, 'sinEtapaEmbarcado' => $sinEtapaEmbarcado];
-    }
-
-    /**
-     * Cajas embarcadas de cada pallet de la temporada por tipo de venta. El destino
-     * (exportación o nacional) lo decide el embarque, no el pallet. No cuentan los
-     * embarques borrados ni los cancelados, ni los pallets borrados.
-     */
-    private function embarcadoPorPallet(int $temporadaId): Collection
-    {
-        return DB::table('embarque_empaque_detalles as d')
-            ->join('embarques_empaque as e', 'e.id', '=', 'd.embarque_id')
-            ->join('produccion_empaque as p', 'p.id', '=', 'd.produccion_id')
-            ->where('p.temporada_id', $temporadaId)
-            ->whereNull('e.deleted_at')
-            ->whereNull('p.deleted_at')
-            ->where(fn ($q) => $q->whereNull('e.status')->orWhere('e.status', '!=', 'cancelado'))
-            ->selectRaw('d.produccion_id, e.tipo_venta, COALESCE(SUM(d.cajas), 0) AS cajas')
-            ->groupBy('d.produccion_id', 'e.tipo_venta')
-            ->orderBy('d.produccion_id')
-            ->orderBy('e.tipo_venta')
-            ->get();
     }
 
     /** Arma la fila de una etapa con el formato de la respuesta. */

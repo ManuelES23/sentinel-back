@@ -3,6 +3,7 @@
 namespace App\Services\Cosecha;
 
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -52,7 +53,7 @@ class ConsultasCosecha
      * Los procesos borrados se excluyen.
      *
      * @param  int[]  $temporadaIds
-     * @return Builder columnas `temporada_id`, `produccion_id`, `etapa_id`, `cajas`, `kg`, `total_pallet`.
+     * @return Builder columnas `temporada_id`, `produccion_id`, `etapa_id`, `cajas`, `kg`, `total_pallet`, `proceso_id`, `fecha_produccion`.
      */
     public function partesDeProduccion(array $temporadaIds): Builder
     {
@@ -69,6 +70,7 @@ class ConsultasCosecha
             ->select([
                 'p.temporada_id', 'p.id as produccion_id', 'pr.etapa_id', 'p.total_cajas as cajas',
                 'p.peso_neto_kg as kg', 'p.total_cajas as total_pallet',
+                'pr.id as proceso_id', 'p.fecha_produccion',
             ]);
 
         $mixtos = DB::table('produccion_empaque as p')
@@ -80,8 +82,30 @@ class ConsultasCosecha
             ->select([
                 'p.temporada_id', 'p.id as produccion_id', 'pr.etapa_id', 'd.total_cajas as cajas',
                 'd.peso_neto_kg as kg', 'p.total_cajas as total_pallet',
+                'pr.id as proceso_id', 'p.fecha_produccion',
             ]);
 
         return $simples->unionAll($mixtos);
+    }
+
+    /**
+     * Cajas embarcadas de cada pallet de la temporada por tipo de venta. El destino
+     * (exportación o nacional) lo decide el embarque, no el pallet. No cuentan los
+     * embarques borrados ni los cancelados, ni los pallets borrados.
+     */
+    public function embarcadoPorPallet(int $temporadaId): Collection
+    {
+        return DB::table('embarque_empaque_detalles as d')
+            ->join('embarques_empaque as e', 'e.id', '=', 'd.embarque_id')
+            ->join('produccion_empaque as p', 'p.id', '=', 'd.produccion_id')
+            ->where('p.temporada_id', $temporadaId)
+            ->whereNull('e.deleted_at')
+            ->whereNull('p.deleted_at')
+            ->where(fn ($q) => $q->whereNull('e.status')->orWhere('e.status', '!=', 'cancelado'))
+            ->selectRaw('d.produccion_id, e.tipo_venta, COALESCE(SUM(d.cajas), 0) AS cajas')
+            ->groupBy('d.produccion_id', 'e.tipo_venta')
+            ->orderBy('d.produccion_id')
+            ->orderBy('e.tipo_venta')
+            ->get();
     }
 }
