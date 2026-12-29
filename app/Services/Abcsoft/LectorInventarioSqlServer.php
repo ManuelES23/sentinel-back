@@ -24,7 +24,7 @@ class LectorInventarioSqlServer extends LectorAbcsoft implements LectorInventari
             $saldos = $db->query()->fromSub($movimientos, 'm')->groupBy('IDPRODUCTO', 'IDALMACEN')
                 ->selectRaw('IDPRODUCTO, IDALMACEN, SUM(cantidad) as existencia, MAX(venta) as ultima_venta');
             // Una sola presentación por producto (revisado el 2026-12-29); agrupar evita duplicar existencias si algún día hay dos.
-            $unidades = $db->table('INV_PRESENTACIONESPRODUCTOS')->where('IDEMPRESA', $clave)->groupBy('IDPRODUCTO')->selectRaw('IDPRODUCTO, MAX(UNIDAD1) as unidad');
+            $unidades = $db->table('INV_PRESENTACIONESPRODUCTOS')->where('IDEMPRESA', $clave)->groupBy('IDPRODUCTO')->selectRaw('IDPRODUCTO, MAX(UNIDAD1) as unidad, MAX(IDUNIDADMEDIDA1) as unidad_clave');
 
             return $db->query()->fromSub($saldos, 's')
                 ->leftJoin('INV_PRODUCTOS as p', fn (JoinClause $j) => $j->on('p.ID', '=', 's.IDPRODUCTO')->where('p.IDEMPRESA', $clave))
@@ -34,14 +34,14 @@ class LectorInventarioSqlServer extends LectorAbcsoft implements LectorInventari
                 ->whereNotIn('s.IDPRODUCTO', $fuera)
                 ->orderBy('s.IDPRODUCTO')->orderBy('s.IDALMACEN')
                 ->get([
-                    's.IDPRODUCTO as producto_id', 'p.DESCRIPCION as producto', 'l.DESCRIPCION as linea', 'u.unidad', 's.IDALMACEN as almacen_id', 'a.NOMBRE as almacen',
+                    's.IDPRODUCTO as producto_id', 'p.DESCRIPCION as producto', 'l.DESCRIPCION as linea', 'u.unidad', 'u.unidad_clave', 's.IDALMACEN as almacen_id', 'a.NOMBRE as almacen',
                     's.existencia', 's.ultima_venta',
                 ])
                 ->map(fn (object $f) => [
                     'producto_id' => trim((string) $f->producto_id),
                     'producto' => $this->texto($f->producto) ?? 'Sin descripción',
                     'linea' => $this->texto($f->linea),
-                    'unidad' => $this->unidad($f->unidad),
+                    'unidad' => $this->unidad($f->unidad, $f->unidad_clave),
                     'almacen_id' => (int) $f->almacen_id,
                     'almacen' => $this->texto($f->almacen) ?? "Almacén {$f->almacen_id}",
                     'existencia' => round((float) $f->existencia, 3),
@@ -82,13 +82,13 @@ class LectorInventarioSqlServer extends LectorAbcsoft implements LectorInventari
         return $db->table($tabla)->where('IDEMPRESA', $clave)->where('ESTATUS', self::ACTIVO);
     }
 
-    /** ABCSoft trae la unidad a mano y en singular o plural: «Litros», «LITRO», «Kilogramo» o «null]». */
-    private function unidad(mixed $valor): ?string
+    /** ABCSoft trae la unidad a mano y en singular o plural: «Litros», «LITRO», «Kilogramo» o «null]». Si falta, vale su clave. */
+    private function unidad(mixed $valor, mixed $clave): ?string
     {
         $texto = $this->texto($valor);
 
         return match (mb_strtolower($texto ?? '')) {
-            '', 'null]' => null,
+            '', 'null]' => in_array($this->texto($clave), ['PZA', 'PZS'], true) ? 'Piezas' : null,
             'litro' => 'Litros',
             'kilogramo' => 'Kilogramos',
             'cubeta' => 'Cubetas',

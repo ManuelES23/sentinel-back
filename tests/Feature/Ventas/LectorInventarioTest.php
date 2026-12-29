@@ -29,12 +29,12 @@ class LectorInventarioTest extends TestCase
         $c->statement('CREATE TABLE INV_PRODUCTOS (IDEMPRESA integer, ID text, DESCRIPCION text, IDLINEA integer)');
         $c->statement('CREATE TABLE INV_LINEAS (IDEMPRESA integer, ID integer, DESCRIPCION text)');
         $c->statement('CREATE TABLE INV_ALMACENES (IDEMPRESA integer, ID integer, NOMBRE text)');
-        $c->statement('CREATE TABLE INV_PRESENTACIONESPRODUCTOS (IDEMPRESA integer, IDPRODUCTO text, ID integer, UNIDAD1 text)');
+        $c->statement('CREATE TABLE INV_PRESENTACIONESPRODUCTOS (IDEMPRESA integer, IDPRODUCTO text, ID integer, UNIDAD1 text, IDUNIDADMEDIDA1 text)');
         $c->table('INV_LINEAS')->insert([['IDEMPRESA' => 2, 'ID' => 5, 'DESCRIPCION' => 'HERBICIDAS'], ['IDEMPRESA' => 1, 'ID' => 5, 'DESCRIPCION' => 'Otra']]);
         $c->table('INV_ALMACENES')->insert([['IDEMPRESA' => 2, 'ID' => 1, 'NOMBRE' => 'Almacen General '], ['IDEMPRESA' => 2, 'ID' => 10, 'NOMBRE' => 'Almacen AARFS'], ['IDEMPRESA' => 1, 'ID' => 1, 'NOMBRE' => 'De otra empresa']]);
         foreach (['A1' => ['Herbicida ', 'Litros'], 'B 2/%' => ['Semilla', 'null]'], 'C3' => ['Cinta', 'LITRO'], 'NOTACREDITO' => ['Nota de crédito', 'Piezas']] as $id => [$nombre, $unidad]) {
             $c->table('INV_PRODUCTOS')->insert([['IDEMPRESA' => 2, 'ID' => $id, 'DESCRIPCION' => $nombre, 'IDLINEA' => 5], ['IDEMPRESA' => 1, 'ID' => $id, 'DESCRIPCION' => 'De otra empresa', 'IDLINEA' => 5]]);
-            $c->table('INV_PRESENTACIONESPRODUCTOS')->insert(['IDEMPRESA' => 2, 'IDPRODUCTO' => $id, 'ID' => 1, 'UNIDAD1' => $unidad]);
+            $c->table('INV_PRESENTACIONESPRODUCTOS')->insert(['IDEMPRESA' => 2, 'IDPRODUCTO' => $id, 'ID' => 1, 'UNIDAD1' => $unidad, 'IDUNIDADMEDIDA1' => $id === 'C3' ? 'LTS' : 'PZA']);
         }
     }
 
@@ -100,7 +100,7 @@ class LectorInventarioTest extends TestCase
 
         $r = $this->servicio()->resumen(2);
 
-        $this->assertSame([['B 2/%', null, null]], array_map(fn (array $p) => [$p['id'], $p['unidad'], $p['ultima_venta']], $r['productos']));
+        $this->assertSame([['B 2/%', 'Piezas', null]], array_map(fn (array $p) => [$p['id'], $p['unidad'], $p['ultima_venta']], $r['productos']));
         $this->assertSame([1], array_column($r['almacenes'], 'id'));
         $this->assertNull($this->servicio()->movimientos(2, 'NOTACREDITO'));
     }
