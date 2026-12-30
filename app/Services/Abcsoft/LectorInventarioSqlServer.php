@@ -29,18 +29,20 @@ class LectorInventarioSqlServer extends LectorAbcsoft implements LectorInventari
             return $db->query()->fromSub($saldos, 's')
                 ->leftJoin('INV_PRODUCTOS as p', fn (JoinClause $j) => $j->on('p.ID', '=', 's.IDPRODUCTO')->where('p.IDEMPRESA', $clave))
                 ->leftJoin('INV_LINEAS as l', fn (JoinClause $j) => $j->on('l.ID', '=', 'p.IDLINEA')->where('l.IDEMPRESA', $clave))
+                ->leftJoin('INV_MARCAS as mc', fn (JoinClause $j) => $j->on('mc.ID', '=', 'p.IDMARCA')->where('mc.IDEMPRESA', $clave))
                 ->leftJoin('INV_ALMACENES as a', fn (JoinClause $j) => $j->on('a.ID', '=', 's.IDALMACEN')->where('a.IDEMPRESA', $clave))
                 ->leftJoinSub($unidades, 'u', 'u.IDPRODUCTO', '=', 's.IDPRODUCTO')
                 ->whereNotIn('s.IDPRODUCTO', $fuera)
                 ->orderBy('s.IDPRODUCTO')->orderBy('s.IDALMACEN')
                 ->get([
-                    's.IDPRODUCTO as producto_id', 'p.DESCRIPCION as producto', 'l.DESCRIPCION as linea', 'u.unidad', 'u.unidad_clave', 's.IDALMACEN as almacen_id', 'a.NOMBRE as almacen',
+                    's.IDPRODUCTO as producto_id', 'p.DESCRIPCION as producto', 'l.DESCRIPCION as linea', 'mc.DESCRIPCION as marca', 'u.unidad', 'u.unidad_clave', 's.IDALMACEN as almacen_id', 'a.NOMBRE as almacen',
                     's.existencia', 's.ultima_venta',
                 ])
                 ->map(fn (object $f) => [
                     'producto_id' => trim((string) $f->producto_id),
                     'producto' => $this->texto($f->producto) ?? 'Sin descripción',
                     'linea' => $this->texto($f->linea),
+                    'marca' => $this->texto($f->marca),
                     'unidad' => $this->unidad($f->unidad, $f->unidad_clave),
                     'almacen_id' => (int) $f->almacen_id,
                     'almacen' => $this->texto($f->almacen) ?? "Almacén {$f->almacen_id}",
