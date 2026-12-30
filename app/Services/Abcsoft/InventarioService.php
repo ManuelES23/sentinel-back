@@ -32,14 +32,14 @@ class InventarioService
 
     public function __construct(private readonly LectorInventario $lector) {}
 
-    /** @return array{leido_en: string, hoy: string, almacenes: list<array{id: int, nombre: string}>, productos: list<array{id: string, nombre: string, linea: ?string, unidad: ?string, ultima_venta: ?string, existencias: list<array{int, float}>}>} */
+    /** @return array{leido_en: string, hoy: string, almacenes: list<array{id: int, nombre: string}>, productos: list<array{id: string, nombre: string, linea: ?string, marca: ?string, unidad: ?string, ultima_venta: ?string, existencias: list<array{int, float}>}>} */
     public function resumen(int $clave): array
     {
         $ahora = CarbonImmutable::now(self::ZONA);
         $productos = $almacenes = [];
         foreach ($this->lector->existencias($clave, $this->fuera($clave)) as $e) {
             $p = &$productos[$e['producto_id']];
-            $p ??= ['id' => $e['producto_id'], 'nombre' => $e['producto'], 'linea' => $e['linea'], 'unidad' => $e['unidad'], 'ultima_venta' => null, 'existencias' => []];
+            $p ??= ['id' => $e['producto_id'], 'nombre' => $e['producto'], 'linea' => $e['linea'], 'marca' => $e['marca'], 'unidad' => $e['unidad'], 'ultima_venta' => null, 'existencias' => []];
             // La última venta es la del producto, aunque haya salido de un almacén donde ya no queda.
             $p['ultima_venta'] = max($p['ultima_venta'], $e['ultima_venta']);
             if (abs($e['existencia']) > self::MINIMO) {
