@@ -9,7 +9,7 @@ interface LectorInventario
      * Saldo de cada producto en cada almacén donde se ha movido, también los que ya quedaron en cero (traen su última venta).
      *
      * @param  list<string>  $fuera  claves que no son mercancía
-     * @return list<array{producto_id: string, producto: string, linea: ?string, unidad: ?string, almacen_id: int, almacen: string, existencia: float, ultima_venta: ?string}>
+     * @return list<array{producto_id: string, producto: string, linea: ?string, marca: ?string, unidad: ?string, almacen_id: int, almacen: string, existencia: float, ultima_venta: ?string}>
      *
      * @throws AbcsoftNoDisponible
      */

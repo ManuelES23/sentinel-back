@@ -26,14 +26,16 @@ class LectorInventarioTest extends TestCase
         foreach (['INV_ENTRADASDETALLE', 'INV_SALIDASDETALLE'] as $t) {
             $c->statement("CREATE TABLE {$t} (IDEMPRESA integer, TIPOMOVIMIENTO text, FOLIO integer, IDALMACEN integer, FECHA text, IDPRODUCTO text, CANTIDAD real, ESTATUS text)");
         }
-        $c->statement('CREATE TABLE INV_PRODUCTOS (IDEMPRESA integer, ID text, DESCRIPCION text, IDLINEA integer)');
+        $c->statement('CREATE TABLE INV_PRODUCTOS (IDEMPRESA integer, ID text, DESCRIPCION text, IDLINEA integer, IDMARCA integer)');
+        $c->statement('CREATE TABLE INV_MARCAS (IDEMPRESA integer, ID integer, DESCRIPCION text)');
         $c->statement('CREATE TABLE INV_LINEAS (IDEMPRESA integer, ID integer, DESCRIPCION text)');
         $c->statement('CREATE TABLE INV_ALMACENES (IDEMPRESA integer, ID integer, NOMBRE text)');
         $c->statement('CREATE TABLE INV_PRESENTACIONESPRODUCTOS (IDEMPRESA integer, IDPRODUCTO text, ID integer, UNIDAD1 text, IDUNIDADMEDIDA1 text)');
         $c->table('INV_LINEAS')->insert([['IDEMPRESA' => 2, 'ID' => 5, 'DESCRIPCION' => 'HERBICIDAS'], ['IDEMPRESA' => 1, 'ID' => 5, 'DESCRIPCION' => 'Otra']]);
+        $c->table('INV_MARCAS')->insert([['IDEMPRESA' => 2, 'ID' => 7, 'DESCRIPCION' => 'SYNGENTA '], ['IDEMPRESA' => 1, 'ID' => 7, 'DESCRIPCION' => 'Otra']]);
         $c->table('INV_ALMACENES')->insert([['IDEMPRESA' => 2, 'ID' => 1, 'NOMBRE' => 'Almacen General '], ['IDEMPRESA' => 2, 'ID' => 10, 'NOMBRE' => 'Almacen AARFS'], ['IDEMPRESA' => 1, 'ID' => 1, 'NOMBRE' => 'De otra empresa']]);
         foreach (['A1' => ['Herbicida ', 'Litros'], 'B 2/%' => ['Semilla', 'null]'], 'C3' => ['Cinta', 'LITRO'], 'NOTACREDITO' => ['Nota de crédito', 'Piezas']] as $id => [$nombre, $unidad]) {
-            $c->table('INV_PRODUCTOS')->insert([['IDEMPRESA' => 2, 'ID' => $id, 'DESCRIPCION' => $nombre, 'IDLINEA' => 5], ['IDEMPRESA' => 1, 'ID' => $id, 'DESCRIPCION' => 'De otra empresa', 'IDLINEA' => 5]]);
+            $c->table('INV_PRODUCTOS')->insert([['IDEMPRESA' => 2, 'ID' => $id, 'DESCRIPCION' => $nombre, 'IDLINEA' => 5, 'IDMARCA' => $id === 'A1' ? 7 : 99], ['IDEMPRESA' => 1, 'ID' => $id, 'DESCRIPCION' => 'De otra empresa', 'IDLINEA' => 5, 'IDMARCA' => 7]]);
             $c->table('INV_PRESENTACIONESPRODUCTOS')->insert(['IDEMPRESA' => 2, 'IDPRODUCTO' => $id, 'ID' => 1, 'UNIDAD1' => $unidad, 'IDUNIDADMEDIDA1' => $id === 'C3' ? 'LTS' : 'PZA']);
         }
     }
@@ -74,7 +76,7 @@ class LectorInventarioTest extends TestCase
 
         $this->assertSame('2026-12-29', $r['hoy']);
         $this->assertSame([['id' => 1, 'nombre' => 'Almacen General']], $r['almacenes']);
-        $this->assertSame([['id' => 'A1', 'nombre' => 'Herbicida', 'linea' => 'HERBICIDAS', 'unidad' => 'Litros', 'ultima_venta' => '2026-11-15', 'existencias' => [[1, 90.25]]]], $r['productos']);
+        $this->assertSame([['id' => 'A1', 'nombre' => 'Herbicida', 'linea' => 'HERBICIDAS', 'marca' => 'SYNGENTA', 'unidad' => 'Litros', 'ultima_venta' => '2026-11-15', 'existencias' => [[1, 90.25]]]], $r['productos']);
     }
 
     public function test_traspaso_mueve_de_almacen_y_el_negativo_no_se_compensa(): void
@@ -100,7 +102,7 @@ class LectorInventarioTest extends TestCase
 
         $r = $this->servicio()->resumen(2);
 
-        $this->assertSame([['B 2/%', 'Piezas', null]], array_map(fn (array $p) => [$p['id'], $p['unidad'], $p['ultima_venta']], $r['productos']));
+        $this->assertSame([['B 2/%', 'Piezas', null, null]], array_map(fn (array $p) => [$p['id'], $p['unidad'], $p['marca'], $p['ultima_venta']], $r['productos']));
         $this->assertSame([1], array_column($r['almacenes'], 'id'));
         $this->assertNull($this->servicio()->movimientos(2, 'NOTACREDITO'));
     }

@@ -52,7 +52,7 @@ class InventarioApiTest extends TestCase
         $this->getJson(self::URL)->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.almacenes', [['id' => 1, 'nombre' => 'General']])
-            ->assertJsonPath('data.productos', [['id' => 'A1', 'nombre' => 'Herbicida', 'linea' => null, 'unidad' => 'L', 'ultima_venta' => '2026-12-01', 'existencias' => [[1, 2]]]]);
+            ->assertJsonPath('data.productos', [['id' => 'A1', 'nombre' => 'Herbicida', 'linea' => null, 'marca' => 'SYNGENTA', 'unidad' => 'L', 'ultima_venta' => '2026-12-01', 'existencias' => [[1, 2]]]]);
         $this->getJson(self::URL.'/movimientos?producto=A1')->assertOk()->assertJsonPath('data.total', 1)
             ->assertJsonPath('data.movimientos.0', ['documento' => 'EC-2', 'tipo' => 'Compra', 'entra' => true, 'almacen' => 'General', 'fecha' => '2026-12-01', 'cantidad' => 5, 'saldo' => 5]);
 
@@ -111,7 +111,7 @@ class LectorInventarioFalso implements LectorInventario
             throw new AbcsoftNoDisponible;
         }
 
-        return [['producto_id' => 'A1', 'producto' => 'Herbicida', 'linea' => null, 'unidad' => 'L', 'almacen_id' => 1, 'almacen' => 'General', 'existencia' => (float) $clave, 'ultima_venta' => '2026-12-01']];
+        return [['producto_id' => 'A1', 'producto' => 'Herbicida', 'linea' => null, 'marca' => 'SYNGENTA', 'unidad' => 'L', 'almacen_id' => 1, 'almacen' => 'General', 'existencia' => (float) $clave, 'ultima_venta' => '2026-12-01']];
     }
 
     public function movimientos(int $clave, string $producto): ?array
